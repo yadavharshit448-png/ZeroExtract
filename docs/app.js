@@ -1,5 +1,5 @@
 /* ZeroExtract — Interactive Static Runtime (./app.js)
- * Strictly grounded in ZeroExtract v0.1.0 source modules.
+ * Strictly grounded in ZeroExtract v0.2.0 source modules.
  * Zero external dependencies, zero violet colors, safe DOM rendering.
  */
 (function () {
@@ -703,7 +703,7 @@
   /* 9. Section 9: Honest Release Atom Topic Filter & Copy              */
   /* ------------------------------------------------------------------ */
   var TOPIC_NOTES = {
-    all: 'Subscribe in any RSS/Atom reader to track v0.1.0 release tags, Windows .exe builds, and engine updates.',
+    all: 'Subscribe in any RSS/Atom reader to track v0.2.0 release tags, Windows .exe builds, and engine updates.',
     engines: 'Format engines track ZipReverseExtractor, RarSparseExtractor, SevenZSparseExtractor, and MultiVolumeStreamer.',
     gui: 'Desktop GUI updates track Tkinter drag-and-drop, Peak Space Saved readout, and Windows Explorer context menu scripts.',
     safety: 'Safety releases cover PreflightShield CRC32 validation, .unpack_part atomic writes, and .unpack_journal.json resume.'

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "zeroextract"
-version = "0.1.0"
+version = "0.2.0"
 description = "Extract massive archives without requiring 2x extra disk space via in-place progressive disk space recycling."
 readme = "README.md"
 authors = [{ name = "ZeroExtract Team" }]
