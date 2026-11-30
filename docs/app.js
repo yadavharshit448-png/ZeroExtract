@@ -448,10 +448,42 @@
     document.body.removeChild(ta);
   }
 
+  var COPY_ICON_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="9" height="9" rx="1.5"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"/></svg>';
+  var CHECK_ICON_SVG = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3.2 3.2L13 4.8"/></svg>';
+  var copyFlashTimer = null;
+
+  function runSegueCopyFlash(buttonEl) {
+    if (!buttonEl) return;
+    var iconEl = buttonEl.querySelector('.cast-copy-icon');
+    var labelEl = buttonEl.querySelector('.cast-copy-label');
+    window.clearTimeout(copyFlashTimer);
+    buttonEl.classList.remove('is-flashing');
+    void buttonEl.offsetWidth;
+    buttonEl.classList.add('is-copied');
+    if (!isReducedMotion()) {
+      buttonEl.classList.add('is-flashing');
+    }
+    if (iconEl) iconEl.innerHTML = CHECK_ICON_SVG;
+    if (labelEl) labelEl.textContent = 'Copied';
+    copyFlashTimer = window.setTimeout(function () {
+      buttonEl.classList.remove('is-copied', 'is-flashing');
+      if (iconEl) iconEl.innerHTML = COPY_ICON_SVG;
+      if (labelEl) labelEl.textContent = 'Copy Command';
+    }, 1400);
+  }
+
   if (copyCliBtn) {
     copyCliBtn.addEventListener('click', function () {
       var entry = CLI_EXAMPLES[activeCliKey] || CLI_EXAMPLES.extract;
-      copyTextSafe(entry.cmd, copyCliBtn, 'Copy Command');
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(entry.cmd).then(
+          function () { runSegueCopyFlash(copyCliBtn); },
+          function () { fallbackCopy(entry.cmd); runSegueCopyFlash(copyCliBtn); }
+        );
+      } else {
+        fallbackCopy(entry.cmd);
+        runSegueCopyFlash(copyCliBtn);
+      }
     });
   }
 
@@ -475,7 +507,7 @@
           guiStatusPill.textContent = 'Paused (.unpack_journal.json saved)';
           guiStatusPill.classList.add('is-paused');
         }
-        if (guiProgressFill) guiProgressFill.style.width = '68%';
+        if (guiProgressFill) guiProgressFill.style.transform = 'scaleX(0.68)';
         if (guiLogEl) {
           guiLogEl.textContent =
             '[INFO] Extraction paused/cancelled by user. Progress saved to .unpack_journal.json for resume.';
@@ -486,7 +518,7 @@
           guiStatusPill.textContent = 'Running (In-Place)';
           guiStatusPill.classList.remove('is-paused');
         }
-        if (guiProgressFill) guiProgressFill.style.width = '74%';
+        if (guiProgressFill) guiProgressFill.style.transform = 'scaleX(0.74)';
         if (guiPeakEl) guiPeakEl.textContent = 'Peak Space Saved: 37.00 GB';
         if (guiLogEl) {
           guiLogEl.textContent =
@@ -745,4 +777,145 @@
       if (menuToggle) menuToggle.focus();
     }
   });
+
+  /* ------------------------------------------------------------------ */
+  /* 9. Cast Segues: Hero Parallax, Format Tab Reclaim, Scroll Headroom */
+  /* ------------------------------------------------------------------ */
+  (function initCastSegues() {
+    // Segue 1: segue-tab-reclaim (hover/focus/active reclaim strategy reveal)
+    var formatTablist = document.querySelector('[data-cast-ref="@cast:format-tablist"]');
+    var formatTabs = document.querySelectorAll('[data-cast-ref="@cast:format-tab"]');
+    var reclaimTextEl = document.getElementById('cast-reclaim-text');
+    var reclaimExitTimer = null;
+    var activeReclaimText = reclaimTextEl ? reclaimTextEl.textContent : '';
+
+    function showReclaimStrategy(nextText) {
+      if (!reclaimTextEl || !nextText || reclaimTextEl.textContent === nextText) return;
+      window.clearTimeout(reclaimExitTimer);
+      if (isReducedMotion()) {
+        reclaimTextEl.classList.remove('is-exiting');
+        reclaimTextEl.textContent = nextText;
+        return;
+      }
+      reclaimTextEl.classList.add('is-exiting');
+      reclaimExitTimer = window.setTimeout(function () {
+        reclaimTextEl.textContent = nextText;
+        reclaimTextEl.classList.remove('is-exiting');
+      }, 140);
+    }
+
+    for (var ft = 0; ft < formatTabs.length; ft++) {
+      (function (tabBtn) {
+        var strat = tabBtn.getAttribute('data-reclaim') || '';
+        tabBtn.addEventListener('mouseenter', function () {
+          showReclaimStrategy(strat);
+        });
+        tabBtn.addEventListener('focus', function () {
+          showReclaimStrategy(strat);
+        });
+        tabBtn.addEventListener('click', function () {
+          activeReclaimText = strat;
+          showReclaimStrategy(strat);
+        });
+      })(formatTabs[ft]);
+    }
+
+    if (formatTablist) {
+      formatTablist.addEventListener('mouseleave', function () {
+        showReclaimStrategy(activeReclaimText);
+      });
+    }
+
+    // Segue 2 & 3: segue-hero-depth (0.12 lerp) + segue-headroom-meter (scroll-scrubbed)
+    var heroSection = document.querySelector('[data-cast-ref="@cast:hero-section"]');
+    var heroFg = document.querySelector('[data-cast-ref="@cast:hero-fg"]');
+    var heroBg = document.querySelector('[data-cast-ref="@cast:hero-bg"]');
+    var guiSurface = document.getElementById('gui-surface');
+    var guiHeadroomEl = document.getElementById('gui-headroom-val');
+
+    var heroCurrent = 0;
+    var heroTarget = 0;
+    var castRafId = 0;
+    var scrollIdleTimer = null;
+    var guiUserInteracted = false;
+
+    if (guiPauseBtn) {
+      guiPauseBtn.addEventListener('click', function () {
+        guiUserInteracted = true;
+      });
+    }
+
+    function computeScrollTargets() {
+      var vh = window.innerHeight || 800;
+
+      // Hero depth progress: 0 at top, 1 when hero leaves viewport
+      if (heroSection) {
+        var hRect = heroSection.getBoundingClientRect();
+        var hSpan = Math.max(hRect.height, 1);
+        heroTarget = Math.min(1, Math.max(0, -hRect.top / hSpan));
+      }
+
+      // Headroom meter progress: 0 as GUI card enters bottom, 1 when centered
+      if (guiSurface && !guiUserInteracted && !guiPaused) {
+        var gRect = guiSurface.getBoundingClientRect();
+        var startY = vh * 0.92;
+        var endY = vh * 0.30;
+        var gp = Math.min(1, Math.max(0, (startY - gRect.top) / Math.max(startY - endY, 1)));
+        if (isReducedMotion()) gp = 1;
+        var freeGb = (5.00 + 0.12 * gp).toFixed(2);
+        var savedGb = (34.00 * gp).toFixed(2);
+        var scaleVal = (0.08 + 0.60 * gp).toFixed(3);
+        if (guiHeadroomEl) guiHeadroomEl.textContent = 'Available Free Headroom: ' + freeGb + ' GB';
+        if (guiPeakEl) guiPeakEl.textContent = 'Peak Space Saved: ' + savedGb + ' GB';
+        if (guiProgressFill) guiProgressFill.style.transform = 'scaleX(' + scaleVal + ')';
+      }
+    }
+
+    function stepHeroParallax() {
+      if (isReducedMotion()) {
+        if (heroFg) heroFg.style.transform = 'translate3d(0, 0, 0)';
+        if (heroBg) heroBg.style.transform = 'translate3d(0, 0, 0)';
+        castRafId = 0;
+        return;
+      }
+      heroCurrent += (heroTarget - heroCurrent) * 0.12;
+      if (Math.abs(heroTarget - heroCurrent) < 0.001) {
+        heroCurrent = heroTarget;
+      }
+      var fgY = (-28 * heroCurrent).toFixed(2);
+      var bgY = (14 * heroCurrent).toFixed(2);
+      if (heroFg) heroFg.style.transform = 'translate3d(0, ' + fgY + 'px, 0)';
+      if (heroBg) heroBg.style.transform = 'translate3d(0, ' + bgY + 'px, 0)';
+
+      if (Math.abs(heroTarget - heroCurrent) > 0.001) {
+        castRafId = window.requestAnimationFrame(stepHeroParallax);
+      } else {
+        castRafId = 0;
+      }
+    }
+
+    function onScrollCast() {
+      computeScrollTargets();
+      if (!isReducedMotion()) {
+        document.documentElement.classList.add('cast-scrolling');
+        window.clearTimeout(scrollIdleTimer);
+        scrollIdleTimer = window.setTimeout(function () {
+          document.documentElement.classList.remove('cast-scrolling');
+        }, 180);
+        if (!castRafId) {
+          castRafId = window.requestAnimationFrame(stepHeroParallax);
+        }
+      } else {
+        stepHeroParallax();
+      }
+    }
+
+    window.addEventListener('scroll', onScrollCast, { passive: true });
+    window.addEventListener('resize', onScrollCast, { passive: true });
+    if (reducedMotionQuery && typeof reducedMotionQuery.addEventListener === 'function') {
+      reducedMotionQuery.addEventListener('change', onScrollCast);
+    }
+    computeScrollTargets();
+  })();
+
 })();

@@ -86,9 +86,9 @@
 
   <main id="main-content">
     <!-- Section 2: Full-Viewport Hero & Radial Particle Canvas -->
-    <section id="top" class="hero-section">
-      <canvas id="hero-particles" class="hero-canvas" aria-hidden="true"></canvas>
-      <div class="container hero-content">
+    <section id="top" class="hero-section" data-cast-ref="@cast:hero-section">
+      <canvas id="hero-particles" class="hero-canvas" data-cast-ref="@cast:hero-bg" data-cast-segue="segue-hero-depth" aria-hidden="true"></canvas>
+      <div class="container hero-content" data-cast-ref="@cast:hero-fg" data-cast-segue="segue-hero-depth">
         <div class="hero-lockup">
           <img src="./assets/favicon.svg" alt="" width="20" height="20">
           <span>ZeroExtract v0.2.0</span>
@@ -170,14 +170,18 @@
           </div>
           <div class="surface-card surface-card-aura">
             <div class="app-frame" data-ui>
-              <div class="tab-strip" role="tablist" aria-label="Archive format engines">
-                <button class="tab-btn" type="button" role="tab" data-engine="zip" aria-selected="true">ZIP / ZIP64</button>
-                <button class="tab-btn" type="button" role="tab" data-engine="rar" aria-selected="false">RAR4 / RAR5</button>
-                <button class="tab-btn" type="button" role="tab" data-engine="7z" aria-selected="false">7z Solid</button>
-                <button class="tab-btn" type="button" role="tab" data-engine="multi" aria-selected="false">Multi-Volume</button>
+              <div class="tab-strip" role="tablist" aria-label="Archive format engines" data-cast-ref="@cast:format-tablist">
+                <button class="tab-btn" type="button" role="tab" data-engine="zip" data-cast-ref="@cast:format-tab" data-reclaim="Reverse tail-truncation (SetEndOfFile / ftruncate) + 64 KB sparse holes" aria-selected="true">ZIP / ZIP64</button>
+                <button class="tab-btn" type="button" role="tab" data-engine="rar" data-cast-ref="@cast:format-tab" data-reclaim="4 KB–64 KB sparse hole punch (FSCTL_SET_ZERO_DATA / fallocate)" aria-selected="false">RAR4 / RAR5</button>
+                <button class="tab-btn" type="button" role="tab" data-engine="7z" data-cast-ref="@cast:format-tab" data-reclaim="4 KB–64 KB aligned sparse hole punch as solid blocks decode" aria-selected="false">7z Solid</button>
+                <button class="tab-btn" type="button" role="tab" data-engine="multi" data-cast-ref="@cast:format-tab" data-reclaim="Multi-volume unlink — deletes each split slice as payload commits" aria-selected="false">Multi-Volume</button>
+              </div>
+              <div id="cast-reclaim-bar" class="cast-reclaim-bar" data-cast-ref="@cast:reclaim-pill" data-cast-segue="segue-tab-reclaim" aria-live="polite">
+                <span class="cast-reclaim-dot" aria-hidden="true"></span>
+                <span id="cast-reclaim-text" class="cast-reclaim-text">Reverse tail-truncation (SetEndOfFile / ftruncate) + 64 KB sparse holes</span>
               </div>
 
-              <div class="engine-panel" data-engine-panel="zip">
+              <div class="engine-panel" data-cast-segue="segue-tab-reclaim" data-engine-panel="zip">
                 <div class="engine-head">
                   <span class="engine-class">ZipReverseExtractor</span>
                   <span class="engine-badge">zeroextract/formats/zip_reverse.py</span>
@@ -195,7 +199,7 @@
                 </div>
               </div>
 
-              <div class="engine-panel" data-engine-panel="rar" hidden>
+              <div class="engine-panel" data-cast-segue="segue-tab-reclaim" data-engine-panel="rar" hidden>
                 <div class="engine-head">
                   <span class="engine-class">RarSparseExtractor</span>
                   <span class="engine-badge">zeroextract/formats/rar_sparse.py</span>
@@ -213,7 +217,7 @@
                 </div>
               </div>
 
-              <div class="engine-panel" data-engine-panel="7z" hidden>
+              <div class="engine-panel" data-cast-segue="segue-tab-reclaim" data-engine-panel="7z" hidden>
                 <div class="engine-head">
                   <span class="engine-class">SevenZSparseExtractor</span>
                   <span class="engine-badge">zeroextract/formats/sevenz_sparse.py</span>
@@ -231,7 +235,7 @@
                 </div>
               </div>
 
-              <div class="engine-panel" data-engine-panel="multi" hidden>
+              <div class="engine-panel" data-cast-segue="segue-tab-reclaim" data-engine-panel="multi" hidden>
                 <div class="engine-head">
                   <span class="engine-class">MultiVolumeStreamer</span>
                   <span class="engine-badge">zeroextract/formats/multi_volume.py</span>
@@ -269,7 +273,7 @@
             <div class="terminal-frame" data-ui>
               <div class="terminal-bar">
                 <span class="terminal-dots">zeroextract v0.2.0 · exit 0 / 1 / 2 / 130</span>
-                <button id="copy-cli-btn" class="btn btn-inv-ghost" type="button">Copy Command</button>
+                <button id="copy-cli-btn" class="btn btn-inv-ghost cast-copy-btn" type="button" data-cast-ref="@cast:copy-cmd" data-cast-segue="segue-copy-flash"><span class="cast-copy-ring" aria-hidden="true"></span><span class="cast-copy-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="9" height="9" rx="1.5"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"/></svg></span><span class="cast-copy-label">Copy Command</span></button>
               </div>
               <div class="terminal-body">
                 <pre class="terminal-pre"><span class="term-dim">$</span> <span id="cli-command" class="term-cmd">zeroextract "D:\Downloads\GameArchive.zip" -o "D:\Games\GameArchive"</span>
@@ -305,12 +309,12 @@
                   <span class="gui-field-val">D:\Games\GameArchive</span>
                 </div>
               </div>
-              <div class="gui-metrics">
-                <span class="gui-headroom">Available Free Headroom: 5.12 GB</span>
+              <div class="gui-metrics" data-cast-ref="@cast:headroom-meter" data-cast-segue="segue-headroom-meter">
+                <span id="gui-headroom-val" class="gui-headroom">Available Free Headroom: 5.12 GB</span>
                 <span id="gui-peak-saved" class="gui-peak">Peak Space Saved: 34.00 GB</span>
               </div>
               <div class="gui-progress-track" aria-hidden="true">
-                <div id="gui-progress-fill" class="gui-progress-fill"></div>
+                <div id="gui-progress-fill" class="gui-progress-fill" data-cast-ref="@cast:headroom-bar" data-cast-segue="segue-headroom-meter"></div>
               </div>
               <div class="gui-actions">
                 <div class="gui-checks">
