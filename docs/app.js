@@ -6,12 +6,16 @@
   'use strict';
 
   var prefersReducedMotion = false;
+  var motionListeners = [];
   var motionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
   if (motionQuery) {
     prefersReducedMotion = motionQuery.matches;
     if (typeof motionQuery.addEventListener === 'function') {
       motionQuery.addEventListener('change', function (ev) {
         prefersReducedMotion = ev.matches;
+        for (var ml = 0; ml < motionListeners.length; ml++) {
+          motionListeners[ml](prefersReducedMotion);
+        }
       });
     }
   }
@@ -185,6 +189,11 @@
       drawFrame(false);
     });
 
+    motionListeners.push(function (reduced) {
+      if (reduced) stop();
+      else if (isVisible) start();
+    });
+
     start();
   }
 
@@ -202,19 +211,27 @@
 
   /* ==========================================================================
    * 3. Interactive SSD Storage Simulator (#simulator)
-   *    112 GB Partition | 100 GB Archive | 12.0 GB Free Space
+   *    Dynamic Archive Size & Free Space + Scenario Presets
    * ========================================================================== */
-  var TOTAL_DISK_GB = 112.0;
   var ARCHIVE_SIZE_GB = 100.0;
   var INITIAL_FREE_GB = 12.0;
+  var TOTAL_DISK_GB = ARCHIVE_SIZE_GB + INITIAL_FREE_GB;
+  var ACTIVE_FILENAME = 'Game_Backup_100GB.zip';
 
   var simModeBtns = document.querySelectorAll('[data-sim-mode]');
+  var simPresetBtns = document.querySelectorAll('[data-preset-archive]');
+  var simArchiveSlider = document.getElementById('sim-archive-slider');
+  var simFreeSlider = document.getElementById('sim-free-slider');
+  var simArchiveReadout = document.getElementById('sim-archive-readout');
+  var simFreeReadout = document.getElementById('sim-free-readout');
+  var simDriveTitle = document.getElementById('sim-drive-title');
   var simStatusBadge = document.getElementById('sim-status-badge');
   var simHeadline = document.getElementById('sim-headline-readout');
   var segExtracted = document.getElementById('ssd-seg-extracted');
   var segArchive = document.getElementById('ssd-seg-archive');
   var segFree = document.getElementById('ssd-seg-free');
   var errorOverlay = document.getElementById('ssd-error-overlay');
+  var errorTextEl = document.getElementById('ssd-error-text');
   var metricExtracted = document.getElementById('metric-extracted');
   var metricArchive = document.getElementById('metric-archive');
   var metricFree = document.getElementById('metric-free');
@@ -228,6 +245,13 @@
   var simPaused = prefersReducedMotion;
   var simInView = true;
   var simLastTs = 0;
+
+  motionListeners.push(function (reduced) {
+    if (reduced) {
+      simPaused = true;
+      setSimButtonState(true);
+    }
+  });
 
   function setSimButtonState(paused) {
     if (!pauseShowcaseBtn) return;
@@ -245,6 +269,25 @@
     }
   }
 
+  function updateSegLabelVisibility(segEl, pct) {
+    if (!segEl) return;
+    var label = segEl.querySelector('.ssd-seg-label');
+    if (!label) return;
+    if (pct < 14) label.classList.add('is-hidden');
+    else label.classList.remove('is-hidden');
+  }
+
+  function syncScenarioControls() {
+    TOTAL_DISK_GB = ARCHIVE_SIZE_GB + INITIAL_FREE_GB;
+    if (simArchiveSlider) simArchiveSlider.value = String(ARCHIVE_SIZE_GB);
+    if (simFreeSlider) simFreeSlider.value = String(INITIAL_FREE_GB);
+    if (simArchiveReadout) simArchiveReadout.textContent = ARCHIVE_SIZE_GB.toFixed(0) + ' GB';
+    if (simFreeReadout) simFreeReadout.textContent = INITIAL_FREE_GB.toFixed(0) + ' GB';
+    if (simDriveTitle) {
+      simDriveTitle.textContent = 'Local Disk (D:) \u2014 ' + TOTAL_DISK_GB.toFixed(0) + ' GB Partition';
+    }
+  }
+
   function renderSimulator() {
     if (!segExtracted || !segArchive || !segFree) return;
 
@@ -255,10 +298,12 @@
     var isOutOfSpace = false;
 
     if (simMode === 'zeroextract') {
-      extractedGb = ARCHIVE_SIZE_GB * simProgress;
+      extractedGb = ARCHIVE_SIZE_GB * Math.min(simProgress, 1);
       archiveGb = ARCHIVE_SIZE_GB - extractedGb;
       freeGb = INITIAL_FREE_GB;
       savedGb = extractedGb;
+
+      segExtracted.classList.remove('is-overflow');
 
       if (simStatusBadge) {
         simStatusBadge.className = 'sim-status-badge is-safe';
@@ -266,8 +311,8 @@
       }
       if (simHeadline) {
         simHeadline.textContent = simProgress >= 0.99
-          ? 'Done! Game_Backup_100GB.zip unpacked'
-          : 'Unpacking Game_Backup_100GB.zip (' + Math.round(simProgress * 100) + '%)';
+          ? 'Done! ' + ACTIVE_FILENAME + ' unpacked'
+          : 'Unpacking ' + ACTIVE_FILENAME + ' (' + Math.round(Math.min(simProgress, 1) * 100) + '%)';
       }
       if (errorOverlay) errorOverlay.setAttribute('hidden', '');
       if (metricFree) {
@@ -277,14 +322,16 @@
         telemetryText.textContent = 'As files unpack on the left, finished archive data clears on the right \u2014 total disk usage never doubles.';
       }
     } else {
-      // Standard Extractor: archive stays 100 GB, extracted grows until disk hits 112 GB (at 12% = 12 GB extracted)
-      var maxStandardProgress = INITIAL_FREE_GB / ARCHIVE_SIZE_GB; // 0.12
+      var maxStandardProgress = Math.min(1, INITIAL_FREE_GB / ARCHIVE_SIZE_GB);
       var clamped = Math.min(simProgress, maxStandardProgress);
       extractedGb = ARCHIVE_SIZE_GB * clamped;
       archiveGb = ARCHIVE_SIZE_GB;
       freeGb = Math.max(0, TOTAL_DISK_GB - (extractedGb + archiveGb));
       savedGb = 0;
-      isOutOfSpace = simProgress >= maxStandardProgress;
+      isOutOfSpace = INITIAL_FREE_GB < ARCHIVE_SIZE_GB && simProgress >= maxStandardProgress;
+
+      if (isOutOfSpace) segExtracted.classList.add('is-overflow');
+      else segExtracted.classList.remove('is-overflow');
 
       if (simStatusBadge) {
         simStatusBadge.className = isOutOfSpace ? 'sim-status-badge is-danger' : 'sim-status-badge is-safe';
@@ -294,20 +341,27 @@
       }
       if (simHeadline) {
         simHeadline.textContent = isOutOfSpace
-          ? 'Stopped at 12% \u2014 Out of disk space'
-          : 'Standard Extract (' + Math.round(simProgress * 100) + '%)';
+          ? 'Stopped at ' + Math.round(maxStandardProgress * 100) + '% \u2014 Out of disk space'
+          : 'Standard Extract (' + Math.round(Math.min(simProgress, 1) * 100) + '%)';
       }
       if (errorOverlay) {
-        if (isOutOfSpace) errorOverlay.removeAttribute('hidden');
-        else errorOverlay.setAttribute('hidden', '');
+        if (isOutOfSpace) {
+          if (errorTextEl) {
+            var deficitGb = Math.max(0, ARCHIVE_SIZE_GB - INITIAL_FREE_GB);
+            errorTextEl.textContent = 'Not enough disk space \u2014 Standard extractor needs ' + deficitGb.toFixed(0) + ' GB more';
+          }
+          errorOverlay.removeAttribute('hidden');
+        } else {
+          errorOverlay.setAttribute('hidden', '');
+        }
       }
       if (metricFree) {
         metricFree.className = isOutOfSpace ? 'ssd-metric-val is-danger' : 'ssd-metric-val';
       }
       if (telemetryText) {
         telemetryText.textContent = isOutOfSpace
-          ? 'Standard extractors keep the entire 100 GB archive until the end, filling your drive at 12 GB.'
-          : 'Standard extractors duplicate data on disk \u2014 watching your remaining 12 GB disappear.';
+          ? 'Standard extractors keep the entire ' + ARCHIVE_SIZE_GB.toFixed(0) + ' GB archive until the end, filling your drive at ' + INITIAL_FREE_GB.toFixed(0) + ' GB.'
+          : 'Standard extractors duplicate data on disk \u2014 watching your remaining ' + INITIAL_FREE_GB.toFixed(0) + ' GB disappear.';
       }
     }
 
@@ -318,6 +372,10 @@
     segExtracted.style.width = extractedPct.toFixed(2) + '%';
     segArchive.style.width = archivePct.toFixed(2) + '%';
     segFree.style.width = freePct.toFixed(2) + '%';
+
+    updateSegLabelVisibility(segExtracted, extractedPct);
+    updateSegLabelVisibility(segArchive, archivePct);
+    updateSegLabelVisibility(segFree, freePct);
 
     if (metricExtracted) metricExtracted.textContent = extractedGb.toFixed(1) + ' GB';
     if (metricArchive) metricArchive.textContent = archiveGb.toFixed(1) + ' GB';
@@ -333,15 +391,50 @@
     if (!simPaused && simInView && !prefersReducedMotion) {
       var speed = simMode === 'zeroextract' ? 0.14 : 0.11;
       simProgress += dt * speed;
+      var maxStdLoop = Math.min(1, INITIAL_FREE_GB / ARCHIVE_SIZE_GB) + 0.24;
       if (simMode === 'zeroextract' && simProgress > 1.08) {
         simProgress = 0.04;
-      } else if (simMode === 'standard' && simProgress > 0.36) {
+      } else if (simMode === 'standard' && simProgress > maxStdLoop) {
         simProgress = 0.02;
       }
       renderSimulator();
     }
     window.requestAnimationFrame(simLoop);
   }
+
+  for (var sp = 0; sp < simPresetBtns.length; sp++) {
+    simPresetBtns[sp].addEventListener('click', function () {
+      var arch = parseFloat(this.getAttribute('data-preset-archive') || '100');
+      var free = parseFloat(this.getAttribute('data-preset-free') || '12');
+      var file = this.getAttribute('data-preset-file') || 'Archive.zip';
+      ARCHIVE_SIZE_GB = arch;
+      INITIAL_FREE_GB = free;
+      ACTIVE_FILENAME = file;
+      for (var j = 0; j < simPresetBtns.length; j++) {
+        var active = simPresetBtns[j] === this;
+        simPresetBtns[j].classList.toggle('is-active', active);
+        simPresetBtns[j].setAttribute('aria-pressed', active ? 'true' : 'false');
+      }
+      syncScenarioControls();
+      simProgress = simMode === 'zeroextract' ? (prefersReducedMotion ? 0.58 : 0.08) : (prefersReducedMotion ? Math.min(0.9, (INITIAL_FREE_GB / ARCHIVE_SIZE_GB) + 0.04) : 0.03);
+      renderSimulator();
+    });
+  }
+
+  function handleCustomSliderInput() {
+    if (simArchiveSlider) ARCHIVE_SIZE_GB = parseFloat(simArchiveSlider.value || '100');
+    if (simFreeSlider) INITIAL_FREE_GB = parseFloat(simFreeSlider.value || '12');
+    ACTIVE_FILENAME = 'Custom_' + ARCHIVE_SIZE_GB.toFixed(0) + 'GB.zip';
+    for (var j = 0; j < simPresetBtns.length; j++) {
+      simPresetBtns[j].classList.remove('is-active');
+      simPresetBtns[j].setAttribute('aria-pressed', 'false');
+    }
+    syncScenarioControls();
+    renderSimulator();
+  }
+
+  if (simArchiveSlider) simArchiveSlider.addEventListener('input', handleCustomSliderInput);
+  if (simFreeSlider) simFreeSlider.addEventListener('input', handleCustomSliderInput);
 
   for (var sm = 0; sm < simModeBtns.length; sm++) {
     simModeBtns[sm].addEventListener('click', function () {
@@ -351,7 +444,7 @@
       for (var j = 0; j < simModeBtns.length; j++) {
         simModeBtns[j].setAttribute('aria-pressed', simModeBtns[j] === this ? 'true' : 'false');
       }
-      simProgress = simMode === 'zeroextract' ? (prefersReducedMotion ? 0.58 : 0.08) : (prefersReducedMotion ? 0.18 : 0.03);
+      simProgress = simMode === 'zeroextract' ? (prefersReducedMotion ? 0.58 : 0.08) : (prefersReducedMotion ? Math.min(0.9, (INITIAL_FREE_GB / ARCHIVE_SIZE_GB) + 0.04) : 0.03);
       renderSimulator();
     });
   }
@@ -373,6 +466,7 @@
     simObs.observe(simSection);
   }
 
+  syncScenarioControls();
   renderSimulator();
   window.requestAnimationFrame(simLoop);
 
@@ -472,6 +566,7 @@
   var cliCommandEl = document.getElementById('cli-command');
   var cliOutputEl = document.getElementById('cli-output');
   var copyCliBtn = document.getElementById('copy-cli-btn');
+  var cliCopyStatus = document.getElementById('cli-copy-status');
 
   for (var ct = 0; ct < cliTabs.length; ct++) {
     cliTabs[ct].addEventListener('click', function () {
@@ -486,18 +581,23 @@
     });
   }
 
-  function copyTextSafe(text, btn) {
+  function copyTextSafe(text, btn, statusEl) {
     if (!text) return;
     function flashCopied() {
+      if (statusEl) statusEl.textContent = 'Copied to clipboard.';
       if (!btn) return;
-      var labelSpan = btn.querySelector('span');
-      var orig = labelSpan ? labelSpan.textContent : btn.textContent;
+      var labelSpan = btn.querySelector('.cast-copy-label');
+      var orig = labelSpan ? labelSpan.getAttribute('data-orig-label') || labelSpan.textContent : btn.textContent;
+      if (labelSpan && !labelSpan.getAttribute('data-orig-label')) {
+        labelSpan.setAttribute('data-orig-label', orig);
+      }
       btn.classList.add('is-copied');
       if (labelSpan) labelSpan.textContent = 'Copied!';
       window.setTimeout(function () {
         btn.classList.remove('is-copied');
         if (labelSpan) labelSpan.textContent = orig;
-      }, 1500);
+        if (statusEl) statusEl.textContent = '';
+      }, 2000);
     }
 
     if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
@@ -528,7 +628,59 @@
 
   if (copyCliBtn && cliCommandEl) {
     copyCliBtn.addEventListener('click', function () {
-      copyTextSafe(cliCommandEl.textContent, copyCliBtn);
+      copyTextSafe(cliCommandEl.textContent, copyCliBtn, cliCopyStatus);
+    });
+  }
+
+  /* ==========================================================================
+   * 6b. FAQ Accordions (#faq) & Download Platform Tabs (#download)
+   * ========================================================================== */
+  var faqButtons = document.querySelectorAll('.faq-question');
+  for (var fb = 0; fb < faqButtons.length; fb++) {
+    faqButtons[fb].addEventListener('click', function () {
+      var expanded = this.getAttribute('aria-expanded') === 'true';
+      var panelId = this.getAttribute('aria-controls');
+      var panel = panelId ? document.getElementById(panelId) : null;
+      var item = this.closest('.faq-item');
+      this.setAttribute('aria-expanded', expanded ? 'false' : 'true');
+      if (panel) {
+        if (expanded) panel.setAttribute('hidden', '');
+        else panel.removeAttribute('hidden');
+      }
+      if (item) item.classList.toggle('is-open', !expanded);
+    });
+  }
+
+  var dlTabs = document.querySelectorAll('[data-dl-tab]');
+  var dlPanels = document.querySelectorAll('[data-dl-panel]');
+  for (var dt = 0; dt < dlTabs.length; dt++) {
+    dlTabs[dt].addEventListener('click', function () {
+      var target = this.getAttribute('data-dl-tab');
+      if (!target) return;
+      for (var i = 0; i < dlTabs.length; i++) {
+        dlTabs[i].setAttribute('aria-selected', dlTabs[i] === this ? 'true' : 'false');
+      }
+      for (var p = 0; p < dlPanels.length; p++) {
+        if (dlPanels[p].getAttribute('data-dl-panel') === target) dlPanels[p].removeAttribute('hidden');
+        else dlPanels[p].setAttribute('hidden', '');
+      }
+    });
+  }
+
+  var copyShaBtn = document.getElementById('copy-sha-btn');
+  var releaseShaEl = document.getElementById('release-sha256');
+  var dlCopyStatus = document.getElementById('dl-copy-status');
+  if (copyShaBtn && releaseShaEl) {
+    copyShaBtn.addEventListener('click', function () {
+      copyTextSafe(releaseShaEl.textContent, copyShaBtn, dlCopyStatus);
+    });
+  }
+
+  var copyDlCliBtn = document.getElementById('copy-dl-cli-btn');
+  var dlLinuxCmdEl = document.getElementById('dl-linux-cmd');
+  if (copyDlCliBtn && dlLinuxCmdEl) {
+    copyDlCliBtn.addEventListener('click', function () {
+      copyTextSafe(dlLinuxCmdEl.textContent, copyDlCliBtn, dlCopyStatus);
     });
   }
 
