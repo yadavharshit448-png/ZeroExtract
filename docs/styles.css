@@ -2378,3 +2378,31 @@ code {
     font-size: clamp(38px, 12.4vw, 60px);
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .enter-item {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .btn:active,
+  .step-card:hover,
+  .use-card:hover,
+  .safety-tile:hover,
+  .surface-card:hover {
+    transform: none !important;
+  }
+}
