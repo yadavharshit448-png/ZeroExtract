@@ -197,6 +197,8 @@ class SparsePuncher:
         return self._libc is not None and hasattr(self._libc, "fallocate")
 
     def _probe_macos_volume(self, path: str | os.PathLike) -> bool:
+        from zeroextract.fs._macos import punch_hole
+
         directory = os.path.realpath(path)
         if not os.path.isdir(directory):
             directory = os.path.dirname(directory)
@@ -208,7 +210,7 @@ class SparsePuncher:
                 fd = probe.fileno()
                 os.fsync(fd)
                 before = os.fstat(fd).st_blocks
-                self.punch_hole(fd, block, block)
+                punch_hole(fd, block, block)
                 os.fsync(fd)
                 return (os.fstat(fd).st_blocks < before
                         and not self.get_allocated_ranges(fd, block, block))

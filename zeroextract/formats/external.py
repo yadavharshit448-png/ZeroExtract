@@ -15,7 +15,6 @@ from zeroextract.safety.journal import durable_replace
 from zeroextract.safety.paths import collision_key
 
 
-
 def compute_file_crc32(path: Path) -> int:
     """Computes streaming CRC32 of an existing regular file."""
     crc = 0
@@ -32,7 +31,7 @@ def validate_external_targets(
 ) -> None:
     """Rejects duplicate or colliding destination paths before external extraction writes."""
     seen: set[str] = set()
-    file_dests: set[Path] = set()
+    file_dests: set[str] = set()
     resolved: list[tuple[Any, Path]] = []
     for entry in entries:
         dest = target_fn(out_dir, entry.name)
@@ -42,14 +41,14 @@ def validate_external_targets(
         seen.add(dkey)
         resolved.append((entry, dest))
         if not entry.is_dir:
-            file_dests.add(dest)
+            file_dests.add(dkey)
             stage = dest.with_name(dest.name + ".unpack_part")
             skey = collision_key(stage)
             if skey in seen:
                 raise FileExistsError(f"Output collision: {stage}")
             seen.add(skey)
     for entry, dest in resolved:
-        if any(parent in file_dests for parent in dest.parents):
+        if any(collision_key(parent) in file_dests for parent in dest.parents):
             raise FileExistsError(f"Output path collides with parent file: {entry.name}")
 
 

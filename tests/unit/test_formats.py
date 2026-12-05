@@ -650,7 +650,7 @@ class TestDirectZipContractAndExternalRecovery:
         create_simple_zip(archive, {name: b"contents" for name in names})
         original = archive.read_bytes()
         out = tmp_path / "out"
-        with pytest.raises(FileExistsError, match="[Cc]ollis?i?on|collides"):
+        with pytest.raises(FileExistsError, match="Output collision|collides with parent file"):
             ZipReverseExtractor(archive).extract_all(out)
         assert archive.read_bytes() == original
         assert not out.exists() or not list(out.iterdir())

@@ -12,6 +12,7 @@ from zeroextract.app.inspect import (
     matches_multipart_zip_sidecar_candidate,
     matches_rar_store_sidecar_candidate,
 )
+from zeroextract.safety.paths import collision_key
 
 
 @dataclass(frozen=True)
@@ -301,7 +302,6 @@ def run_preflight(
     """Unified non-mutating preflight validation and budget inspector for CLI, GUI, and --dry-run."""
     from zeroextract.formats import rar_store
     from zeroextract.formats.external import (
-        _norm_key as _ext_norm_key,
         check_verified_completed,
         validate_external_targets,
     )
@@ -543,18 +543,18 @@ def run_preflight(
                 raw_j = TransactionJournal.validate_existing_file(journal_file)
                 completed_map = raw_j.get("completed_members", {})
                 owned_staging_keys = {
-                    _ext_norm_key(Path(p))
+                    collision_key(Path(p))
                     for p in raw_j.get("active_staging", [])
                 }
 
             validate_external_targets(listing, out_dir, rar_store.target_for)
-            vol_keys = {_ext_norm_key(Path(v)) for v in discovered}
-            j_key = _ext_norm_key(journal_file)
+            vol_keys = {collision_key(Path(v)) for v in discovered}
+            j_key = collision_key(journal_file)
             protected_keys = vol_keys | {j_key}
             remaining_entries = []
             for entry in listing:
                 target = rar_store.target_for(out_dir, entry.name)
-                if _ext_norm_key(target) in protected_keys:
+                if collision_key(target) in protected_keys:
                     raise FileExistsError(f"Output already exists: {target}")
                 sz = entry.unpacked_size if is_rar else entry.size
                 if is_resumption and check_verified_completed(
@@ -574,7 +574,7 @@ def run_preflight(
                 if not entry.is_dir:
                     stage = target.with_name(target.name + ".unpack_part")
                     if stage.exists():
-                        if _ext_norm_key(stage) in owned_staging_keys:
+                        if collision_key(stage) in owned_staging_keys:
                             ext_warnings.append(
                                 f"Interrupted staging '{stage.name}' belongs to this resume session and will be replaced."
                             )
