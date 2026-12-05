@@ -122,17 +122,17 @@ jobs:
           trap 'sudo umount "$RUNNER_TEMP/quota"' EXIT
           ZEROEXTRACT_QUOTA_ROOT="$RUNNER_TEMP/quota" python -m pytest tests/unit/test_store_recovery.py -k real_quota
 
+      - name: Run E2E Test Suite
+        run: python tests/run_e2e_tests.py --tier all
+
       - name: Verify low-space extraction on APFS
         if: runner.os == 'macOS' && matrix.python-version == '3.12'
         run: |
           mkdir "$RUNNER_TEMP/quota"
-          hdiutil create -size 500m -format UDRW -fs APFS -volname ZeroExtractQuota "$RUNNER_TEMP/quota.dmg"
+          hdiutil create -size 500m -fs APFS -volname ZeroExtractQuota "$RUNNER_TEMP/quota.dmg"
           hdiutil attach "$RUNNER_TEMP/quota.dmg" -readwrite -nobrowse -mountpoint "$RUNNER_TEMP/quota"
           trap 'hdiutil detach "$RUNNER_TEMP/quota"' EXIT
           ZEROEXTRACT_QUOTA_ROOT="$RUNNER_TEMP/quota" python -m pytest tests/unit/test_store_recovery.py -k real_quota
-
-      - name: Run E2E Test Suite
-        run: python tests/run_e2e_tests.py --tier all
 
   test-gui:
     name: Run Offscreen GUI Tests (${{ matrix.os }})

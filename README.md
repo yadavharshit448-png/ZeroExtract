@@ -64,14 +64,16 @@ Want to unpack directly from File Explorer?
 
 ## Quick Start on macOS
 
-Install from a [source checkout](#option-2-install-from-source-python-39) with Python 3.12 for the optional desktop app. From the checkout, open Terminal and run:
+Install from a [source checkout](#option-2-install-from-source-python-39). With Python 3.12 available, open Terminal in the checkout and run:
 
 ```bash
-python3 -m pip install -e ".[gui]"
-python3 -m zeroextract --gui
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[gui]"
+python -m zeroextract --gui
 ```
 
-For the command line, install with `python3 -m pip install -e .`. Try `python3 -m zeroextract ~/Downloads/GameArchive.zip --dry-run` to check an archive before extracting. Use an APFS drive to reclaim space inside RAR Store archive parts. Archives with filenames that differ only by letter case or equivalent Unicode spellings are rejected on macOS to prevent files from overwriting each other.
+For a command-line-only setup, install with `python -m pip install -e .` in the virtual environment. Try `python -m zeroextract ~/Downloads/GameArchive.zip --dry-run` to check an archive before extracting. Use an APFS drive to reclaim space inside RAR Store archive parts. Archives with filenames that differ only by letter case or equivalent Unicode spellings are rejected on macOS to prevent files from overwriting each other.
 - To remove the right-click menu anytime, run **`uninstall_context_menu.bat`**.
 
 ---
