@@ -45,20 +45,20 @@ def test_normalize_version() -> None:
 def test_update_version_files_and_exe_metadata(tmp_path: Path) -> None:
     root = _copy_release_targets(tmp_path)
 
-    changed = release_script.update_version_files("0.2.2", root=root)
+    changed = release_script.update_version_files("99.0.1", root=root)
     assert len(changed) == 5
 
-    assert 'version = "0.2.2"' in (root / "pyproject.toml").read_text(encoding="utf-8")
-    assert 'version="0.2.2",' in (root / "setup.py").read_text(encoding="utf-8")
-    assert '__version__ = "0.2.2"' in (root / "zeroextract" / "__init__.py").read_text(encoding="utf-8")
-    assert "git tag v0.2.2 && git push origin v0.2.2" in (root / "README.md").read_text(encoding="utf-8")
+    assert 'version = "99.0.1"' in (root / "pyproject.toml").read_text(encoding="utf-8")
+    assert 'version="99.0.1",' in (root / "setup.py").read_text(encoding="utf-8")
+    assert '__version__ = "99.0.1"' in (root / "zeroextract" / "__init__.py").read_text(encoding="utf-8")
+    assert "git tag v99.0.1 && git push origin v99.0.1" in (root / "README.md").read_text(encoding="utf-8")
 
     html = (root / "docs" / "index.html").read_text(encoding="utf-8")
-    assert '<span class="badge-new" data-release-version>v0.2.2</span>' in html
-    assert "zeroextract v0.2.2" in html
-    assert "ZeroExtract v0.2.2" in html
-    assert "<code>zeroextract.exe</code> · v0.2.2" in html
-    assert "https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.2.2/zeroextract.exe" in html
+    assert '<span class="badge-new" data-release-version>v99.0.1</span>' in html
+    assert "zeroextract v99.0.1" in html
+    assert "ZeroExtract v99.0.1" in html
+    assert "<code>zeroextract.exe</code> · v99.0.1" in html
+    assert "https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v99.0.1/zeroextract.exe" in html
 
     fake_exe = root / "zeroextract.exe"
     payload = b"MZ" + (b"\x00" * (2 * 1024 * 1024 + 123))
@@ -78,27 +78,29 @@ def test_update_version_files_and_exe_metadata(tmp_path: Path) -> None:
 
 def test_update_changelog_prepends_and_is_idempotent(tmp_path: Path) -> None:
     root = _copy_release_targets(tmp_path)
+    cur_ver = release_script.verify_release_metadata(root=root)
     commits = ["abc1234 Add automated release script", "def5678 Update docs"]
 
-    added = release_script.update_changelog("0.2.2", commits, root=root, release_date="2026-12-06")
+    added = release_script.update_changelog("99.0.1", commits, root=root, release_date="2026-12-06")
     assert added is True
 
     text = (root / "CHANGELOG.md").read_text(encoding="utf-8")
-    assert "## [v0.2.2] - 2026-12-06" in text
+    assert "## [v99.0.1] - 2026-12-06" in text
     assert "- Add automated release script (`abc1234`)" in text
-    assert text.index("## [v0.2.2]") < text.index("## [v0.2.1]")
+    assert text.index("## [v99.0.1]") < text.index(f"## [v{cur_ver}]")
 
-    added_again = release_script.update_changelog("0.2.2", commits, root=root, release_date="2026-12-06")
+    added_again = release_script.update_changelog("99.0.1", commits, root=root, release_date="2026-12-06")
     assert added_again is False
 
 
 def test_verify_release_metadata_checks_agreement_and_exe(tmp_path: Path) -> None:
     """Metadata verification catches tag, package, changelog, and executable mismatches (D2)."""
     root = _copy_release_targets(tmp_path)
-    assert release_script.verify_release_metadata(root=root, tag="v0.2.1") == "0.2.1"
+    cur_ver = release_script.verify_release_metadata(root=root)
+    assert release_script.verify_release_metadata(root=root, tag=f"v{cur_ver}") == cur_ver
 
     with pytest.raises(ValueError, match="does not match"):
-        release_script.verify_release_metadata("0.2.2", root=root, tag="v0.2.1")
+        release_script.verify_release_metadata("99.0.1", root=root, tag=f"v{cur_ver}")
 
     with pytest.raises(ValueError, match="Release metadata mismatch"):
         release_script.verify_release_metadata(root=root, tag="v9.9.9")
@@ -108,12 +110,12 @@ def test_verify_release_metadata_checks_agreement_and_exe(tmp_path: Path) -> Non
     orig_cl = cl_p.read_text(encoding="utf-8")
     cl_p.write_text("# Changelog\n", encoding="utf-8")
     with pytest.raises(ValueError, match="CHANGELOG.md"):
-        release_script.verify_release_metadata(root=root, tag="v0.2.1")
+        release_script.verify_release_metadata(root=root, tag=f"v{cur_ver}")
     cl_p.write_text(orig_cl, encoding="utf-8")
 
     # Mismatched __init__.py version fails
     init_p = root / "zeroextract" / "__init__.py"
-    init_p.write_text('__version__ = "0.2.0"\n', encoding="utf-8")
+    init_p.write_text('__version__ = "0.0.1"\n', encoding="utf-8")
     with pytest.raises(ValueError, match="zeroextract/__init__.py"):
         release_script.verify_release_metadata(root=root)
 
@@ -354,6 +356,7 @@ def test_release_script_git_guards_and_throwaway_repo_push(tmp_path: Path) -> No
     subprocess.run(["git", "remote", "add", "origin", str(remote_repo)], cwd=work, check=True)
 
     _copy_release_targets(work)
+    cur_ver = release_script.verify_release_metadata(root=work)
     subprocess.run(["git", "add", "-A"], cwd=work, check=True)
     subprocess.run(["git", "commit", "-m", "initial"], cwd=work, check=True, capture_output=True)
 
@@ -362,35 +365,35 @@ def test_release_script_git_guards_and_throwaway_repo_push(tmp_path: Path) -> No
     orig_readme = readme.read_text(encoding="utf-8")
     readme.write_text(orig_readme + "\n# dirty\n", encoding="utf-8")
     with pytest.raises(SystemExit, match="uncommitted changes"):
-        release_script.main(["0.2.2", "--skip-tests", "--skip-build"], root=work)
-    assert 'version = "0.2.1"' in (work / "pyproject.toml").read_text(encoding="utf-8")
+        release_script.main(["99.0.1", "--skip-tests", "--skip-build"], root=work)
+    assert f'version = "{cur_ver}"' in (work / "pyproject.toml").read_text(encoding="utf-8")
     readme.write_text(orig_readme, encoding="utf-8")
 
     # 2. Pre-staged change in index aborts BEFORE modifying any files
     (work / "extra.txt").write_text("staged", encoding="utf-8")
     subprocess.run(["git", "add", "extra.txt"], cwd=work, check=True)
     with pytest.raises(SystemExit, match="pre-staged"):
-        release_script.main(["0.2.2", "--skip-tests", "--skip-build"], root=work)
-    assert 'version = "0.2.1"' in (work / "pyproject.toml").read_text(encoding="utf-8")
+        release_script.main(["99.0.1", "--skip-tests", "--skip-build"], root=work)
+    assert f'version = "{cur_ver}"' in (work / "pyproject.toml").read_text(encoding="utf-8")
     subprocess.run(["git", "reset", "HEAD", "extra.txt"], cwd=work, check=True, capture_output=True)
     (work / "extra.txt").unlink()
 
     # 3. Wrong branch aborts BEFORE modifying any files
     subprocess.run(["git", "checkout", "-b", "release-prep"], cwd=work, check=True, capture_output=True)
     with pytest.raises(SystemExit, match="expected 'main'"):
-        release_script.main(["0.2.2", "--skip-tests", "--skip-build"], root=work)
-    assert 'version = "0.2.1"' in (work / "pyproject.toml").read_text(encoding="utf-8")
+        release_script.main(["99.0.1", "--skip-tests", "--skip-build"], root=work)
+    assert f'version = "{cur_ver}"' in (work / "pyproject.toml").read_text(encoding="utf-8")
 
     # 4. Detached HEAD aborts BEFORE modifying any files
     head_sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=work, capture_output=True, text=True, check=True).stdout.strip()
     subprocess.run(["git", "checkout", "--detach", head_sha], cwd=work, check=True, capture_output=True)
     with pytest.raises(SystemExit, match="Detached HEAD"):
-        release_script.main(["0.2.2", "--skip-tests", "--skip-build", "--branch", ""], root=work)
+        release_script.main(["99.0.1", "--skip-tests", "--skip-build", "--branch", ""], root=work)
     subprocess.run(["git", "checkout", "release-prep"], cwd=work, check=True, capture_output=True)
 
     # 5. Releasing on checked-out branch with --branch release-prep pushes THAT branch and exact tag SHA
     rc = release_script.main(
-        ["0.2.2", "--skip-tests", "--skip-build", "--branch", "release-prep"],
+        ["99.0.1", "--skip-tests", "--skip-build", "--branch", "release-prep"],
         root=work,
     )
     assert rc == 0
@@ -403,7 +406,7 @@ def test_release_script_git_guards_and_throwaway_repo_push(tmp_path: Path) -> No
         check=True,
     ).stdout.strip()
     remote_tag = subprocess.run(
-        ["git", "rev-parse", "refs/tags/v0.2.2^{commit}"],
+        ["git", "rev-parse", "refs/tags/v99.0.1^{commit}"],
         cwd=remote_repo,
         capture_output=True,
         text=True,
