@@ -36,6 +36,14 @@ jobs:
       - name: Run Unit Tests
         run: python -m pytest tests/unit
 
+      - name: Verify extraction on a bounded filesystem
+        if: runner.os == 'Linux'
+        run: |
+          mkdir "$RUNNER_TEMP/quota"
+          sudo mount -t tmpfs -o size=256m,mode=1777 tmpfs "$RUNNER_TEMP/quota"
+          trap 'sudo umount "$RUNNER_TEMP/quota"' EXIT
+          ZEROEXTRACT_QUOTA_ROOT="$RUNNER_TEMP/quota" python -m pytest tests/unit/test_store_recovery.py -k real_quota
+
       - name: Run E2E Test Suite
         run: python tests/run_e2e_tests.py --tier all
 
@@ -59,13 +67,14 @@ jobs:
 
       - name: Build zeroextract.exe
         run: |
-          pyinstaller --onefile --icon zeroextract.ico --name zeroextract --clean run_zeroextract.py
+          python -m PyInstaller --clean --noconfirm zeroextract.spec
+          python tests/smoke_executable.py dist/zeroextract.exe
 
       - name: Upload Windows Artifact
         uses: actions/upload-artifact@v4
         with:
           name: zeroextract-windows-x64
-          path: dist/zeroextract.exe
+          path: dist/*.exe
 
   build-pypi:
     name: Build PyPI Package (Wheel & sdist)

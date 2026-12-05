@@ -1,10 +1,4 @@
-"""7z archive format parser and in-place sparse extraction engine.
-
-Parses 7z technical listings (7z l -slt) to determine entry metadata and
-solid block pack offsets, extracts members via 7z/7zz/7za, and punches
-sparse holes (FSCTL_SET_ZERO_DATA on Windows / fallocate on Linux) into
-completed pack blocks in real time to recycle physical disk sectors.
-"""
+"""7z listing and full-space external decoding with source retention."""
 
 from __future__ import annotations
 
@@ -17,6 +11,8 @@ import sys
 import threading
 from typing import Callable, Dict, List, NamedTuple, Optional
 
+from zeroextract.formats.external import extract_to_file
+from zeroextract.formats.rar_store import target_for
 from zeroextract.fs.sparse import SparsePuncher
 from zeroextract.safety.exceptions import CorruptionError
 
@@ -95,7 +91,7 @@ def parse_7z_slt_output(output: str) -> List[SevenZFileEntry]:
         attrs = fields.get("Attributes", "")
         is_dir = folder_attr == "+" or attrs.startswith("D")
 
-        size = _parse_int(fields.get("Size", "0"))
+        size = _parse_int(fields.get("Size", ""), -1)
         packed_size = _parse_int(fields.get("Packed Size", "0"))
         offset = _parse_int(fields.get("Offset", "0"))
         block_index = _parse_int(fields.get("Block", "-1"), default=-1)
@@ -198,134 +194,27 @@ class SevenZSparseExtractor:
         total_unpacked = sum(e.size for e in file_entries)
         total_packed = sum(e.packed_size for e in file_entries)
 
-        entry_by_norm: Dict[str, SevenZFileEntry] = {
-            e.name.replace("\\", "/").lower(): e for e in file_entries
-        }
-        # Track remaining files per solid block so we only punch a block after all its files finish
-        block_remaining: Dict[int, int] = {}
-        block_ranges: Dict[int, tuple[int, int]] = {}
-        for e in file_entries:
-            if e.block_index >= 0:
-                block_remaining[e.block_index] = block_remaining.get(e.block_index, 0) + 1
-                if e.packed_size > 0 and e.block_index not in block_ranges:
-                    block_ranges[e.block_index] = (SEVENZ_HEADER_SIZE + e.offset, e.packed_size)
-
-        if enable_sparse_punch:
-            try:
-                self.puncher.mark_as_sparse(self.archive_path)
-            except Exception:
-                pass
-
-        if sys.platform == "win32":
-            try:
-                subprocess.run(
-                    ["compact", "/c", str(out_dir)],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    check=False,
-                )
-            except Exception:
-                pass
+        if not entries or any(e.size < 0 for e in file_entries):
+            raise ValueError("Cannot establish unpacked size for external 7z decoder")
+        if shutil.disk_usage(out_dir).free < total_unpacked:
+            raise OSError(28, f"External 7z decoding needs {total_unpacked} output bytes")
 
         pwd_arg = f"-p{password}" if password is not None else "-p"
-        cmd = [
-            self.sevenz_bin,
-            "x",
-            "-y",
-            "-bb1",
-            pwd_arg,
-            f"-o{out_dir}",
-            str(self.archive_path),
-        ]
-
-        bytes_done = 0
-        files_extracted = 0
-        completed_blocks: set[int] = set()
-
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            errors="replace",
-        )
-        assert proc.stdout is not None
-
-        def _punch_block(blk_idx: int) -> None:
-            if not enable_sparse_punch or blk_idx in completed_blocks:
-                return
-            completed_blocks.add(blk_idx)
-            if blk_idx in block_ranges:
-                off, length = block_ranges[blk_idx]
-                if length >= 65536:
-                    try:
-                        freed = self.puncher.punch_hole(
-                            self.archive_path,
-                            offset=off,
-                            length=length,
-                            cluster_size=65536,
-                        )
-                        if freed > 0 and on_space_saved is not None:
-                            on_space_saved(freed)
-                    except Exception:
-                        pass
-
-        pending_block_to_punch: Optional[int] = None
-        for line in proc.stdout:
-            if cancel_event is not None and cancel_event.is_set():
-                proc.terminate()
-                proc.wait()
-                raise InterruptedError("Extraction cancelled by user.")
-
-            stripped = line.strip()
-            if stripped.startswith("- "):
-                # Previous file finished extracting
-                if pending_block_to_punch is not None:
-                    _punch_block(pending_block_to_punch)
-                    pending_block_to_punch = None
-
-                member_rel = stripped[2:].strip().replace("\\", "/")
-                entry = entry_by_norm.get(member_rel.lower())
-                if entry is not None:
-                    bytes_done += entry.size
-                    files_extracted += 1
-                    if progress_cb:
-                        progress_cb(entry.name, bytes_done, total_unpacked, total_packed)
-                    if on_member_extracted:
-                        on_member_extracted(entry.name)
-
-                    if entry.block_index >= 0 and entry.block_index in block_remaining:
-                        block_remaining[entry.block_index] -= 1
-                        if block_remaining[entry.block_index] <= 0:
-                            pending_block_to_punch = entry.block_index
-
-        if pending_block_to_punch is not None:
-            _punch_block(pending_block_to_punch)
-
-        rc = proc.wait()
-        stderr_out = proc.stderr.read() if proc.stderr else ""
-        if rc != 0:
-            if "Wrong password" in stderr_out or "Data Error in encrypted file" in stderr_out:
-                raise PermissionError(f"Incorrect password for 7z archive: {stderr_out.strip()}")
-            raise RuntimeError(f"7z extraction failed (exit {rc}): {stderr_out.strip()}")
-
-        # Remove or truncate source archive upon successful completion
-        orig_size = 0
-        try:
-            orig_size = self.archive_path.stat().st_size
-            self.archive_path.unlink()
-            if orig_size > 0 and on_space_saved is not None:
-                on_space_saved(orig_size)
-        except Exception:
-            try:
-                with open(self.archive_path, "wb") as f:
-                    f.truncate(0)
-                if orig_size > 0 and on_space_saved is not None:
-                    on_space_saved(orig_size)
-            except Exception:
-                pass
-
-        return files_extracted
+        done = 0
+        for entry in entries:
+            dest = target_for(out_dir, entry.name)
+            if entry.is_dir:
+                dest.mkdir(parents=True, exist_ok=True)
+                continue
+            cmd = [self.sevenz_bin, "x", "-so", "-spd", pwd_arg, "--",
+                   str(self.archive_path), entry.name]
+            extract_to_file(cmd, dest, entry.size, cancel_event)
+            done += entry.size
+            if progress_cb:
+                progress_cb(entry.name, done, total_unpacked, total_packed)
+            if on_member_extracted:
+                on_member_extracted(entry.name)
+        return len(file_entries)
 
 
 __all__ = [

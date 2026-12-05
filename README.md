@@ -4,7 +4,7 @@
 
 [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-250%20Passed%20(100%25)-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/Tests-306%20Automated-brightgreen.svg)]()
 [![Platform: Windows & Linux](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-lightgrey.svg)]()
 
 [Website & Direct Downloads](https://yadavharshit448-png.github.io/ZeroExtract/) &bull; [GitHub Releases](https://github.com/yadavharshit448-png/ZeroExtract/releases/latest) &bull; [Sponsor / Commercial Inquiry](https://yadavharshit448-png.github.io/ZeroExtract/#support)
@@ -81,12 +81,12 @@ ZeroExtract utilizes a multi-layered filesystem and compression pipeline:
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
-1. **0-Byte Preflight Verification Shield**: Before modifying or truncating a single byte of your archive, ZeroExtract scans Central Directories, headers, and member CRCs in memory. If corruption, truncated downloads, or bad CRCs are detected, it **aborts immediately** with an informative report, leaving your archive 100% untouched.
-2. **Reverse Tail-First Truncation**: Standard archives store files head-to-tail. ZeroExtract parses the Central Directory and extracts entries in **reverse order (tail-to-head)**. As each entry finishes, the source file is physically truncated from the tail, immediately returning free drive clusters to Windows NTFS.
-3. **NTFS Sparse Hole-Punching**: For huge monolithic files (e.g., 20 GB `.pak` or `.dat` files) stored inside archives, ZeroExtract issues native Win32 `FSCTL_SET_SPARSE` and `FSCTL_SET_ZERO_DATA` controls, punching 64KB cluster-aligned zero holes directly into the source archive while streaming the decompressed payload.
-4. **Multi-Part Volume Unlinking**: Automatically detects split archives (`.z01`...`.zip`, `.part1.rar`...`.partN.rar`, `.001`...`.00N`) and progressively unlinks each completed slice file the instant all its contained members are written to disk.
-5. **Crash-Safe 2-Phase Commit Journal**: Extraction progress is logged to `.unpack_journal.json`. If a power cut or system crash occurs midway, running ZeroExtract again seamlessly picks up where it left off without starting over.
-6. **Atomic File Staging**: Output files are written to `.unpack_part` temporary files and committed atomically via `os.replace` only after CRC32 verification passes. If extraction is aborted, no corrupt or half-written game files remain.
+1. **Unified Preflight & `--dry-run`**: CLI extraction, CLI `--dry-run`, GUI extraction, GUI dry-run, and the GUI Test button all route through `run_preflight()` (`PreflightShield.inspect()`). It validates headers, CRCs, passwords, and destination collisions without mutating any archive, then reports the selected strategy, what was verified, per-filesystem required/available bytes, and the first budget-exceeding point.
+2. **Reverse Tail-First Truncation & Sparse Hole-Punching (ZIP / ZIP64)**: Single ZIP/ZIP64 archives are extracted in **reverse order (tail-to-head)** with physical tail truncation after every member plus 64 KiB cluster-aligned sparse hole punching (`FSCTL_SET_ZERO_DATA` on NTFS/ReFS, `fallocate(FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE)` on Linux) for large entries.
+3. **Multipart RAR4 Store (`-m0`) Progressive Reclamation**: Multi-volume RAR4 Store sets are verified upfront and extracted in batches with `os.fsync`, SHA-256 readback verification, dual-slot `.cursor` checkpoints, HMAC-authenticated `.rar-store-journal.json` manifests, 64 KiB sparse hole-punching, and progressive intermediate volume unlinking (journaled via `unlink_intent` before deletion so crashes resume cleanly even after `part01` is gone).
+4. **Multipart ZIP Member-Level Reclamation**: Split ZIP sets (`.z01`/`.zip`, `.zip.001`) build a verified Central Directory + Local File Header dependency map with upfront CRC32 validation and an HMAC-authenticated `.zip-multi-journal.json` restart journal, unlinking consumed volumes progressively as dependent members are fsynced and atomically published (falling back to full source retention for unsafe/bit-3 layouts).
+5. **Conservative External Decoders (Compressed RAR / RAR5 / 7z)**: Compressed RAR4, RAR5, and 7z archives use `UnRAR` or `7z` with full source retention (no `compact /c`), upfront size/budget verification, and atomic `.unpack_part` staging.
+6. **Crash-Safe 2-Phase Commit & Atomic Staging**: Output files are written to `.unpack_part`, flushed with `os.fsync`, and atomically promoted via `durable_replace` (`MoveFileExW` / `os.replace`). Sidecar journals (`.<archive>.zeroextract-journal.json`, `.rar-store-journal.json`, `.zip-multi-journal.json`) are removed automatically on 100% completion.
 
 ---
 
@@ -98,7 +98,7 @@ ZeroExtract utilizes a multi-layered filesystem and compression pipeline:
    ```cmd
    zeroextract.exe "D:\Downloads\GameArchive.zip"
    ```
-3. *(Optional)* Download the repo/scripts and double-click **`install_context_menu.bat`** to add **"Extract with ZeroExtract (No Extra Space)"** to your Windows Explorer right-click menu for `.zip`, `.rar`, and `.7z` files.
+3. *(Optional)* Run **`install_context_menu.bat`** to install `zeroextract.exe` and `zeroextract-explorer.exe` into `%LOCALAPPDATA%\Programs\ZeroExtract\` and add the cascading **"ZeroExtract >"** Windows Explorer right-click menu (*Open*, *Extract files...*, *Extract to archive folder*, *Extract Here*, and *Test archive (Dry-Run)*) with single-instance coalescing for multi-part selections.
 
 ### Option 2: Install from Source (Python 3.9+)
 Clone or download this repository, then install with pip:
@@ -160,9 +160,12 @@ zeroextract "D:\Downloads\BigGame.zip" -o "D:\Games\BigGame"
 | Flag | Short | Description |
 |---|---|---|
 | `--output-dir` | `-o` | Destination directory for extracted game files |
+| `--extract-here` | | Extract directly into the archive's parent directory instead of creating a subfolder |
 | `--gui` | | Launch the interactive desktop Graphical User Interface |
+| `--extract-dialog` | | With `--gui`, open the Extraction Path and Options dialog immediately |
 | `--dry-run` | | Simulate extraction without modifying files or shrinking archive |
 | `--no-verify` | | Skip 0-byte preflight verification (start extracting immediately) |
+| `--recover` | | Attempt safe Local File Header recovery on EOCD-less ZIPs without a journal |
 | `--min-headroom` | | Minimum free disk space cushion in bytes (default: `10485760` / 10 MB) |
 | `--chunk-size` | | I/O streaming buffer and sparse cluster chunk size (default: `1048576` / 1 MB) |
 | `--quiet` | `-q` | Suppress interactive progress bar (ideal for scripts/batch) |
@@ -177,7 +180,8 @@ zeroextract "D:\Downloads\BigGame.zip" -o "D:\Games\BigGame"
 | Failure Mode | How ZeroExtract Protects Your Data |
 |---|---|
 | **Corrupted Download / Bad CRC** | Preflight Shield validates member CRCs before extraction. Aborts with 0 bytes extracted and 0 bytes truncated from archive. |
-| **Power Cut / Crash Midway** | `.unpack_journal.json` tracks completed files. Re-running the command resumes immediately from the next pending member. |
+| **Power Cut / Cancel Midway** | A sidecar journal (`.<archive>.zeroextract-journal.json`) beside the archive tracks completed files. Because ZIP extraction truncates the archive in-place, keep the sidecar journal to resume—even if you deleted the partial output folder (resuming extracts only remaining entries). |
+| **Missing EOCD / Lost Journal** | If a partially extracted ZIP lost both its EOCD and journal, pass `--recover` to validate remaining Local File Headers and CRCs in memory before resuming extraction. *Limitations:* `--recover` requires unambiguous entry boundaries and rejects encrypted entries, data-descriptor (`bit 3`) layouts, unsupported compression methods, and mid-entry truncations without modifying the archive. |
 | **Aborted Mid-File** | Active files are written to `.unpack_part`. On abort, `.unpack_part` is cleaned up so no broken files are left in the game folder. |
 | **Low Disk Headroom** | Headroom monitor checks free space continuously. If free disk space drops below `--min-headroom`, extraction safely pauses/aborts before disk fills. |
 | **Malicious Zip Slip** | Path traversal attacks (`../../evil.dll`) are sanitized and rejected with `PathTraversalError`. |
@@ -186,40 +190,40 @@ zeroextract "D:\Downloads\BigGame.zip" -o "D:\Games\BigGame"
 
 ## 🧪 Comprehensive Verification Suite
 
-ZeroExtract includes an extensive, 4-tier test suite covering 250 test cases:
+ZeroExtract includes an extensive unit and 4-tier E2E test suite (306 automated tests):
 
 ```bash
 # Run all unit tests
-pytest tests/unit
+python -m pytest tests/unit
 
 # Run full 4-tier E2E test suite (feature coverage, boundary cases, combinations, real-world)
 python tests/run_e2e_tests.py --tier all
 ```
 
 **Test Coverage Results:**
-- **Unit Tests**: 75 / 75 Passed (100%)
+- **Unit Tests**: 131 Passed, 1 conditional skip (`test_real_quota`, requires `ZEROEXTRACT_QUOTA_ROOT` or privileged Windows mount)
 - **Tier 1 (Feature Coverage F1–F14)**: 70 / 70 Passed (100%)
 - **Tier 2 (Boundary & Corner Cases)**: 73 / 73 Passed (100%)
 - **Tier 3 (Subsystem Combinations)**: 18 / 18 Passed (100%)
 - **Tier 4 (Real-World Scenarios)**: 14 / 14 Passed (100%)
-- **Total**: **250 / 250 Passed** (Zero failures, zero skipped)
+- **Total**: **306 Passed** (1 conditional quota skip on unprivileged Windows)
 
 ---
 
 ## 📦 Deployment & Distribution
 
-### 1. Standalone Windows Executable (`zeroextract.exe`)
-Build a single self-contained executable that users can run without installing Python:
+### 1. Standalone Windows Executables (`zeroextract.exe` & `zeroextract-explorer.exe`)
+Build both the console CLI executable and the windowless Explorer launcher via `zeroextract.spec`, smoke-test, and install into `%LOCALAPPDATA%\Programs\ZeroExtract\`:
 ```cmd
 build_exe.bat
 ```
-The output file will be in `dist\zeroextract.exe`.
+The built binaries will be in `dist\zeroextract.exe` and `dist\zeroextract-explorer.exe`.
 
 ### 2. Windows Explorer Right-Click Integration
-Double-click `install_context_menu.bat` to add **"Extract with ZeroExtract (No Extra Space)"** to your Windows right-click menu. To remove it later, run `uninstall_context_menu.bat`.
+Double-click `install_context_menu.bat` to install the binaries and register the cascading **"ZeroExtract >"** Windows Explorer right-click menu (using the single-instance `zeroextract-explorer.exe` named-pipe coordinator). To remove it later, run `uninstall_context_menu.bat`.
 
 ### 3. GitHub Releases (Automated CI/CD)
-The repository includes `.github/workflows/release.yml`. Pushing a tag (`git tag v0.1.0 && git push origin v0.1.0`) automatically triggers GitHub Actions to run all 247 tests, build `zeroextract.exe`, build wheels, and publish a complete GitHub Release.
+The repository includes `.github/workflows/release.yml`. Pushing a tag (`git tag v0.2.0 && git push origin v0.2.0`) automatically triggers GitHub Actions to run all tests across Windows and Ubuntu, build `zeroextract.exe` and `zeroextract-explorer.exe`, build wheels, and publish a complete GitHub Release.
 
 ### 4. PyPI Deployment
 To publish to the Python Package Index so anyone can run `pip install zeroextract`:

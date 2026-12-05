@@ -396,9 +396,9 @@
             <div class="app-frame" data-ui>
               <div class="tab-strip" role="tablist" aria-label="Supported archive formats">
                 <button class="tab-btn" type="button" role="tab" data-engine="zip" data-reclaim="Extracts from back to front and shrinks the ZIP file after every entry." aria-selected="true">ZIP &amp; ZIP64</button>
-                <button class="tab-btn" type="button" role="tab" data-engine="rar" data-reclaim="Frees disk space inside your RAR archive while files unpack." aria-selected="false">RAR4 &amp; RAR5</button>
-                <button class="tab-btn" type="button" role="tab" data-engine="7z" data-reclaim="Reclaims space as compressed 7z blocks finish unpacking." aria-selected="false">7z Archives</button>
-                <button class="tab-btn" type="button" role="tab" data-engine="multi" data-reclaim="Automatically deletes each finished .part1 / .z01 / .001 slice as it goes." aria-selected="false">Multi-Part Splits</button>
+                <button class="tab-btn" type="button" role="tab" data-engine="rar" data-reclaim="Multipart RAR4 Store (-m0) punches sparse holes and unlinks finished parts; compressed RAR4/RAR5 retains sources via UnRAR." aria-selected="false">RAR4 &amp; RAR5</button>
+                <button class="tab-btn" type="button" role="tab" data-engine="7z" data-reclaim="Verifies sizes &amp; budgets upfront and extracts via 7-Zip with full source retention." aria-selected="false">7z Archives</button>
+                <button class="tab-btn" type="button" role="tab" data-engine="multi" data-reclaim="Unlinks finished RAR4 Store and safe multipart ZIP slices progressively with crash-safe restart journals." aria-selected="false">Multi-Part Splits</button>
               </div>
 
               <div id="cast-reclaim-bar" class="cast-reclaim-bar" aria-live="polite">
@@ -429,15 +429,15 @@
                   <span class="engine-class">RAR4 &amp; RAR5 Archives</span>
                   <span class="engine-badge">Encrypted Headers Supported</span>
                 </div>
-                <p class="engine-detail">Streams RAR downloads directly to your folder while releasing finished data back to Windows or Linux as extraction moves forward.</p>
+                <p class="engine-detail">Multipart RAR4 Store (<code>-m0</code>) archives stream with progressive sparse hole-punching, dual-slot <code>.cursor</code> checkpoints, and progressive volume unlinking. Compressed RAR4/RAR5 archives retain source volumes and decode safely via UnRAR.</p>
                 <div class="spec-grid">
                   <div class="spec-cell">
-                    <span class="spec-k">Compatibility</span>
-                    <span class="spec-v">Modern RAR5 &amp; classic RAR4</span>
+                    <span class="spec-k">RAR4 Store (-m0)</span>
+                    <span class="spec-v">Sparse punch + volume unlink + resume</span>
                   </div>
                   <div class="spec-cell">
-                    <span class="spec-k">Space Reclaimed</span>
-                    <span class="spec-v">Freed live during extraction</span>
+                    <span class="spec-k">Compressed RAR4/RAR5</span>
+                    <span class="spec-v">Full source retention via UnRAR</span>
                   </div>
                 </div>
               </div>
@@ -447,15 +447,15 @@
                   <span class="engine-class">7z Solid &amp; Multi-Block Archives</span>
                   <span class="engine-badge">High Compression</span>
                 </div>
-                <p class="engine-detail">Handles tightly compressed 7z archives without duplicating the entire payload on your SSD, with built-in password prompts in both the GUI and CLI.</p>
+                <p class="engine-detail">Handles solid and multi-block 7z archives safely with upfront preflight size/budget checks, password prompts, and atomic staging while retaining the source archive.</p>
                 <div class="spec-grid">
                   <div class="spec-cell">
                     <span class="spec-k">Archive Types</span>
                     <span class="spec-v">Solid &amp; multi-block 7z files</span>
                   </div>
                   <div class="spec-cell">
-                    <span class="spec-k">Space Reclaimed</span>
-                    <span class="spec-v">Freed as each block finishes</span>
+                    <span class="spec-k">Safety Mode</span>
+                    <span class="spec-v">Source retention + preflight budget</span>
                   </div>
                 </div>
               </div>
@@ -465,7 +465,7 @@
                   <span class="engine-class">Multi-Part Split Downloads</span>
                   <span class="engine-badge">Auto-Cleanup</span>
                 </div>
-                <p class="engine-detail">Point ZeroExtract at Part 1 and it automatically detects every companion file, deleting finished parts immediately as your files finish writing.</p>
+                <p class="engine-detail">Select any volume or remaining parts after a crash: RAR4 Store and verified multipart ZIP sets unlink finished slices progressively with HMAC-signed restart journals (falling back to full retention on unsafe ZIP layouts).</p>
                 <div class="spec-grid">
                   <div class="spec-cell">
                     <span class="spec-k">Supported Splits</span>
@@ -585,7 +585,7 @@
                 </button>
               </h3>
               <div id="faq-panel-4" class="faq-answer" role="region" aria-labelledby="faq-btn-4" hidden>
-                <p>Download the release from GitHub and run the included <code>install_context_menu.bat</code> file once. After that, right-clicking any ZIP, RAR, or 7z file shows <strong>Extract with ZeroExtract</strong>.</p>
+                <p>Download the release (or run <code>build_exe.bat</code>) and run <code>install_context_menu.bat</code> once. It installs <code>zeroextract-explorer.exe</code> (a single-instance Explorer launcher) and adds a cascading <strong>ZeroExtract</strong> menu with <em>Open</em>, <em>Extract files...</em>, <em>Extract to archive folder</em>, <em>Extract Here</em>, and <em>Test archive (Dry-Run)</em>.</p>
               </div>
             </div>
 
@@ -695,7 +695,7 @@
             <div>
               <span class="eyebrow eyebrow-inv">For Developers &amp; Linux Users</span>
               <h2 class="dev-h2">CLI, OS syscalls &amp; verification suite</h2>
-              <p class="dev-sub">Zero third-party Python runtime dependencies, clean exit codes (<code>0 / 1 / 2 / 130</code>), 261 automated tests, and native NTFS/ext4 sparse hole punching.</p>
+              <p class="dev-sub">Zero third-party Python runtime dependencies, clean exit codes (<code>0 / 1 / 2 / 130</code>), 306 automated tests, and native NTFS/ext4 sparse hole punching.</p>
             </div>
             <a class="btn btn-inv-ghost" href="https://github.com/yadavharshit448-png/ZeroExtract#option-2-install-from-source-python-39" target="_blank" rel="noopener">Install Python CLI</a>
           </div>
@@ -751,7 +751,7 @@
               </button>
               <button class="spec-drawer-btn guide-trigger" type="button" data-guide="tests">
                 <span class="spec-drawer-meta">Quality &amp; Coverage</span>
-                <span class="spec-drawer-title">261 Automated Unit &amp; 4-Tier E2E Tests</span>
+                <span class="spec-drawer-title">306 Automated Unit &amp; 4-Tier E2E Tests</span>
                 <span class="spec-drawer-arrow" aria-hidden="true">&rarr;</span>
               </button>
             </div>
@@ -808,7 +808,7 @@
                     <svg class="icon-16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                       <path d="M8 2.5V10.5M8 10.5L4.75 7.25M8 10.5L11.25 7.25M2.5 13H13.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
                     </svg>
-                    <span>Download zeroextract.exe (11.0 MB)</span>
+                    <span>Download zeroextract.exe (11.97 MB)</span>
                   </a>
                   <a class="btn btn-inv-ghost btn-lg" href="https://github.com/yadavharshit448-png/ZeroExtract" target="_blank" rel="noopener">View Source on GitHub</a>
                 </div>
@@ -828,12 +828,12 @@
             <div class="trust-strip" aria-label="Release verification and security details">
               <div class="trust-row">
                 <span class="trust-label">Release Asset</span>
-                <span class="trust-val"><code>zeroextract.exe</code> · v0.2.0 · 11.0 MB (11,510,363 bytes)</span>
+                <span class="trust-val"><code>zeroextract.exe</code> · v0.2.0 · 11.97 MB (12,549,170 bytes)</span>
               </div>
               <div class="trust-row trust-sha-row">
                 <span class="trust-label">SHA-256</span>
                 <div class="trust-sha-box">
-                  <code id="release-sha256" class="trust-sha-code">1fae1f6c33c6b7fd9394d93cbe9c28acd83e4128c502985951bd6fbb1918ee8e</code>
+                  <code id="release-sha256" class="trust-sha-code">4773de3ace24fba16de06be42ce9935ab8676ff17c6f645f17153bde2fc3b976</code>
                   <button id="copy-sha-btn" class="btn btn-inv-ghost trust-copy-btn" type="button" aria-label="Copy SHA-256 checksum">
                     <span class="cast-copy-label">Copy SHA-256</span>
                   </button>

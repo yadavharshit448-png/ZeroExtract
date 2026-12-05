@@ -20,6 +20,7 @@ import zlib
 
 from zeroextract.fs.sparse import SparseError, SparsePuncher
 from zeroextract.fs.truncator import ReverseTruncator, TruncateError
+from zeroextract.safety.journal import durable_replace, sync_parent
 
 logger = logging.getLogger(__name__)
 
@@ -420,6 +421,207 @@ class ZipReverseExtractor:
 
         return uncomp_size, comp_size, offset
 
+    def _parse_zip64_lfh_extra(
+        self,
+        extra_bytes: bytes,
+        uncomp_size: int,
+        comp_size: int,
+    ) -> tuple[int, int]:
+        """Resolves 64-bit sizes from a Local File Header ZIP64 extra field (0x0001)."""
+        idx = 0
+        while idx + 4 <= len(extra_bytes):
+            header_id, data_len = struct.unpack_from("<HH", extra_bytes, idx)
+            idx += 4
+            if header_id == 0x0001:
+                field_ptr = idx
+                end_ptr = min(idx + data_len, len(extra_bytes))
+                if uncomp_size == 0xFFFFFFFF and field_ptr + 8 <= end_ptr:
+                    uncomp_size = struct.unpack_from("<Q", extra_bytes, field_ptr)[0]
+                    field_ptr += 8
+                if comp_size == 0xFFFFFFFF and field_ptr + 8 <= end_ptr:
+                    comp_size = struct.unpack_from("<Q", extra_bytes, field_ptr)[0]
+                    field_ptr += 8
+                break
+            idx += data_len
+        return uncomp_size, comp_size
+
+    def scan_local_headers_for_recovery(self) -> list[ZipEntry]:
+        """Scans and validates Local File Headers sequentially for EOCD-less ZIP recovery.
+
+        Validates every header, boundary, uncompressed size, and CRC32 in memory
+        before returning entries sorted descending by local_header_offset.
+        Rejects encrypted entries, data-descriptor (bit 3) layouts, unsupported
+        compression methods, and mid-entry truncations.
+        """
+        if self.archive_path is None:
+            raise ValueError("archive_path must be specified")
+
+        entries: list[ZipEntry] = []
+        with open(self.archive_path, "rb") as f:
+            f.seek(0, io.SEEK_END)
+            archive_size = f.tell()
+            if archive_size < 30:
+                raise CorruptArchiveError("Archive too small to contain a valid Local File Header.")
+
+            f.seek(0)
+            first_sig = f.read(4)
+            if first_sig != SIG_LFH:
+                raise BadZipSignatureError(
+                    f"Archive does not start with a ZIP Local File Header (found {first_sig!r})."
+                )
+
+            offset = 0
+            while offset < archive_size:
+                f.seek(offset)
+                sig = f.read(4)
+                if sig in (SIG_CDFH, SIG_EOCD):
+                    break
+                if sig != SIG_LFH:
+                    raise CorruptArchiveError(
+                        f"Unexpected signature {sig!r} at offset {offset}; cannot safely determine entry boundaries."
+                    )
+                if offset + 30 > archive_size:
+                    raise CorruptArchiveError(f"Truncated Local File Header at offset {offset}.")
+
+                f.seek(offset)
+                lfh_buf = _read_exact(f, 30)
+                if len(lfh_buf) < 30:
+                    raise CorruptArchiveError(f"Truncated Local File Header at offset {offset}.")
+
+                (
+                    _,
+                    _ver_needed,
+                    flag_bits,
+                    method,
+                    mod_time,
+                    mod_date,
+                    crc32,
+                    comp_size,
+                    uncomp_size,
+                    fn_len,
+                    extra_len,
+                ) = struct.unpack(STRUCT_LFH, lfh_buf)
+
+                if offset + 30 + fn_len + extra_len > archive_size:
+                    raise CorruptArchiveError(f"Truncated Local File Header metadata at offset {offset}.")
+
+                fn_bytes = _read_exact(f, fn_len)
+                extra_bytes = _read_exact(f, extra_len)
+                if len(fn_bytes) < fn_len or len(extra_bytes) < extra_len:
+                    raise CorruptArchiveError(f"Truncated Local File Header metadata at offset {offset}.")
+
+                if flag_bits & 0x0800:
+                    filename = fn_bytes.decode("utf-8", errors="replace")
+                else:
+                    try:
+                        filename = fn_bytes.decode("utf-8")
+                    except UnicodeDecodeError:
+                        filename = fn_bytes.decode("cp437", errors="replace")
+
+                _sanitize_path(filename, Path("."))
+
+                if flag_bits & 0x01:
+                    raise UnsupportedCompressionError(
+                        f"Cannot recover encrypted entry '{filename}' without Central Directory."
+                    )
+                if flag_bits & 0x08:
+                    raise CorruptArchiveError(
+                        f"Cannot safely recover entry '{filename}': data descriptor flag (bit 3) is set, "
+                        "making entry boundaries ambiguous without a Central Directory."
+                    )
+                if method not in (0, 8):
+                    raise UnsupportedCompressionError(
+                        f"Unsupported compression method {method} for entry '{filename}' during recovery."
+                    )
+
+                if uncomp_size == 0xFFFFFFFF or comp_size == 0xFFFFFFFF:
+                    uncomp_size, comp_size = self._parse_zip64_lfh_extra(
+                        extra_bytes, uncomp_size, comp_size
+                    )
+                    if uncomp_size == 0xFFFFFFFF or comp_size == 0xFFFFFFFF:
+                        raise CorruptArchiveError(
+                            f"Missing ZIP64 size fields in Local File Header for '{filename}'."
+                        )
+
+                data_offset = offset + 30 + fn_len + extra_len
+                next_offset = data_offset + comp_size
+                if next_offset > archive_size:
+                    raise CorruptArchiveError(
+                        f"Entry '{filename}' payload extends beyond archive end ({next_offset} > {archive_size}); "
+                        "archive is truncated mid-entry."
+                    )
+
+                # Validate payload decompression and CRC32 in memory before any writes
+                f.seek(data_offset)
+                decompressor = None if method == 0 else zlib.decompressobj(-15)
+                running_crc = 0
+                bytes_decompressed = 0
+                remaining = comp_size
+                while remaining > 0:
+                    chunk = _read_exact(f, min(self.chunk_size, remaining))
+                    if not chunk:
+                        raise CorruptArchiveError(
+                            f"Unexpected EOF validating compressed stream for '{filename}'."
+                        )
+                    remaining -= len(chunk)
+                    if decompressor is None:
+                        out_chunk = chunk
+                    else:
+                        try:
+                            out_chunk = decompressor.decompress(chunk)
+                        except zlib.error as exc:
+                            raise CorruptArchiveError(
+                                f"Corrupted DEFLATE stream for '{filename}' at offset {offset}: {exc}"
+                            ) from exc
+                    if out_chunk:
+                        running_crc = zlib.crc32(out_chunk, running_crc) & 0xFFFFFFFF
+                        bytes_decompressed += len(out_chunk)
+
+                if decompressor is not None:
+                    try:
+                        trailing = decompressor.flush()
+                    except zlib.error as exc:
+                        raise CorruptArchiveError(
+                            f"Corrupted DEFLATE stream for '{filename}' at offset {offset}: {exc}"
+                        ) from exc
+                    if trailing:
+                        running_crc = zlib.crc32(trailing, running_crc) & 0xFFFFFFFF
+                        bytes_decompressed += len(trailing)
+
+                if bytes_decompressed != uncomp_size:
+                    raise CorruptArchiveError(
+                        f"Size mismatch for '{filename}': expected {uncomp_size}, got {bytes_decompressed}."
+                    )
+                if (crc32 != 0 or bytes_decompressed > 0) and running_crc != crc32:
+                    raise ChecksumError(
+                        f"CRC32 mismatch for '{filename}': expected {crc32:#010x}, got {running_crc:#010x}."
+                    )
+
+                is_dir = filename.endswith("/")
+                entries.append(
+                    ZipEntry(
+                        filename=filename,
+                        compression_method=method,
+                        compressed_size=comp_size,
+                        uncompressed_size=uncomp_size,
+                        crc32=crc32,
+                        local_header_offset=offset,
+                        is_dir=is_dir,
+                        flag_bits=flag_bits,
+                        mod_time=mod_time,
+                        mod_date=mod_date,
+                        external_attr=0,
+                    )
+                )
+                offset = next_offset
+
+        if not entries:
+            raise CorruptArchiveError("No valid ZIP entries found during Local File Header recovery.")
+
+        entries.sort(key=lambda e: e.local_header_offset, reverse=True)
+        self._entries = entries
+        return entries
+
     def extract_entry(
         self,
         entry: ZipEntry,
@@ -605,7 +807,7 @@ class ZipReverseExtractor:
 
             # Atomic commit
             if temp_target.exists():
-                os.replace(temp_target, target)
+                durable_replace(temp_target, target)
 
             # Preserve timestamp if available
             ts = _dos_to_timestamp(entry.mod_date, entry.mod_time)
@@ -656,7 +858,7 @@ class ZipReverseExtractor:
                         on_bytes_progress(len(chunk), entry.filename)
                 dst.flush()
                 os.fsync(dst.fileno())
-        os.replace(temp_target, target)
+        durable_replace(temp_target, target)
         return str(target)
 
     def extract_all(
@@ -667,6 +869,7 @@ class ZipReverseExtractor:
         on_bytes_progress: Optional[Callable[[int, str], None]] = None,
         cancel_event: Optional[threading.Event] = None,
         on_space_saved: Optional[Callable[[int], None]] = None,
+        completed_members: Optional[set[str]] = None,
     ) -> list[str]:
         """Extracts entries strictly tail-to-head and truncates archive in lockstep."""
         path = self.archive_path
@@ -693,10 +896,16 @@ class ZipReverseExtractor:
                 if cancel_event is not None and cancel_event.is_set():
                     raise InterruptedError("Extraction cancelled by user.")
                 target = _sanitize_path(entry.filename, Path(output_dir))
-                if target.exists() and not entry.is_dir and target.stat().st_size == entry.uncompressed_size:
+                if completed_members and entry.filename in completed_members:
+                    # Previously extracted and truncated in an earlier run; do not re-read from archive
+                    if target.exists():
+                        extracted_paths.append(str(target))
+                elif target.exists() and not entry.is_dir and target.stat().st_size == entry.uncompressed_size:
                     extracted_paths.append(str(target))
                     if on_bytes_progress is not None and entry.uncompressed_size > 0:
                         on_bytes_progress(entry.uncompressed_size, entry.filename)
+                    if on_member_extracted is not None:
+                        on_member_extracted(entry.filename)
                 else:
                     use_sparse = sparse_supported and (entry.compressed_size >= self.sparse_punch_threshold)
                     dest_path = self.extract_entry(
@@ -709,9 +918,8 @@ class ZipReverseExtractor:
                         on_space_saved=on_space_saved,
                     )
                     extracted_paths.append(dest_path)
-
-                if on_member_extracted is not None:
-                    on_member_extracted(entry.filename)
+                    if on_member_extracted is not None:
+                        on_member_extracted(entry.filename)
 
                 # Physical truncation of archive up to entry's local header offset
                 # Since entries are sorted descending, this strictly shrinks the archive tail
@@ -738,6 +946,7 @@ class ZipReverseExtractor:
         on_bytes_progress: Optional[Callable[[int, str], None]] = None,
         cancel_event: Optional[threading.Event] = None,
         on_space_saved: Optional[Callable[[int], None]] = None,
+        completed_members: Optional[set[str]] = None,
     ) -> list[str]:
         """Convenience method for extraction with optional archive_path override."""
         if archive_path is not None:
@@ -751,4 +960,5 @@ class ZipReverseExtractor:
             on_bytes_progress=on_bytes_progress,
             cancel_event=cancel_event,
             on_space_saved=on_space_saved,
+            completed_members=completed_members,
         )

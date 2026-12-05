@@ -11,4 +11,4 @@ if %ERRORLEVEL% neq 0 (
     )
 )
 
-%PY_CMD% "D:\New folder\run_zeroextract.py" %*
+%PY_CMD% "%~dp0run_zeroextract.py" %*

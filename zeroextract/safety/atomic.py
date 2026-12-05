@@ -15,6 +15,7 @@ from typing import Iterable
 import zlib
 
 from zeroextract.safety.exceptions import ChecksumError
+from zeroextract.safety.journal import durable_replace
 
 
 class AtomicWriter:
@@ -92,7 +93,7 @@ class AtomicWriter:
                 self._clear_readonly(dest_p)
 
             # Atomic commit
-            os.replace(staging_p, dest_p)
+            durable_replace(staging_p, dest_p)
             return total_bytes
 
         except Exception:

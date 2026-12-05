@@ -18,7 +18,13 @@ from zeroextract.safety.exceptions import (
     SafetyError,
 )
 from zeroextract.safety.journal import TransactionJournal
-from zeroextract.safety.preverify import PreflightShield
+from zeroextract.safety.preverify import (
+    BudgetExceedance,
+    FilesystemBudget,
+    PreflightReport,
+    PreflightShield,
+    run_preflight,
+)
 
 __all__ = [
     "SafetyError",
@@ -27,6 +33,10 @@ __all__ = [
     "PathTraversalError",
     "CorruptionGuard",
     "PreflightShield",
+    "PreflightReport",
+    "FilesystemBudget",
+    "BudgetExceedance",
+    "run_preflight",
     "AtomicWriter",
     "TransactionJournal",
 ]

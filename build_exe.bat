@@ -1,29 +1,16 @@
 @echo off
 setlocal
-echo ========================================================
-echo        ZeroExtract Standalone Executable Builder
-echo ========================================================
-echo.
-
-echo [1/3] Checking / Installing PyInstaller...
-python -m pip install --upgrade pyinstaller setuptools wheel
-
-echo.
-echo [2/3] Building standalone zeroextract.exe...
-python -m PyInstaller --onefile --name zeroextract --clean run_zeroextract.py
-
-if %ERRORLEVEL% NEQ 0 (
-    echo.
-    echo [ERROR] Build failed! Check the output above.
-    pause
-    exit /b %ERRORLEVEL%
+cd /d "%~dp0"
+python -m PyInstaller --version >nul 2>&1 || python -m pip install pyinstaller || exit /b 1
+python -m PyInstaller --clean --noconfirm zeroextract.spec || exit /b 1
+python tests\smoke_executable.py dist\zeroextract.exe || exit /b 1
+set "DEST=%LOCALAPPDATA%\Programs\ZeroExtract"
+if not exist "%DEST%" mkdir "%DEST%" || exit /b 1
+for %%F in (zeroextract.exe zeroextract-explorer.exe) do (
+    copy /y "dist\%%F" "%DEST%\%%F.new" >nul || exit /b 1
+    fc /b "dist\%%F" "%DEST%\%%F.new" >nul || exit /b 1
+    move /y "%DEST%\%%F.new" "%DEST%\%%F" >nul || exit /b 1
 )
+copy /y zeroextract.ico "%DEST%\zeroextract.ico" >nul || exit /b 1
+echo Verified and installed ZeroExtract in "%DEST%"
 
-echo.
-echo [3/3] Success! Standalone executable created at:
-echo       dist\zeroextract.exe
-echo.
-echo You can now distribute dist\zeroextract.exe to anyone.
-echo They do NOT need Python installed to use it.
-echo.
-pause

@@ -3,25 +3,29 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
+import hashlib
 import os
 from pathlib import Path
 import sys
+import tempfile
 import threading
 import time
-from typing import Callable, Sequence
-import zipfile
+from typing import Callable, Iterator, Sequence
 
 from zeroextract import __version__
 from zeroextract.cli.ui import TerminalUI
 from zeroextract.cli.windows_setup import normalize_windows_path
-from zeroextract.formats.multi_volume import MultiVolumeStreamer
-from zeroextract.formats.rar_sparse import RarSparseExtractor, is_rar_file
-from zeroextract.formats.sevenz_sparse import SevenZSparseExtractor, is_7z_file
-from zeroextract.formats.zip_reverse import ZipReverseExtractor
-from zeroextract.fs.headroom import HeadroomMonitor
-from zeroextract.safety.atomic import AtomicWriter
+from zeroextract.formats.multi_volume import (
+    MultiVolumeStreamer,
+    deduplicate_archive_inputs,
+)
+from zeroextract.formats import rar_store
+from zeroextract.formats.rar_sparse import RarSparseExtractor
+from zeroextract.formats.sevenz_sparse import SevenZSparseExtractor
+from zeroextract.formats.zip_reverse import ZipEntry, ZipReverseExtractor
 from zeroextract.safety.journal import TransactionJournal
-from zeroextract.safety.preverify import PreflightShield
+from zeroextract.safety.preverify import PreflightReport, run_preflight
 
 
 def create_parser() -> argparse.ArgumentParser:
@@ -29,6 +33,14 @@ def create_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="zeroextract",
         description="ZeroExtract: In-place zero-extra-space archive extractor.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "examples:\n"
+            "  zeroextract game.zip\n"
+            "  zeroextract game.part01.rar -o D:\\Games\\Game\n"
+            "  zeroextract game.part01.rar --dry-run\n"
+            "  zeroextract --gui"
+        ),
     )
     parser.add_argument(
         "archive",
@@ -60,6 +72,11 @@ def create_parser() -> argparse.ArgumentParser:
         help="Skip 0-byte preflight archive verification pass.",
     )
     parser.add_argument(
+        "--recover",
+        action="store_true",
+        help="Attempt safe Local File Header recovery on EOCD-less ZIP archives without a journal.",
+    )
+    parser.add_argument(
         "--chunk-size",
         type=int,
         default=1048576,
@@ -72,9 +89,19 @@ def create_parser() -> argparse.ArgumentParser:
         help="Minimum free disk space cushion in bytes (default: 10485760).",
     )
     parser.add_argument(
+        "--extract-here",
+        action="store_true",
+        help="Extract directly into the archive's parent directory instead of creating a subfolder.",
+    )
+    parser.add_argument(
         "--gui",
         action="store_true",
         help="Launch interactive desktop graphical user interface.",
+    )
+    parser.add_argument(
+        "--extract-dialog",
+        action="store_true",
+        help="With --gui, open the Extraction Path and Options dialog immediately.",
     )
     parser.add_argument(
         "-q",
@@ -96,6 +123,49 @@ def create_parser() -> argparse.ArgumentParser:
     return parser
 
 
+@contextmanager
+def _acquire_archive_lock(archive_path: Path) -> Iterator[bool]:
+    """Acquires a non-blocking per-archive OS lock to prevent concurrent multi-select races."""
+    digest = hashlib.sha256(str(archive_path.resolve()).encode("utf-8")).hexdigest()[:16]
+    lock_path = Path(tempfile.gettempdir()) / f"zeroextract_{digest}.lock"
+    fh = open(lock_path, "a+b")
+    locked = False
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+            fh.seek(0)
+            if fh.tell() == 0 and os.fstat(fh.fileno()).st_size == 0:
+                fh.write(b"0")
+                fh.flush()
+            fh.seek(0)
+            try:
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                locked = True
+            except OSError:
+                locked = False
+        else:
+            import fcntl
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+            except OSError:
+                locked = False
+        yield locked
+    finally:
+        if locked:
+            try:
+                if sys.platform == "win32":
+                    import msvcrt
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+        fh.close()
+
+
 def _normalize_path(path_str: str) -> str:
     """Normalizes path strings for the current platform."""
     if sys.platform == "win32":
@@ -104,6 +174,22 @@ def _normalize_path(path_str: str) -> str:
     if (s.startswith('"') and s.endswith('"')) or (s.startswith("'") and s.endswith("'")):
         s = s[1:-1].strip()
     return s
+
+
+def _render_preflight_report(report: PreflightReport, ui: TerminalUI) -> None:
+    """Emits the structured preflight / dry-run summary and any warnings or errors."""
+    for warning in report.warnings:
+        ui.render_info(warning)
+    ui.render_info(report.format_summary())
+    if report.first_over_budget is not None:
+        fob = report.first_over_budget
+        vol_note = f" ({fob.volume_name})" if fob.volume_name else ""
+        ui.render_info(
+            f"First budget-exceeding point: step {fob.step_index}, member '{fob.member_name}'{vol_note}, "
+            f"filesystem {fob.filesystem}: required {fob.required_bytes} bytes, "
+            f"available {fob.available_bytes} bytes, shortage {fob.shortage_bytes} bytes"
+            + (f" ({fob.reason})" if fob.reason else "")
+        )
 
 
 def extract_single_archive(
@@ -117,134 +203,183 @@ def extract_single_archive(
     password: str | None = None,
     cancel_event: threading.Event | None = None,
     on_space_saved: Callable[[int], None] | None = None,
+    recover: bool = False,
+    extract_here: bool = False,
 ) -> int:
-    """Executes the zero-extra-space extraction pipeline on a single archive."""
+    """Executes the unified preflight and zero-extra-space extraction pipeline."""
     normalized_path = _normalize_path(archive_path_str)
-    archive_path = Path(normalized_path)
+    normalized_out = _normalize_path(output_dir_str) if output_dir_str is not None else None
 
-    if not archive_path.exists():
-        ui.render_error(f"Archive not found: '{archive_path}'")
-        return 1
+    if not dry_run and not no_verify:
+        ui.render_info(f"Running 0-byte preflight verification on {Path(normalized_path).name}...")
 
-    # Resolve destination directory
-    if output_dir_str is not None:
-        out_dir = Path(_normalize_path(output_dir_str)).resolve()
-    else:
-        out_dir = (archive_path.parent / archive_path.stem).resolve()
+    report = run_preflight(
+        normalized_path,
+        output_dir=normalized_out,
+        extract_here=extract_here,
+        password=password,
+        no_verify=no_verify,
+        chunk_size=chunk_size,
+        min_headroom=min_headroom,
+        recover=recover,
+        check_output_collisions=True,
+    )
 
-    # If archive was already completely extracted in-place and truncated to 0 bytes
-    if archive_path.stat().st_size == 0 and out_dir.exists() and any(out_dir.iterdir()):
-        ui.render_info(f"Archive '{archive_path.name}' has already been completely extracted into '{out_dir}'.")
+    if dry_run:
+        _render_preflight_report(report, ui)
+        if not report.ok:
+            for err in report.errors:
+                ui.render_error(err)
+            return 1
+        ui.render_info("Zero files written, archive untouched.")
         return 0
 
-    # Detect multi-volume split archive or existing journal resumption
-    journal_file = out_dir / ".unpack_journal.json"
-    is_resumption = journal_file.exists()
+    for warning in report.warnings:
+        ui.render_info(warning)
 
-    streamer = MultiVolumeStreamer(first_volume_path=str(archive_path))
-    is_multi = False
-    try:
-        discovered = streamer.discover_volumes(str(archive_path))
-        if len(discovered) > 1:
-            is_multi = True
-    except Exception:
-        is_multi = False
+    if not report.ok:
+        for err in report.errors:
+            ui.render_error(err)
+        return 1
 
-    # Preflight integrity check (for full standalone archives that are not mid-resumption or multi-part)
-    if not no_verify and not is_multi and not is_resumption:
-        ui.render_info(f"Running 0-byte preflight verification on {archive_path.name}...")
-        shield = PreflightShield(buffer_size=chunk_size)
-        is_valid, errors = shield.verify_archive(archive_path, password=password)
-        if not is_valid:
-            err_details = "; ".join(errors)
-            ui.render_error(f"Archive corruption detected in '{archive_path.name}': {err_details}")
-            return 1
-
-    is_rar = is_rar_file(archive_path)
-    is_7z = is_7z_file(archive_path)
-
-    # Dry-run simulation mode
-    if dry_run:
-        if is_rar:
-            try:
-                rar_ext = RarSparseExtractor(archive_path)
-                entries = rar_ext.get_entries()
-                total_uncomp = sum(e.unpacked_size for e in entries)
-                member_count = len(entries)
-            except Exception:
-                member_count = 0
-                total_uncomp = archive_path.stat().st_size
-        elif is_7z:
-            try:
-                sevenz_ext = SevenZSparseExtractor(archive_path)
-                entries = sevenz_ext.get_entries(password=password)
-                total_uncomp = sum(e.size for e in entries)
-                member_count = len(entries)
-            except Exception:
-                member_count = 0
-                total_uncomp = archive_path.stat().st_size
-        else:
-            try:
-                with zipfile.ZipFile(archive_path, "r") as zf:
-                    infolist = zf.infolist()
-                    total_uncomp = sum(i.file_size for i in infolist)
-                    member_count = len(infolist)
-            except Exception:
-                member_count = 0
-                total_uncomp = archive_path.stat().st_size
-
+    if report.strategy == "already_extracted":
+        arch_name = Path(report.archive_path).name
         ui.render_info(
-            f"[Dry-Run] Archive '{archive_path.name}' verified intact. "
-            f"Members: {member_count}, uncompressed payload: {total_uncomp} bytes. "
-            "Zero files written, archive untouched."
+            f"Archive '{arch_name}' has already been completely extracted into '{report.output_dir}'."
         )
         return 0
 
-    # Disk headroom verification
-    monitor = HeadroomMonitor()
-    target_check_dir = out_dir
-    while not target_check_dir.exists() and target_check_dir.parent != target_check_dir:
-        target_check_dir = target_check_dir.parent
-    try:
-        free_space = monitor.get_free_space(target_check_dir)
-        if free_space < min_headroom:
-            ui.render_error(
-                f"Insufficient disk headroom: free space ({free_space} bytes) "
-                f"is below the required safety threshold of {min_headroom} bytes."
+    lock_path = Path(report.lock_target or report.archive_path)
+    with _acquire_archive_lock(lock_path) as lock_acquired:
+        if not lock_acquired:
+            ui.render_info(
+                f"Another ZeroExtract process is already extracting "
+                f"'{Path(report.archive_path).name}'; skipping duplicate launch."
             )
-            return 1
-    except InterruptedError:
+            return 0
+        return _execute_from_preflight(
+            report=report,
+            no_verify=no_verify,
+            chunk_size=chunk_size,
+            min_headroom=min_headroom,
+            ui=ui,
+            password=password,
+            cancel_event=cancel_event,
+            on_space_saved=on_space_saved,
+        )
+
+
+def _execute_from_preflight(
+    *,
+    report: PreflightReport,
+    no_verify: bool,
+    chunk_size: int,
+    min_headroom: int,
+    ui: TerminalUI,
+    password: str | None,
+    cancel_event: threading.Event | None,
+    on_space_saved: Callable[[int], None] | None,
+) -> int:
+    archive_path = Path(report.archive_path)
+    out_dir = Path(report.output_dir)
+
+    if report.strategy == "rar4_store":
+        store_journal = Path(report.journal_path) if report.journal_path else rar_store.sidecar(archive_path)
+        volumes = [] if report.is_resume else [Path(v) for v in report.volumes]
         try:
-            journal.close(success=False)
-        except Exception:
-            pass
-        ui.render_info("Extraction paused/cancelled by user. Progress saved to .unpack_journal.json for resume.")
-        return 130
-    except Exception as exc:
-        ui.render_error(f"Headroom check failure: {exc}")
+            files = rar_store.run_store(
+                volumes,
+                out_dir,
+                store_journal,
+                cushion=min_headroom,
+                cancel=cancel_event,
+                dry=False,
+                saved=on_space_saved,
+                batch_size=report.batch_size,
+                progress=lambda name, done, total, _: ui.render_progress(
+                    current_bytes=done,
+                    total_bytes=max(1, total),
+                    current_member=name,
+                ),
+            )
+            label = "Store recovery" if report.is_resume else "RAR4 Store"
+            ui.render_info(f"{label}: extracted {files} file(s) into '{out_dir}'.")
+            return 0
+        except (InterruptedError, KeyboardInterrupt):
+            ui.render_info(
+                f"Extraction paused/cancelled by user. '{archive_path.name}' may have been modified in-place; "
+                f"Keep '{store_journal}' to resume."
+            )
+            return 130
+        except Exception as exc:
+            ui.render_error(str(exc))
+            return 1
+
+    if report.strategy == "multipart_zip":
+        vol_sizes = [Path(v).stat().st_size if Path(v).exists() else 0 for v in report.volumes]
+        streamer = MultiVolumeStreamer(first_volume_path=str(archive_path))
+        try:
+            ui.render_info(f"Extracting multi-volume ZIP sequence ({len(report.volumes)} volumes)...")
+
+            def _on_vol_done(_path: str, idx: int) -> None:
+                if on_space_saved is not None and 0 <= idx < len(vol_sizes) and vol_sizes[idx] > 0:
+                    on_space_saved(vol_sizes[idx])
+
+            streamer.extract_and_clean(
+                out_dir,
+                on_volume_done=_on_vol_done,
+                cushion=min_headroom,
+                verify_streams=not no_verify,
+                cancel_event=cancel_event,
+                journal_path=report.journal_path,
+            )
+            ui.render_info(f"Extraction complete for '{archive_path.name}'.")
+            return 0
+        except (InterruptedError, KeyboardInterrupt):
+            j_note = f"Keep '{report.journal_path}' to resume." if report.journal_path else ""
+            ui.render_info(
+                f"Extraction paused/cancelled by user. '{archive_path.name}' may have been modified in-place; "
+                f"{j_note}".strip()
+            )
+            return 130
+        except Exception as exc:
+            ui.render_error(f"Extraction failed: {exc}")
+            return 1
+
+    journal_file = (
+        Path(report.journal_path)
+        if report.journal_path
+        else TransactionJournal.resolve_journal_path(archive_path, out_dir)[0]
+    )
+    journal = TransactionJournal(archive_path, journal_path=str(journal_file))
+    try:
+        journal_state = journal.load_or_create()
+    except OSError as exc:
+        ui.render_error(f"Cannot create resume journal '{journal_file}': {exc}")
         return 1
 
-    # Initialize destination directory
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # Initialize Transaction Journal
-    journal = TransactionJournal(archive_path, journal_path=str(journal_file))
-    journal_state = journal.load_or_create()
-
-    # Clean orphaned staging files from prior interrupted runs
-    writer = AtomicWriter()
-    writer.clean_stale_parts(out_dir)
-
     try:
-        if is_rar:
-            ui.render_info(f"Extracting RAR archive in-place with sparse hole-punching: {archive_path.name}...")
-            rar_ext = RarSparseExtractor(archive_path)
-            def rar_progress(name: str, done: int, total_unp: int, total_pk: int):
+        if report.strategy == "external_rar":
+            if report.is_multi_volume:
+                ui.render_info(
+                    f"Extracting multi-volume RAR archive ({len(report.volumes)} volumes): {archive_path.name}..."
+                )
+            else:
+                ui.render_info(f"Extracting RAR archive with source retention: {archive_path.name}...")
+            rar_ext = RarSparseExtractor(
+                archive_path,
+                volumes=report.volumes if report.is_multi_volume else None,
+            )
+
+            def rar_progress(name: str, done: int, total_unp: int, total_pk: int) -> None:
                 ui.render_progress(
                     current_bytes=done,
                     total_bytes=max(1, total_unp),
                     current_member=name,
                 )
+
             extracted_count = rar_ext.extract(
                 out_dir,
                 progress_cb=rar_progress,
@@ -252,19 +387,25 @@ def extract_single_archive(
                 on_space_saved=on_space_saved,
                 cancel_event=cancel_event,
                 on_member_extracted=lambda member: journal.mark_completed(member, 0, 0),
+                on_volume_done=lambda path, idx: journal.mark_volume_unlinked(Path(path).name),
             )
-            ui.render_info(f"Successfully extracted {extracted_count} files from '{archive_path.name}' into '{out_dir}'.")
+            ui.render_info(
+                f"Successfully extracted {extracted_count} files from '{archive_path.name}' into '{out_dir}'."
+            )
             journal.close(success=True)
             return 0
-        elif is_7z:
-            ui.render_info(f"Extracting 7z archive in-place with sparse hole-punching: {archive_path.name}...")
+
+        if report.strategy == "external_7z":
+            ui.render_info(f"Extracting 7z archive with source retention: {archive_path.name}...")
             sevenz_ext = SevenZSparseExtractor(archive_path)
-            def sevenz_progress(name: str, done: int, total_unp: int, total_pk: int):
+
+            def sevenz_progress(name: str, done: int, total_unp: int, total_pk: int) -> None:
                 ui.render_progress(
                     current_bytes=done,
                     total_bytes=max(1, total_unp),
                     current_member=name,
                 )
+
             extracted_count = sevenz_ext.extract(
                 out_dir,
                 progress_cb=sevenz_progress,
@@ -273,115 +414,122 @@ def extract_single_archive(
                 cancel_event=cancel_event,
                 on_member_extracted=lambda member: journal.mark_completed(member, 0, 0),
             )
-            ui.render_info(f"Successfully extracted {extracted_count} files from '{archive_path.name}' into '{out_dir}'.")
+            ui.render_info(
+                f"Successfully extracted {extracted_count} files from '{archive_path.name}' into '{out_dir}'."
+            )
             journal.close(success=True)
             return 0
-        elif is_multi:
-            ui.render_info(f"Extracting multi-volume sequence ({len(streamer.volumes)} volumes)...")
-            streamer.extract(
-                output_dir=str(out_dir),
-                on_volume_done=lambda path, idx: journal.mark_volume_unlinked(Path(path).name),
+
+        # Single-file ZIP / ZIP64 reverse extraction
+        saved_entries = journal_state.get("planned_entries") or report.entries_preview
+        completed_set = journal.completed_member_names
+        if saved_entries:
+            planned_zip_entries = [
+                ZipEntry(
+                    filename=d["filename"],
+                    compression_method=d["compression_method"],
+                    compressed_size=d["compressed_size"],
+                    uncompressed_size=d["uncompressed_size"],
+                    crc32=d["crc32"],
+                    local_header_offset=d["local_header_offset"],
+                    is_dir=d.get("is_dir", False),
+                    flag_bits=d.get("flag_bits", 0),
+                    mod_time=d.get("mod_time", 0),
+                    mod_date=d.get("mod_date", 0),
+                    external_attr=d.get("external_attr", 0),
+                )
+                for d in saved_entries
+            ]
+            extractor = ZipReverseExtractor(
+                str(archive_path),
+                chunk_size=chunk_size,
+                entries=planned_zip_entries,
+                password=password,
             )
+            scanned = planned_zip_entries
+            if not journal_state.get("planned_entries"):
+                journal.set_planned_entries(saved_entries)
         else:
-            from zeroextract.formats.zip_reverse import ZipEntry
-            saved_entries = journal_state.get("planned_entries", [])
-            if saved_entries:
-                planned_zip_entries = [
-                    ZipEntry(
-                        filename=d["filename"],
-                        compression_method=d["compression_method"],
-                        compressed_size=d["compressed_size"],
-                        uncompressed_size=d["uncompressed_size"],
-                        crc32=d["crc32"],
-                        local_header_offset=d["local_header_offset"],
-                        is_dir=d.get("is_dir", False),
-                        flag_bits=d.get("flag_bits", 0),
-                        mod_time=d.get("mod_time", 0),
-                        mod_date=d.get("mod_date", 0),
-                        external_attr=d.get("external_attr", 0),
-                    )
-                    for d in saved_entries
-                ]
-                extractor = ZipReverseExtractor(
-                    str(archive_path),
-                    chunk_size=chunk_size,
-                    entries=planned_zip_entries,
-                    password=password,
-                )
-                scanned = planned_zip_entries
-            else:
-                extractor = ZipReverseExtractor(
-                    str(archive_path),
-                    chunk_size=chunk_size,
-                    password=password,
-                )
-                scanned = extractor.scan_central_directory()
-                journal.set_planned_entries([
-                    {
-                        "filename": e.filename,
-                        "compression_method": e.compression_method,
-                        "compressed_size": e.compressed_size,
-                        "uncompressed_size": e.uncompressed_size,
-                        "crc32": e.crc32,
-                        "local_header_offset": e.local_header_offset,
-                        "is_dir": e.is_dir,
-                        "flag_bits": e.flag_bits,
-                        "mod_time": e.mod_time,
-                        "mod_date": e.mod_date,
-                        "external_attr": e.external_attr,
-                    }
-                    for e in scanned
-                ])
-
-            ui.render_info(f"Extracting '{archive_path.name}' via reverse tail-truncation + sparse hole-punching...")
-            total_uncomp = sum(e.uncompressed_size for e in scanned)
-            start_time = time.monotonic()
-            completed_bytes = 0
-
-            def zip_bytes_progress(chunk_delta: int, member_name: str) -> None:
-                nonlocal completed_bytes
-                completed_bytes += chunk_delta
-                elapsed = max(0.001, time.monotonic() - start_time)
-                speed = completed_bytes / elapsed
-                rem = max(0, total_uncomp - completed_bytes)
-                eta = (rem / speed) if speed > 0 else float("inf")
-                ui.render_progress(
-                    current_bytes=min(completed_bytes, max(0, total_uncomp - 1)),
-                    total_bytes=max(1, total_uncomp),
-                    current_member=member_name,
-                    speed=speed,
-                    eta=eta,
-                )
-
-            extractor.extract(
-                output_dir=str(out_dir),
-                on_member_extracted=lambda member: journal.mark_completed(member, 0, 0),
-                on_bytes_progress=zip_bytes_progress,
-                cancel_event=cancel_event,
-                on_space_saved=on_space_saved,
+            extractor = ZipReverseExtractor(
+                str(archive_path),
+                chunk_size=chunk_size,
+                password=password,
             )
-            if total_uncomp > 0:
-                elapsed = max(0.001, time.monotonic() - start_time)
-                ui.render_progress(
-                    current_bytes=total_uncomp,
-                    total_bytes=total_uncomp,
-                    current_member="",
-                    speed=total_uncomp / elapsed,
-                    eta=0.0,
-                    force=True,
-                )
+            scanned = extractor.scan_central_directory()
+            journal.set_planned_entries([
+                {
+                    "filename": e.filename,
+                    "compression_method": e.compression_method,
+                    "compressed_size": e.compressed_size,
+                    "uncompressed_size": e.uncompressed_size,
+                    "crc32": e.crc32,
+                    "local_header_offset": e.local_header_offset,
+                    "is_dir": e.is_dir,
+                    "flag_bits": e.flag_bits,
+                    "mod_time": e.mod_time,
+                    "mod_date": e.mod_date,
+                    "external_attr": e.external_attr,
+                }
+                for e in scanned
+            ])
 
-        # Successful completion - remove journal
+        ui.render_info(f"Extracting '{archive_path.name}' via reverse tail-truncation + sparse hole-punching...")
+        total_uncomp = sum(e.uncompressed_size for e in scanned if e.filename not in completed_set)
+        start_time = time.monotonic()
+        completed_bytes = 0
+
+        def zip_bytes_progress(chunk_delta: int, member_name: str) -> None:
+            nonlocal completed_bytes
+            completed_bytes += chunk_delta
+            elapsed = max(0.001, time.monotonic() - start_time)
+            speed = completed_bytes / elapsed
+            rem = max(0, total_uncomp - completed_bytes)
+            eta = (rem / speed) if speed > 0 else float("inf")
+            ui.render_progress(
+                current_bytes=min(completed_bytes, max(0, total_uncomp - 1)),
+                total_bytes=max(1, total_uncomp),
+                current_member=member_name,
+                speed=speed,
+                eta=eta,
+            )
+
+        extractor.extract(
+            output_dir=str(out_dir),
+            on_member_extracted=lambda member: journal.mark_completed(member, 0, 0, flush=True),
+            on_bytes_progress=zip_bytes_progress,
+            cancel_event=cancel_event,
+            on_space_saved=on_space_saved,
+            completed_members=completed_set if completed_set else None,
+        )
+        if total_uncomp > 0:
+            elapsed = max(0.001, time.monotonic() - start_time)
+            ui.render_progress(
+                current_bytes=total_uncomp,
+                total_bytes=total_uncomp,
+                current_member="",
+                speed=total_uncomp / elapsed,
+                eta=0.0,
+                force=True,
+            )
+
         journal.close(success=True)
         ui.render_info(f"Extraction complete for '{archive_path.name}'.")
         return 0
 
-    except InterruptedError:
+    except (InterruptedError, KeyboardInterrupt):
         try:
             journal.close(success=False)
         except Exception:
             pass
-        ui.render_info("Extraction paused/cancelled by user. Progress saved to .unpack_journal.json for resume.")
+        in_place_note = (
+            f"'{archive_path.name}' was modified in-place; "
+            if report.strategy == "zip_reverse"
+            else f"'{archive_path.name}' may have been modified in-place; "
+        )
+        ui.render_info(
+            f"Extraction paused/cancelled by user. {in_place_note}"
+            f"Keep '{journal_file}' to resume."
+        )
         return 130
     except Exception as exc:
         try:
@@ -399,13 +547,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     parser = create_parser()
 
-    # Special case: no arguments provided
     if not argv:
         parser.print_usage(sys.stderr)
         sys.stderr.write("zeroextract: error: the following arguments are required: archive\n")
         return 2
 
-    # Parse arguments
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
@@ -413,8 +559,16 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if getattr(args, "gui", False):
         from zeroextract.cli.gui import launch_gui
-        initial_arch = args.archive[0] if args.archive else None
-        return launch_gui(initial_archive=initial_arch)
+        gui_targets = (
+            deduplicate_archive_inputs([_normalize_path(a) for a in args.archive])
+            if args.archive
+            else []
+        )
+        initial_arch = gui_targets[0] if gui_targets else None
+        return launch_gui(
+            initial_archive=initial_arch,
+            open_extract_dialog=getattr(args, "extract_dialog", False),
+        )
 
     if not args.archive:
         parser.print_usage(sys.stderr)
@@ -431,9 +585,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     ui = TerminalUI(stream=sys.stdout, quiet=args.quiet, verbose=args.verbose)
 
-    # Process archives in sequence
     exit_code = 0
-    for arch_str in args.archive:
+    targets = deduplicate_archive_inputs([_normalize_path(a) for a in args.archive])
+    for arch_str in targets:
         code = extract_single_archive(
             archive_path_str=arch_str,
             output_dir_str=args.output_dir,
@@ -443,6 +597,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             min_headroom=args.min_headroom,
             ui=ui,
             password=args.password,
+            recover=args.recover,
+            extract_here=getattr(args, "extract_here", False),
         )
         if code != 0:
             exit_code = code

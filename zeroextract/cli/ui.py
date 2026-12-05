@@ -95,7 +95,7 @@ class TerminalUI:
         force: bool = False,
     ) -> None:
         """Renders the extraction progress bar and stats."""
-        if self.quiet:
+        if self.quiet or self.stream is None:
             return
 
         now = time.monotonic()

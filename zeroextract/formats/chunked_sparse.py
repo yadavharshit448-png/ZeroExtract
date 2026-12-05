@@ -18,6 +18,7 @@ import zlib
 from zeroextract.formats.zip_reverse import PathTraversalError, _sanitize_path
 from zeroextract.fs.headroom import HeadroomMonitor, LowHeadroomError
 from zeroextract.fs.sparse import SparseError, SparsePuncher
+from zeroextract.safety.journal import durable_replace
 
 logger = logging.getLogger(__name__)
 
@@ -219,7 +220,7 @@ class ChunkedSparseExtractor:
                     f"Uncompressed size mismatch for '{dest}': expected {uncompressed_size}, got {total_uncompressed}"
                 )
 
-            os.replace(tmp_target, dest)
+            durable_replace(tmp_target, dest)
 
         except Exception:
             if tmp_target.exists():

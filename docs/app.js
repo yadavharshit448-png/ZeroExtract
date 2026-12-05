@@ -550,15 +550,15 @@
     },
     'dry-run': {
       cmd: 'zeroextract GameArchive.zip --dry-run',
-      out: '[DRY-RUN] Checking archive & disk space...\n[OK] Archive integrity passed (142 files, 48.2 GB).\n[OK] Drive D: has 12.0 GB free (>= 256 MB safety cushion).\n[DRY-RUN] Ready to extract. No files were modified.'
+      out: '[INFO] [Preflight] GameArchive.zip | Strategy: zip_reverse (tail_truncate+sparse) | Members: 142 | Verified: ZIP EOCD & Central Directory; all member stream decompression & CRC32 checks | Budget: within budget\n[INFO] Zero files written, archive untouched.'
     },
     encrypted: {
       cmd: 'zeroextract EncryptedBackup.rar -p "my-secret" -o D:\\Restore',
-      out: '[INFO] Verifying encrypted RAR5 headers...\n[OK] Password accepted and archive verified.\n[INFO] Streaming files and reclaiming space in-place...\n[OK] Extracted 64 files cleanly.'
+      out: '[INFO] Running 0-byte preflight verification on EncryptedBackup.rar...\n[INFO] Extracting RAR archive with source retention: EncryptedBackup.rar...\n[INFO] Successfully extracted 64 files from \'EncryptedBackup.rar\' into \'D:\\Restore\'.'
     },
     headroom: {
-      cmd: 'zeroextract BigDataset.7z --min-headroom 512MB -o D:\\Data',
-      out: '[INFO] Safety cushion set to 512 MB.\n[OK] Archive preflight passed (38.4 GB).\n[INFO] Reclaiming completed 7z blocks on disk...\n[OK] Extraction complete. Free space preserved.'
+      cmd: 'zeroextract BigDataset.7z --min-headroom 536870912 -o D:\\Data',
+      out: '[INFO] Running 0-byte preflight verification on BigDataset.7z...\n[INFO] Extracting 7z archive with source retention: BigDataset.7z...\n[INFO] Successfully extracted 18 files from \'BigDataset.7z\' into \'D:\\Data\'.'
     }
   };
 
@@ -692,10 +692,10 @@
       meta: 'Windows NTFS & ReFS',
       title: 'Win32 Sparse Files & Tail Truncation',
       paragraphs: [
-        'On Windows, ZeroExtract opens the source archive with FSCTL_SET_SPARSE via DeviceIoControl, enabling sparse range deallocation on NTFS and ReFS volumes.',
-        'For ZIP/ZIP64 archives, entries are extracted in reverse physical offset order so the file tail can be truncated immediately after each entry completes. For RAR and 7z streams, completed byte ranges are zeroed with FSCTL_SET_ZERO_DATA so Windows reclaims physical clusters immediately.'
+        'On Windows, ZeroExtract uses FSCTL_SET_SPARSE and FSCTL_SET_ZERO_DATA via DeviceIoControl on NTFS and ReFS volumes, plus SetEndOfFile for tail truncation.',
+        'Single ZIP/ZIP64 archives extract tail-to-head with reverse tail truncation and intra-entry sparse hole punching; multipart RAR4 Store (-m0) archives punch 64 KB-aligned holes and progressively unlink finished volumes; compressed RAR/RAR5 and 7z archives retain sources via external decoders.'
       ],
-      code: 'DeviceIoControl(handle, FSCTL_SET_SPARSE, ...)\nDeviceIoControl(handle, FSCTL_SET_ZERO_DATA, &range, ...)\nSetEndOfFile(handle) // shrinks archive tail on disk'
+      code: 'DeviceIoControl(handle, FSCTL_SET_SPARSE, ...)\nDeviceIoControl(handle, FSCTL_SET_ZERO_DATA, &range, ...)\nSetEndOfFile(handle) // shrinks ZIP tail on disk'
     },
     linux: {
       meta: 'Linux ext4, XFS & Btrfs',
@@ -708,19 +708,19 @@
     },
     headroom: {
       meta: 'Preflight & Crash Recovery',
-      title: 'CLI Safety Flags & Journaling',
+      title: 'Unified Preflight, Flags & Journaling',
       paragraphs: [
-        'Before modifying any archive bytes, PreflightShield performs a 0-byte CRC32 and password verification pass. If corruption or a bad password is detected, extraction aborts cleanly.',
-        'During extraction, HeadroomMonitor enforces a configurable safety cushion (--min-headroom, default 256 MB), AtomicWriter stages files via temporary .unpack_part names, and TransactionJournal persists resume checkpoints.'
+        'CLI extraction, CLI --dry-run, GUI extraction, GUI dry-run, and the GUI Test button all share run_preflight(): validating integrity, selecting strategy, simulating per-filesystem budgets, and identifying any first over-budget step before mutating disk.',
+        'During extraction, --min-headroom enforces a safety cushion (default 10 MiB), --extract-here unpacks directly to the archive parent folder, and sidecar journals (.zeroextract-journal.json, .rar-store-journal.json, .zip-multi-journal.json) enable crash recovery.'
       ],
-      code: 'zeroextract archive.zip --dry-run\nzeroextract archive.zip --min-headroom 512MB --journal'
+      code: 'zeroextract archive.zip --dry-run\nzeroextract archive.zip --extract-here --min-headroom 536870912'
     },
     tests: {
       meta: 'CI Matrix · Windows & Ubuntu',
-      title: '261 Automated Unit & E2E Tests',
+      title: '306 Automated Unit & E2E Tests',
       paragraphs: [
         'ZeroExtract is verified on Python 3.12 across both windows-latest and ubuntu-latest on every push and release tag.',
-        'The suite covers unit tests for sparse IOCTLs, fallocate hole punching, headroom calculations, path-traversal protection, and 4 tiers of end-to-end extraction tests including crash-recovery resume.'
+        'The suite covers 131 unit tests (sparse IOCTLs, fallocate, RAR4 Store .cursor recovery, multipart ZIP reclamation, Explorer single-instance pipe, preflight parity) and 175 4-tier E2E tests.'
       ],
       code: 'python -m pytest tests/unit\npython tests/run_e2e_tests.py --tier all'
     }

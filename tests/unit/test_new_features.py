@@ -205,7 +205,7 @@ class TestSevenZSparse:
         assert entries[0].is_dir is False
         assert entries[1].is_dir is True
 
-    def test_sevenz_extract_with_mocked_7z_and_punch(self, tmp_path: Path) -> None:
+    def test_sevenz_extract_retains_external_decoder_source(self, tmp_path: Path) -> None:
         arch = tmp_path / "repack.7z"
         arch.write_bytes(SEVENZ_SIGNATURE + b"\x00" * (256 * 1024))
         out_dir = tmp_path / "out"
@@ -228,7 +228,8 @@ class TestSevenZSparse:
         saved_events: list[int] = []
 
         mock_proc = MagicMock()
-        mock_proc.stdout = iter(["- bin/game.exe\n"])
+        mock_proc.__enter__.return_value = mock_proc
+        mock_proc.stdout = io.BytesIO(b"x" * 1024)
         mock_proc.stderr = io.StringIO("")
         mock_proc.wait.return_value = 0
 
@@ -241,9 +242,10 @@ class TestSevenZSparse:
             )
 
         assert count == 1
-        ext.puncher.punch_hole.assert_called_once()
-        assert sum(saved_events) >= 131072
-        assert not arch.exists()
+        ext.puncher.punch_hole.assert_not_called()
+        assert saved_events == []
+        assert arch.exists()
+        assert (out_dir / "bin/game.exe").read_bytes() == b"x" * 1024
 
 
 class TestPasswordSupport:
@@ -318,14 +320,17 @@ class TestCliAndGuiPolish:
             cancel_event=cancel_ev,
         )
         assert code == 130
-        assert (out_dir / ".unpack_journal.json").exists()
+        from zeroextract.safety.journal import TransactionJournal
+        sidecar_path = TransactionJournal.sidecar_path_for(zp)
+        assert sidecar_path.exists()
+        assert not (out_dir / ".unpack_journal.json").exists()
 
         # Resume without cancel_event completes cleanly
         code2 = main([str(zp), "-o", str(out_dir), "-q"])
         assert code2 == 0
         assert (out_dir / "a.txt").read_bytes() == b"A" * 100
         assert (out_dir / "b.txt").read_bytes() == b"B" * 100
-        assert not (out_dir / ".unpack_journal.json").exists()
+        assert not sidecar_path.exists()
 
     def test_gui_helpers(self) -> None:
         assert _format_bytes_human(0) == "0 B"
@@ -335,3 +340,656 @@ class TestCliAndGuiPolish:
             "C:\\My Games\\repack.7z",
             "D:\\other.zip",
         ]
+
+
+class TestResumeAndRecovery:
+    """Tests for sidecar journals, cancel messaging, deleted-output resume, and --recover."""
+
+    def test_cancel_messaging_cli_and_gui(self, tmp_path: Path) -> None:
+        from zeroextract.cli.gui import _build_pause_status_text
+        from zeroextract.safety.journal import TransactionJournal
+
+        zp = tmp_path / "game.zip"
+        out_dir = tmp_path / "out"
+        with zipfile.ZipFile(zp, "w") as zf:
+            zf.writestr("a.txt", b"A" * 100)
+
+        cancel_ev = threading.Event()
+        cancel_ev.set()
+        buf = io.StringIO()
+        ui = TerminalUI(stream=buf, quiet=False)
+        code = extract_single_archive(
+            archive_path_str=str(zp),
+            output_dir_str=str(out_dir),
+            dry_run=False,
+            no_verify=True,
+            chunk_size=65536,
+            min_headroom=0,
+            ui=ui,
+            cancel_event=cancel_ev,
+        )
+        assert code == 130
+        out_text = buf.getvalue()
+        sidecar = TransactionJournal.sidecar_path_for(zp)
+        assert "modified in-place" in out_text
+        assert str(sidecar) in out_text
+
+        gui_msg = _build_pause_status_text(str(zp))
+        assert "modified in-place" in gui_msg
+        assert sidecar.name in gui_msg
+
+    def test_resume_after_output_dir_deleted(self, tmp_path: Path) -> None:
+        import shutil
+        from zeroextract.formats.zip_reverse import ZipReverseExtractor
+        from zeroextract.safety.journal import TransactionJournal
+
+        zp = tmp_path / "partial.zip"
+        out_dir = tmp_path / "out"
+        with zipfile.ZipFile(zp, "w") as zf:
+            zf.writestr("first.txt", b"1" * 200)
+            zf.writestr("second.txt", b"2" * 200)
+            zf.writestr("third.txt", b"3" * 200)
+
+        # Simulate partial extraction: extract only the tail entry ('third.txt'),
+        # truncate the archive, and record it in the sidecar journal.
+        ext = ZipReverseExtractor(str(zp))
+        entries = ext.scan_central_directory()
+        sidecar = TransactionJournal.sidecar_path_for(zp)
+        journal = TransactionJournal(zp, journal_path=str(sidecar))
+        journal.load_or_create()
+        journal.set_planned_entries([
+            {
+                "filename": e.filename,
+                "compression_method": e.compression_method,
+                "compressed_size": e.compressed_size,
+                "uncompressed_size": e.uncompressed_size,
+                "crc32": e.crc32,
+                "local_header_offset": e.local_header_offset,
+                "is_dir": e.is_dir,
+                "flag_bits": e.flag_bits,
+                "mod_time": e.mod_time,
+                "mod_date": e.mod_date,
+                "external_attr": e.external_attr,
+            }
+            for e in entries
+        ])
+
+        # Extract tail entry ('third.txt') and truncate archive up to its offset
+        tail_entry = entries[0]
+        ext.extract_entry(tail_entry, out_dir)
+        with open(zp, "r+b") as f:
+            f.truncate(tail_entry.local_header_offset)
+        journal.mark_completed(tail_entry.filename, tail_entry.uncompressed_size, tail_entry.crc32, flush=True)
+        journal.close(success=False)
+
+        # User deletes the partial output directory
+        shutil.rmtree(out_dir)
+        assert sidecar.exists()
+
+        # Resume should warn about the missing completed file and extract remaining 2 files
+        buf = io.StringIO()
+        ui = TerminalUI(stream=buf, quiet=False)
+        code = extract_single_archive(
+            archive_path_str=str(zp),
+            output_dir_str=str(out_dir),
+            dry_run=False,
+            no_verify=False,
+            chunk_size=65536,
+            min_headroom=0,
+            ui=ui,
+        )
+        assert code == 0
+        assert "missing from" in buf.getvalue()
+        assert not (out_dir / "third.txt").exists()
+        assert (out_dir / "second.txt").read_bytes() == b"2" * 200
+        assert (out_dir / "first.txt").read_bytes() == b"1" * 200
+        assert zp.stat().st_size == 0
+        assert not sidecar.exists()
+
+    def test_legacy_in_output_journal_resume(self, tmp_path: Path) -> None:
+        from zeroextract.formats.zip_reverse import ZipReverseExtractor
+        from zeroextract.safety.journal import TransactionJournal
+
+        zp = tmp_path / "legacy.zip"
+        out_dir = tmp_path / "out"
+        with zipfile.ZipFile(zp, "w") as zf:
+            zf.writestr("a.txt", b"A" * 100)
+            zf.writestr("b.txt", b"B" * 100)
+
+        ext = ZipReverseExtractor(str(zp))
+        entries = ext.scan_central_directory()
+        legacy_j = out_dir / TransactionJournal.DEFAULT_JOURNAL_FILENAME
+        journal = TransactionJournal(zp, journal_path=str(legacy_j))
+        journal.load_or_create()
+        journal.set_planned_entries([
+            {
+                "filename": e.filename,
+                "compression_method": e.compression_method,
+                "compressed_size": e.compressed_size,
+                "uncompressed_size": e.uncompressed_size,
+                "crc32": e.crc32,
+                "local_header_offset": e.local_header_offset,
+                "is_dir": e.is_dir,
+                "flag_bits": e.flag_bits,
+                "mod_time": e.mod_time,
+                "mod_date": e.mod_date,
+                "external_attr": e.external_attr,
+            }
+            for e in entries
+        ])
+        tail_entry = entries[0]
+        ext.extract_entry(tail_entry, out_dir)
+        with open(zp, "r+b") as f:
+            f.truncate(tail_entry.local_header_offset)
+        journal.mark_completed(tail_entry.filename, tail_entry.uncompressed_size, tail_entry.crc32, flush=True)
+        journal.close(success=False)
+
+        assert legacy_j.exists()
+        assert main([str(zp), "-o", str(out_dir), "-q"]) == 0
+        assert (out_dir / "a.txt").read_bytes() == b"A" * 100
+        assert (out_dir / "b.txt").read_bytes() == b"B" * 100
+        assert not legacy_j.exists()
+
+    def test_recover_eocdless_zip_and_reject_unsafe_layouts(self, tmp_path: Path) -> None:
+        import struct
+        from zeroextract.formats.zip_reverse import ZipReverseExtractor
+
+        # 1. Valid EOCD-less ZIP (truncated cleanly at tail entry boundary)
+        zp = tmp_path / "eocdless.zip"
+        with zipfile.ZipFile(zp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("one.txt", b"hello " * 50)
+            zf.writestr("two.txt", b"world " * 50)
+            zf.writestr("three.txt", b"tail " * 50)
+
+        entries = ZipReverseExtractor(str(zp)).scan_central_directory()
+        with open(zp, "r+b") as f:
+            f.truncate(entries[0].local_header_offset)
+        orig_bytes = zp.read_bytes()
+
+        # Without --recover, must fail and leave archive untouched
+        out_dir = tmp_path / "out_rec"
+        buf = io.StringIO()
+        code_no_rec = extract_single_archive(
+            archive_path_str=str(zp),
+            output_dir_str=str(out_dir),
+            dry_run=False,
+            no_verify=False,
+            chunk_size=65536,
+            min_headroom=0,
+            ui=TerminalUI(stream=buf, quiet=False),
+            recover=False,
+        )
+        assert code_no_rec == 1
+        assert "--recover" in buf.getvalue()
+        assert zp.read_bytes() == orig_bytes
+
+        # With --recover, succeeds and truncates to 0 bytes
+        code_rec = main([str(zp), "-o", str(out_dir), "--recover", "-q"])
+        assert code_rec == 0
+        assert (out_dir / "one.txt").read_bytes() == b"hello " * 50
+        assert (out_dir / "two.txt").read_bytes() == b"world " * 50
+        assert zp.stat().st_size == 0
+
+        # 2. Random non-ZIP file must fail --recover without modification
+        rand_p = tmp_path / "random.zip"
+        rand_data = b"NOT_A_ZIP_HEADER_AT_ALL_" * 10
+        rand_p.write_bytes(rand_data)
+        assert main([str(rand_p), "-o", str(tmp_path / "out_rand"), "--recover", "-q"]) == 1
+        assert rand_p.read_bytes() == rand_data
+
+        # 3. Mid-entry truncated LFH must fail --recover without modification
+        trunc_p = tmp_path / "mid_trunc.zip"
+        trunc_p.write_bytes(orig_bytes[:-10])
+        assert main([str(trunc_p), "-o", str(tmp_path / "out_trunc"), "--recover", "-q"]) == 1
+        assert trunc_p.read_bytes() == orig_bytes[:-10]
+
+        # 4. Data-descriptor (flag bit 3) LFH must be rejected without modification
+        dd_p = tmp_path / "data_desc.zip"
+        dd_lfh = struct.pack("<4s5H3I2H", b"PK\x03\x04", 20, 0x08, 0, 0, 0, 0, 0, 0, 5, 0) + b"a.txt" + b"hello"
+        dd_p.write_bytes(dd_lfh)
+        assert main([str(dd_p), "-o", str(tmp_path / "out_dd"), "--recover", "-q"]) == 1
+        assert dd_p.read_bytes() == dd_lfh
+
+        # 5. Unsupported compression method must be rejected without modification
+        unsup_p = tmp_path / "unsup.zip"
+        unsup_lfh = struct.pack("<4s5H3I2H", b"PK\x03\x04", 20, 0, 9, 0, 0, 0, 5, 5, 5, 0) + b"a.txt" + b"hello"
+        unsup_p.write_bytes(unsup_lfh)
+        assert main([str(unsup_p), "-o", str(tmp_path / "out_unsup"), "--recover", "-q"]) == 1
+        assert unsup_p.read_bytes() == unsup_lfh
+
+
+def _make_fake_tk_modules(scheduled_callbacks: list):
+    """Build minimal portable tk/ttk/messagebox shims so launch_gui runs headlessly."""
+    import types
+
+    class _FakeVar:
+        def __init__(self, value=None):
+            self._val = value
+
+        def get(self):
+            return self._val
+
+        def set(self, v) -> None:
+            self._val = v
+
+        def trace_add(self, *_a, **_k) -> None:
+            pass
+
+    class _FakeWidget:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def pack(self, *args, **kwargs):
+            return self
+
+        def pack_forget(self, *args, **kwargs):
+            return self
+
+        def configure(self, *args, **kwargs):
+            pass
+
+        def bind(self, *args, **kwargs):
+            pass
+
+        def delete(self, *args, **kwargs):
+            pass
+
+        def get_children(self):
+            return ()
+
+        def insert(self, *args, **kwargs):
+            return "item0"
+
+        def heading(self, *args, **kwargs):
+            pass
+
+        def column(self, *args, **kwargs):
+            pass
+
+        def yview(self, *args, **kwargs):
+            pass
+
+        def see(self, *args, **kwargs):
+            pass
+
+        def add_command(self, *args, **kwargs):
+            pass
+
+        def add_checkbutton(self, *args, **kwargs):
+            pass
+
+        def add_separator(self, *args, **kwargs):
+            pass
+
+        def add_cascade(self, *args, **kwargs):
+            pass
+
+        def selection(self):
+            return ()
+
+        def focus_set(self):
+            pass
+
+        def destroy(self):
+            pass
+
+        def transient(self, *args, **kwargs):
+            pass
+
+        def grab_set(self):
+            pass
+
+        def protocol(self, *args, **kwargs):
+            pass
+
+        def resizable(self, *args, **kwargs):
+            pass
+
+        def __getattr__(self, _name):
+            return lambda *args, **kwargs: None
+
+    class _FakeRoot(_FakeWidget):
+        def __init__(self):
+            super().__init__()
+            self._alive = True
+
+        def title(self, *_a):
+            pass
+
+        def geometry(self, *_a):
+            pass
+
+        def minsize(self, *_a):
+            pass
+
+        def iconbitmap(self, *_a):
+            pass
+
+        def config(self, **_k):
+            pass
+
+        def deiconify(self):
+            pass
+
+        def lift(self):
+            pass
+
+        def after(self, ms, func=None, *args):
+            if func is not None and self._alive:
+                scheduled_callbacks.append((ms, func, args))
+            return "after0"
+
+        def mainloop(self):
+            import time
+
+            deadline = time.monotonic() + 5.0
+            while self._alive and time.monotonic() < deadline:
+                if scheduled_callbacks:
+                    ms, fn, args = scheduled_callbacks.pop(0)
+                    if ms >= 100 and fn.__name__ in ("check_log_queue", "poll_explorer"):
+                        # Pump worker completions briefly without spinning forever
+                        time.sleep(0.02)
+                    fn(*args)
+                else:
+                    time.sleep(0.01)
+
+    class _FakeStyle:
+        def theme_use(self, *_a):
+            pass
+
+        def configure(self, *_a, **_k):
+            pass
+
+        def map(self, *_a, **_k):
+            pass
+
+    fake_tk = types.SimpleNamespace(
+        Tk=_FakeRoot,
+        StringVar=lambda value="": _FakeVar(value),
+        BooleanVar=lambda value=False: _FakeVar(value),
+        Menu=_FakeWidget,
+        Text=_FakeWidget,
+        Toplevel=_FakeWidget,
+        END="end",
+        BOTH="both",
+        X="x",
+        Y="y",
+        LEFT="left",
+        RIGHT="right",
+        BOTTOM="bottom",
+        NORMAL="normal",
+        DISABLED="disabled",
+    )
+    fake_ttk = types.SimpleNamespace(
+        Style=_FakeStyle,
+        Frame=_FakeWidget,
+        Label=_FakeWidget,
+        Button=_FakeWidget,
+        Entry=_FakeWidget,
+        Checkbutton=_FakeWidget,
+        Separator=_FakeWidget,
+        Treeview=_FakeWidget,
+        Scrollbar=_FakeWidget,
+        Progressbar=_FakeWidget,
+        LabelFrame=_FakeWidget,
+    )
+    fake_msg = types.SimpleNamespace(
+        showinfo=lambda *a, **k: None,
+        showwarning=lambda *a, **k: None,
+        showerror=lambda *a, **k: None,
+    )
+    return fake_tk, fake_ttk, fake_msg
+
+
+class TestExtractHerePreflightAndExplorer:
+    """Tests for Extract Here parity, GUI/CLI preflight parity, and 21-launch Explorer deduplication."""
+
+    def test_cli_extract_here_single_zip_multipart_zip_and_rar4_store(self, tmp_path: Path) -> None:
+        from tests.fixtures.archive_builder import create_multi_part_zip
+        from tests.unit.test_store_recovery import make_set
+
+        # 1. Single ZIP --extract-here -> extracts into archive.parent
+        d1 = tmp_path / "single"
+        d1.mkdir()
+        zp = d1 / "bundle.zip"
+        with zipfile.ZipFile(zp, "w") as zf:
+            zf.writestr("here_file.txt", b"extract here zip")
+        assert main([str(zp), "--extract-here", "--min-headroom", "0", "-q"]) == 0
+        assert (d1 / "here_file.txt").read_bytes() == b"extract here zip"
+        assert not (d1 / "bundle").exists()
+        assert zp.stat().st_size == 0
+
+        # 2. Multipart ZIP --extract-here -> extracts into archive.parent
+        d2 = tmp_path / "mzip"
+        d2.mkdir()
+        m_payload = os.urandom(60 * 1024)
+        zvols = create_multi_part_zip(
+            d2 / "mpack.zip",
+            {"nested/mdata.bin": m_payload},
+            max_volume_size=20 * 1024,
+            compression=zipfile.ZIP_STORED,
+        )
+        assert len(zvols) >= 3
+        assert main([str(zvols[0]), "--extract-here", "--min-headroom", "0", "-q"]) == 0
+        assert (d2 / "nested" / "mdata.bin").read_bytes() == m_payload
+        assert not (d2 / "mpack").exists()
+        assert not any(v.exists() for v in zvols)
+
+        # 3. Multipart RAR4 Store --extract-here -> extracts into archive.parent
+        d3 = tmp_path / "mrar"
+        d3.mkdir()
+        r_payload = os.urandom(256 * 1024)
+        rvols = make_set(d3, r_payload, parts=2, stem="rpack", member_name="sub/rdata.bin")
+        assert main([str(rvols[0]), "--extract-here", "--min-headroom", "0", "-q"]) == 0
+        assert (d3 / "sub" / "rdata.bin").read_bytes() == r_payload
+        assert not (d3 / "rpack").exists()
+        assert not any(v.exists() for v in rvols)
+
+    def test_gui_cli_and_dry_run_preflight_parity(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from zeroextract.cli.gui import run_gui_preflight
+        from zeroextract.fs.headroom import HeadroomMonitor
+        from zeroextract.safety.preverify import run_preflight
+
+        zp = tmp_path / "parity.zip"
+        payload = b"PARITY_DATA_" * 5000
+        with zipfile.ZipFile(zp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("game.bin", payload)
+        orig_bytes = zp.read_bytes()
+
+        # Valid archive parity
+        cli_rep = run_preflight(zp)
+        gui_rep = run_gui_preflight(str(zp))
+        assert cli_rep.to_dict() == gui_rep.to_dict()
+
+        buf = io.StringIO()
+        code = main([str(zp), "--dry-run"])
+        assert code == 0
+        with patch("sys.stdout", buf):
+            code2 = main([str(zp), "--dry-run"])
+        assert code2 == 0
+        out_txt = buf.getvalue()
+        assert f"Strategy: {cli_rep.strategy}" in out_txt
+        assert "Required:" in out_txt
+        assert "Available:" in out_txt
+        assert "within budget" in out_txt
+        assert zp.read_bytes() == orig_bytes
+
+        # Collision parity vs Test button (check_output_collisions=False)
+        existing_out = tmp_path / "parity"
+        existing_out.mkdir()
+        (existing_out / "game.bin").write_bytes(b"already here")
+        assert run_preflight(zp, output_dir=existing_out, check_output_collisions=True).ok is False
+        assert run_gui_preflight(str(zp), output_dir=str(existing_out), check_output_collisions=False).ok is True
+
+        # Over-budget parity between CLI --dry-run, run_preflight, and run_gui_preflight
+        monkeypatch.setattr(HeadroomMonitor, "get_free_space", lambda self, p: 1024)
+        over_cli = run_preflight(zp, output_dir=tmp_path / "fresh_out")
+        over_gui = run_gui_preflight(str(zp), output_dir=str(tmp_path / "fresh_out"))
+        assert over_cli.ok is False and over_gui.ok is False
+        assert over_cli.first_over_budget == over_gui.first_over_budget
+        assert over_cli.first_over_budget is not None
+        err_buf = io.StringIO()
+        with patch("sys.stdout", err_buf):
+            assert main([str(zp), "-o", str(tmp_path / "fresh_out"), "--dry-run"]) == 1
+        assert "First budget-exceeding point:" in err_buf.getvalue()
+        assert zp.read_bytes() == orig_bytes
+
+    def test_gui_poll_explorer_extract_here_and_21_part_coalescing(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        import importlib
+        import queue
+        import zeroextract.cli.gui as gui_mod
+        from tests.fixtures.archive_builder import create_multi_part_zip
+
+        cli_main_mod = importlib.import_module("zeroextract.cli.main")
+        vols = create_multi_part_zip(
+            tmp_path / "burst21.zip",
+            {"item.bin": os.urandom(42 * 1024)},
+            max_volume_size=2048,
+            split_format="pkware",
+            compression=zipfile.ZIP_STORED,
+        )
+        assert len(vols) >= 21
+
+        scheduled: list = []
+        fake_tk, fake_ttk, fake_msg = _make_fake_tk_modules(scheduled)
+        fake_root_holder: list = []
+
+        orig_tk_cls = fake_tk.Tk
+
+        def _capture_root():
+            r = orig_tk_cls()
+            fake_root_holder.append(r)
+            return r
+
+        fake_tk.Tk = _capture_root
+
+        calls: list[tuple[str, str | None, bool]] = []
+
+        def fake_extract_single_archive(**kwargs):
+            calls.append((kwargs["archive_path_str"], kwargs["output_dir_str"], kwargs["extract_here"]))
+            if fake_root_holder:
+                fake_root_holder[0]._alive = False
+            return 0
+
+        monkeypatch.setattr(gui_mod, "HAS_TKINTER", True)
+        monkeypatch.setattr(gui_mod, "HAS_TKDND", False)
+        monkeypatch.setattr(gui_mod, "tk", fake_tk, raising=False)
+        monkeypatch.setattr(gui_mod, "ttk", fake_ttk, raising=False)
+        monkeypatch.setattr(gui_mod, "messagebox", fake_msg, raising=False)
+        monkeypatch.setattr(cli_main_mod, "extract_single_archive", fake_extract_single_archive)
+
+        q: queue.Queue = queue.Queue()
+        for vp in vols[:21]:
+            q.put(["here", [str(vp)]])
+
+        assert gui_mod.launch_gui(explorer_queue=q) == 0
+        assert len(calls) == 1
+        assert calls[0][1] is None
+        assert calls[0][2] is True
+
+    def test_run_zeroextract_dispatch_and_21_concurrent_explorer_launches(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        import run_zeroextract
+        from tests.fixtures.archive_builder import create_multi_part_zip
+        from zeroextract.cli import explorer, gui as gui_mod
+        from zeroextract.formats.multi_volume import deduplicate_archive_inputs
+
+        # Guard missing / invalid --explorer args cleanly
+        assert run_zeroextract.dispatch(["--explorer"]) == 2
+        assert run_zeroextract.dispatch(["--explorer", "here"]) == 2
+        assert run_zeroextract.dispatch(["--explorer", "invalid_action", "a.zip"]) == 2
+        assert run_zeroextract.dispatch([]) == 2
+
+        # Redirect runtime state/keys to tmp_path so user profile is untouched
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))
+        monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "xdg_runtime"))
+        monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg_state"))
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+
+        work = tmp_path / "work"
+        work.mkdir()
+        payload = os.urandom(42 * 1024)
+        vols = create_multi_part_zip(
+            work / "multi21.zip",
+            {"extracted_payload.bin": payload},
+            max_volume_size=2048,
+            split_format="pkware",
+            compression=zipfile.ZIP_STORED,
+        )
+        assert len(vols) >= 21
+        parts_21 = vols[:21]
+
+        gui_calls: list[int] = []
+        extract_calls: list[str] = []
+
+        def fake_launch_gui(explorer_queue=None, **_kwargs):
+            import time
+
+            gui_calls.append(1)
+            seen_keys: set[tuple[str, str, str]] = set()
+            collected: list[tuple[str, str]] = []
+            deadline = time.monotonic() + 2.0
+            last_item = time.monotonic()
+            while time.monotonic() < deadline:
+                drained = False
+                while explorer_queue is not None and not explorer_queue.empty():
+                    action, paths = explorer_queue.get_nowait()
+                    for p in deduplicate_archive_inputs(paths):
+                        k = gui_mod._explorer_set_key(action, p)
+                        if k not in seen_keys:
+                            seen_keys.add(k)
+                            collected.append((action, p))
+                    drained = True
+                    last_item = time.monotonic()
+                if len(seen_keys) >= 1 and (time.monotonic() - last_item) >= 0.25:
+                    break
+                if not drained:
+                    time.sleep(0.02)
+
+            for action, p in collected:
+                extract_calls.append(p)
+                assert action == "here"
+                assert main([p, "--extract-here", "--min-headroom", "0", "-q"]) == 0
+            return 0
+
+        monkeypatch.setattr(gui_mod, "launch_gui", fake_launch_gui)
+
+        barrier = threading.Barrier(21)
+        results: list[int] = []
+        errors: list[BaseException] = []
+        res_lock = threading.Lock()
+
+        def _worker(part_path: Path) -> None:
+            try:
+                barrier.wait(timeout=10)
+                rc = explorer.launch("here", [str(part_path)])
+                with res_lock:
+                    results.append(rc)
+            except BaseException as exc:
+                with res_lock:
+                    errors.append(exc)
+
+        threads = [threading.Thread(target=_worker, args=(vp,)) for vp in parts_21]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=20)
+
+        assert not errors, f"Explorer launch errors: {errors}"
+        assert results == [0] * 21
+        assert len(gui_calls) == 1
+        assert len(extract_calls) == 1
+        assert (work / "extracted_payload.bin").read_bytes() == payload
+        assert not (work / "multi21").exists()

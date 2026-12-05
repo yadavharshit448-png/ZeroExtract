@@ -472,7 +472,7 @@ class TestMultiVolumeCombinations(unittest.TestCase):
 
             self.assertTrue(aborted, "Must abort on corrupted volume payload")
             self.assertTrue(corrupted_vol.exists(), "Corrupted volume 3 must NOT be deleted!")
-            self.assertFalse(volumes[0].exists(), "Volume 1 was consumed and must be unlinked")
+            self.assertTrue(all(v.exists() for v in volumes), "Keep every ZIP volume when verification fails")
 
     def test_c13_f6_multivolume_f9_atomic_f11_corruption_rollback(self) -> None:
         """Combination 13: F6 (Multi-Volume) + F9 (Atomic Writer) + F11 (Corruption Rollback).
