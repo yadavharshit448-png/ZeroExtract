@@ -718,11 +718,11 @@
       code: 'zeroextract archive.zip --dry-run\nzeroextract archive.zip --extract-here --min-headroom 536870912'
     },
     tests: {
-      meta: 'CI Matrix · Windows & Ubuntu',
-      title: '306 Automated Unit & E2E Tests',
+      meta: 'CI Matrix · Windows, macOS & Ubuntu',
+      title: 'Automated Unit, GUI & E2E Tests',
       paragraphs: [
-        'ZeroExtract is verified on Python 3.12 across both windows-latest and ubuntu-latest on every push and release tag.',
-        'The suite covers 131 unit tests (sparse IOCTLs, fallocate, RAR4 Store .cursor recovery, multipart ZIP reclamation, Explorer single-instance pipe, preflight parity) and 175 4-tier E2E tests.'
+        'Release CI runs on Python 3.9, 3.12, and 3.13 across Windows, Ubuntu, and macOS 15 on Apple silicon and Intel.',
+        'The tests include offscreen desktop interactions and low-space extraction and recovery on APFS disk images.'
       ],
       code: 'python -m pytest tests/unit\npython tests/run_e2e_tests.py --tier all'
     }
@@ -872,17 +872,17 @@
 
       var terminalEl = document.querySelector('[data-release-terminal]');
       if (terminalEl) {
-        terminalEl.textContent = 'zeroextract ' + record.versionTag + ' \u00B7 Windows & Linux CLI';
+        terminalEl.textContent = 'zeroextract ' + record.versionTag + ' \u00B7 CLI';
       }
 
       var warpSubEl = document.querySelector('[data-release-warp-sub]');
       if (warpSubEl) {
-        warpSubEl.textContent = 'Download ZeroExtract ' + record.versionTag + ' free for Windows, or install the Python CLI on Linux. 100% offline, zero telemetry.';
+        warpSubEl.textContent = 'Download ZeroExtract ' + record.versionTag + ' for Windows, macOS, or Linux. 100% offline, zero telemetry.';
       }
 
       var footerSummaryEl = document.querySelector('[data-release-footer-summary]');
       if (footerSummaryEl) {
-        footerSummaryEl.textContent = 'ZeroExtract ' + record.versionTag + ' \u00B7 Free & Open Source (MIT License) \u00B7 Windows & Linux.';
+        footerSummaryEl.textContent = 'ZeroExtract ' + record.versionTag + ' \u00B7 Free & Open Source (MIT License) \u00B7 Windows, macOS & Linux.';
       }
 
       var footerLegalEl = document.querySelector('[data-release-footer-legal]');

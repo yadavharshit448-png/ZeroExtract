@@ -2,6 +2,16 @@
 
 All notable changes to ZeroExtract are documented in this file.
 
+## [v0.3.0] - 2026-12-06
+
+### Added
+- macOS CLI and optional desktop app through a Python install. Tested on macOS 15 on Apple silicon and Intel.
+- APFS disk space reclamation for uncompressed RAR archive parts, with automated low-space extraction and recovery tests.
+
+### Changed
+- macOS extraction checks for filenames that differ only by letter case or equivalent Unicode spellings before changing the archive.
+- The website download section includes a macOS setup guide, and the README begins with a quick start.
+
 ## [v0.2.2] - 2026-12-05
 
 ### Changes

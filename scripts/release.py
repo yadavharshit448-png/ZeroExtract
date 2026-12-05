@@ -307,22 +307,23 @@ def inject_exe_metadata_into_docs(
 
     updated = _replace_once_or_more(
         content,
-        r"(Download zeroextract\.exe \()\d+(?:\.\d+)? MB(\))",
-        rf"\g<1>{size_mb}\g<2>",
+        r"(Download zeroextract\.exe)(?: \(\d+(?:\.\d+)? MB\))?",
+        rf"\g<1> ({size_mb})",
         label="docs download button size",
     )
     updated = _replace_once_or_more(
         updated,
-        r"(<code>zeroextract\.exe</code> · v\d+\.\d+\.\d+ · )\d+(?:\.\d+)? MB \([0-9,]+ bytes\)",
-        rf"\g<1>{size_mb} ({size_bytes:,} bytes)",
+        r"(<code>zeroextract\.exe</code> · v\d+\.\d+\.\d+)(?: · \d+(?:\.\d+)? MB \([0-9,]+ bytes\))?",
+        rf"\g<1> · {size_mb} ({size_bytes:,} bytes)",
         label="docs trust-strip size",
     )
     updated = _replace_once_or_more(
         updated,
-        r'(<code id="release-sha256" class="trust-sha-code">)[a-fA-F0-9]{64}(</code>)',
+        r'(<code id="release-sha256" class="trust-sha-code">)(?:[a-fA-F0-9]{64}|See GitHub Releases)(</code>)',
         rf"\g<1>{sha256}\g<2>",
         label="docs trust-strip sha256",
     )
+    updated = updated.replace('aria-label="Copy SHA-256 checksum" hidden disabled', 'aria-label="Copy SHA-256 checksum"')
 
     if not dry_run and updated != content:
         index_path.write_text(updated, encoding="utf-8")

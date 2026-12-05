@@ -8,7 +8,7 @@
 
 [![Latest Release](https://img.shields.io/github/v/release/yadavharshit448-png/ZeroExtract?label=Download&color=2563eb)](https://github.com/yadavharshit448-png/ZeroExtract/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/yadavharshit448-png/ZeroExtract/release.yml?branch=main&label=CI)](https://github.com/yadavharshit448-png/ZeroExtract/actions/workflows/release.yml)
-[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-4b5563)](https://github.com/yadavharshit448-png/ZeroExtract/releases/latest)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-4b5563)](https://github.com/yadavharshit448-png/ZeroExtract/releases/latest)
 [![Python](https://img.shields.io/badge/Python-3.9%2B-3776ab)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-16a34a)](LICENSE)
 
@@ -262,9 +262,9 @@ python tests/smoke_executable.py dist/zeroextract.exe
 
 **Automated CI/CD Release:**
 ```bash
-python scripts/release.py 0.2.2 --dry-run
+python scripts/release.py 0.3.0 --dry-run
 # Or push a release tag (runs cross-platform CI + builds + GitHub Release):
-git tag v0.2.2 && git push origin v0.2.2
+git tag v0.3.0 && git push origin v0.3.0
 ```
 
 **PyPI Package:**
