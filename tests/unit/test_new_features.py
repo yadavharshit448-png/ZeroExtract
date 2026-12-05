@@ -845,9 +845,14 @@ class TestExtractHerePreflightAndExplorer:
     ) -> None:
         import importlib
         import queue
+        import time
         import zeroextract.cli.gui as gui_mod
         from tests.fixtures.archive_builder import create_multi_part_zip
 
+        if not gui_mod.HAS_PYSIDE6:
+            pytest.skip("PySide6 not installed in this environment")
+
+        monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
         cli_main_mod = importlib.import_module("zeroextract.cli.main")
         vols = create_multi_part_zip(
             tmp_path / "burst21.zip",
@@ -858,39 +863,27 @@ class TestExtractHerePreflightAndExplorer:
         )
         assert len(vols) >= 21
 
-        scheduled: list = []
-        fake_tk, fake_ttk, fake_msg = _make_fake_tk_modules(scheduled)
-        fake_root_holder: list = []
-
-        orig_tk_cls = fake_tk.Tk
-
-        def _capture_root():
-            r = orig_tk_cls()
-            fake_root_holder.append(r)
-            return r
-
-        fake_tk.Tk = _capture_root
-
         calls: list[tuple[str, str | None, bool]] = []
 
         def fake_extract_single_archive(**kwargs):
             calls.append((kwargs["archive_path_str"], kwargs["output_dir_str"], kwargs["extract_here"]))
-            if fake_root_holder:
-                fake_root_holder[0]._alive = False
             return 0
 
-        monkeypatch.setattr(gui_mod, "HAS_TKINTER", True)
-        monkeypatch.setattr(gui_mod, "HAS_TKDND", False)
-        monkeypatch.setattr(gui_mod, "tk", fake_tk, raising=False)
-        monkeypatch.setattr(gui_mod, "ttk", fake_ttk, raising=False)
-        monkeypatch.setattr(gui_mod, "messagebox", fake_msg, raising=False)
         monkeypatch.setattr(cli_main_mod, "extract_single_archive", fake_extract_single_archive)
 
         q: queue.Queue = queue.Queue()
         for vp in vols[:21]:
             q.put(["here", [str(vp)]])
 
-        assert gui_mod.launch_gui(explorer_queue=q) == 0
+        app = gui_mod.QApplication.instance() or gui_mod.QApplication([])
+        win = gui_mod.ZeroExtractWindow(explorer_queue=q)
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline and (len(calls) < 1 or win.is_extracting):
+            app.processEvents()
+            time.sleep(0.02)
+        win.close()
+        app.processEvents()
+
         assert len(calls) == 1
         assert calls[0][1] is None
         assert calls[0][2] is True

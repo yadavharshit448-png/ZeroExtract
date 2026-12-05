@@ -4,5 +4,5 @@ Extracts massive archive files without requiring 2x extra disk space
 by dynamically reclaiming disk space from consumed archive sections.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 __all__ = ["__version__"]

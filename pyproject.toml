@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "zeroextract"
-version = "0.2.0"
+version = "0.2.1"
 description = "Extract massive archives without requiring 2x extra disk space via in-place progressive disk space recycling."
 readme = "README.md"
 authors = [{ name = "ZeroExtract Team" }]
@@ -30,6 +30,9 @@ dependencies = []
 [project.optional-dependencies]
 dev = [
     "pytest>=7.0.0",
+]
+gui = [
+    "PySide6-Essentials>=6.7.0",
 ]
 
 [project.scripts]

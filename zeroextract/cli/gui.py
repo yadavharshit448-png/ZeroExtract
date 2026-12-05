@@ -1,4 +1,4 @@
-"""Desktop Graphical User Interface for ZeroExtract (WinRAR-style archive manager)."""
+"""Modern PySide6 Desktop Graphical User Interface for ZeroExtract."""
 
 from __future__ import annotations
 
@@ -6,23 +6,43 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 import queue
+import subprocess
 import sys
 import threading
-from typing import Optional
+import time
+from typing import Any
 import zipfile
 
 try:
-    import tkinter as tk
-    from tkinter import filedialog, messagebox, simpledialog, ttk
-    HAS_TKINTER = True
-except ImportError:
-    HAS_TKINTER = False
-
-try:
-    from tkinterdnd2 import DND_FILES, TkinterDnD  # type: ignore
-    HAS_TKDND = True
-except ImportError:
-    HAS_TKDND = False
+    from PySide6 import QtCore, QtGui, QtWidgets
+    from PySide6.QtCore import Qt, QTimer, Signal
+    from PySide6.QtGui import QAction, QDragEnterEvent, QDragLeaveEvent, QDropEvent, QIcon
+    from PySide6.QtWidgets import (
+        QApplication,
+        QCheckBox,
+        QDialog,
+        QFileDialog,
+        QFrame,
+        QHBoxLayout,
+        QHeaderView,
+        QInputDialog,
+        QLabel,
+        QLineEdit,
+        QMainWindow,
+        QMessageBox,
+        QPlainTextEdit,
+        QProgressBar,
+        QPushButton,
+        QSizePolicy,
+        QStackedWidget,
+        QTreeWidget,
+        QTreeWidgetItem,
+        QVBoxLayout,
+        QWidget,
+    )
+    HAS_PYSIDE6 = True
+except ImportError:  # pragma: no cover - exercised in CLI-only / headless CI
+    HAS_PYSIDE6 = False
 
 from zeroextract import __version__
 from zeroextract.cli.ui import TerminalUI
@@ -87,7 +107,7 @@ def _explorer_set_key(action: str, archive_path_str: str) -> tuple[str, str, str
             return action, os.path.normcase(str(p.parent / stem)), family
     base, _ = MultiVolumeStreamer()._parse_part_index(name)
     out_key = os.path.normcase(str(p.parent / (base if (base and base != name) else p.stem)))
-    if lower.endswith(".rar") or ".part" in lower and lower.endswith(".rar") or lower.endswith((".r00", ".r01")) or (
+    if lower.endswith(".rar") or (".part" in lower and lower.endswith(".rar")) or lower.endswith((".r00", ".r01")) or (
         len(p.suffix) >= 3 and p.suffix.lower().startswith(".r") and p.suffix[2:].isdigit()
     ):
         family = "rar"
@@ -104,10 +124,10 @@ def _explorer_set_key(action: str, archive_path_str: str) -> tuple[str, str, str
 
 def _build_pause_status_text(archive_path_str: str) -> str:
     """Builds the GUI status message shown when extraction is paused/cancelled."""
-    sidecar_name = TransactionJournal.sidecar_path_for(archive_path_str).name if archive_path_str else "sidecar journal"
+    sidecar_name = TransactionJournal.sidecar_path_for(archive_path_str).name if archive_path_str else "resume file"
     return (
         f"Paused safely. Archive was modified in-place; "
-        f"keep {sidecar_name} to resume."
+        f"do not delete {sidecar_name} next to your archive if you want to continue later."
     )
 
 
@@ -124,7 +144,7 @@ def _format_bytes_human(num_bytes: int) -> str:
 
 
 def _parse_drop_paths(raw_data: str) -> list[str]:
-    """Parses TkDND drop payload (handles braced paths with spaces)."""
+    """Parses braced or space-separated drag-and-drop file path payloads."""
     paths: list[str] = []
     buf = ""
     in_braces = False
@@ -146,6 +166,33 @@ def _parse_drop_paths(raw_data: str) -> list[str]:
     if buf:
         paths.append(buf)
     return paths
+
+
+def _friendly_error_message(raw_error: str) -> str:
+    """Converts technical extraction errors into plain-English guidance."""
+    lower = raw_error.lower()
+    if "password" in lower or "encrypted" in lower:
+        return "This archive is password-protected. Click 'Password' and enter the correct password, then try again."
+    if "crc" in lower or "corrupt" in lower or "checksum" in lower:
+        return "The archive appears damaged or incomplete. Try re-downloading the archive parts before extracting."
+    if "headroom" in lower or "disk space" in lower or "no space" in lower or "budget" in lower:
+        return "Not enough free disk space to safely finish extracting. Free up a little space or choose another drive."
+    if "end of central directory" in lower or "eocd" in lower:
+        return "This ZIP file's index is damaged. Open 'Advanced' and enable 'Fix damaged ZIP', then try again."
+    if "not found" in lower or "no such file" in lower:
+        return "One or more archive files could not be found. Make sure all parts are in the same folder."
+    return raw_error.strip() or "Something went wrong during extraction. Open 'Details / Log' below for full details."
+
+
+def _open_folder(folder_path: str) -> None:
+    """Opens a folder in the OS file explorer."""
+    target = str(Path(folder_path).resolve())
+    if sys.platform == "win32":
+        os.startfile(target)  # type: ignore[attr-defined]
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", target])
+    else:
+        subprocess.Popen(["xdg-open", target])
 
 
 def _inspect_archive_entries(
@@ -353,851 +400,1382 @@ def _build_folder_view(
     return rows
 
 
-def launch_gui(
-    initial_archive: str | None = None,
-    open_extract_dialog: bool = False,
-    explorer_queue=None,
-) -> int:
-    """Launches the ZeroExtract WinRAR-style Desktop Graphical User Interface."""
-    if not HAS_TKINTER:
-        print("[ERROR] Tkinter is not available in this Python environment.", file=sys.stderr)
-        return 1
+_DARK_THEME = {
+    "bg": "#0b1120",
+    "surface": "#111827",
+    "card": "#1e293b",
+    "card_alt": "#162032",
+    "border": "#334155",
+    "text": "#f8fafc",
+    "muted": "#94a3b8",
+    "accent": "#0ea5e9",
+    "accent_hover": "#38bdf8",
+    "accent_text": "#ffffff",
+    "success": "#22c55e",
+    "success_bg": "#052e16",
+    "warning": "#f59e0b",
+    "warning_bg": "#2a1d06",
+    "warning_border": "#92400e",
+    "danger": "#ef4444",
+    "danger_bg": "#2b0d12",
+    "danger_border": "#991b1b",
+    "input_bg": "#0f172a",
+    "hover": "#273549",
+    "drop_bg": "#0f192d",
+    "drop_active": "#13294b",
+}
 
-    root = TkinterDnD.Tk() if HAS_TKDND else tk.Tk()
-    root.title(f"ZeroExtract v{__version__} — Zero-Space Archive Manager")
-    root.geometry("920x660")
-    root.minsize(720, 520)
+_LIGHT_THEME = {
+    "bg": "#f1f5f9",
+    "surface": "#ffffff",
+    "card": "#ffffff",
+    "card_alt": "#f8fafc",
+    "border": "#cbd5e1",
+    "text": "#0f172a",
+    "muted": "#475569",
+    "accent": "#0284c7",
+    "accent_hover": "#0369a1",
+    "accent_text": "#ffffff",
+    "success": "#16a34a",
+    "success_bg": "#dcfce7",
+    "warning": "#b45309",
+    "warning_bg": "#fef3c7",
+    "warning_border": "#f59e0b",
+    "danger": "#dc2626",
+    "danger_bg": "#fee2e2",
+    "danger_border": "#ef4444",
+    "input_bg": "#ffffff",
+    "hover": "#e2e8f0",
+    "drop_bg": "#f8fafc",
+    "drop_active": "#e0f2fe",
+}
 
+
+def _build_stylesheet(dark: bool) -> str:
+    """Generates a unified QSS stylesheet for dark or light mode."""
+    t = _DARK_THEME if dark else _LIGHT_THEME
+    font = "'Segoe UI', 'Inter', sans-serif" if sys.platform == "win32" else "'Inter', 'DejaVu Sans', sans-serif"
+    return f"""
+        QMainWindow, QDialog {{
+            background-color: {t['bg']};
+            color: {t['text']};
+            font-family: {font};
+            font-size: 13px;
+        }}
+        QWidget {{
+            color: {t['text']};
+            font-family: {font};
+        }}
+        QFrame#TopBar, QFrame#FooterBar {{
+            background-color: {t['surface']};
+            border-bottom: 1px solid {t['border']};
+        }}
+        QFrame#FooterBar {{
+            border-bottom: none;
+            border-top: 1px solid {t['border']};
+        }}
+        QFrame#Card, QFrame#MetricCard, QFrame#OutcomeCard {{
+            background-color: {t['card']};
+            border: 1px solid {t['border']};
+            border-radius: 12px;
+        }}
+        QFrame#DropZone {{
+            background-color: {t['drop_bg']};
+            border: 2px dashed {t['border']};
+            border-radius: 18px;
+        }}
+        QFrame#DropZone[dragActive="true"] {{
+            background-color: {t['drop_active']};
+            border: 2px dashed {t['accent']};
+        }}
+        QFrame#WarningBanner {{
+            background-color: {t['warning_bg']};
+            border: 1px solid {t['warning_border']};
+            border-radius: 10px;
+        }}
+        QFrame#ErrorBanner {{
+            background-color: {t['danger_bg']};
+            border: 1px solid {t['danger_border']};
+            border-radius: 10px;
+        }}
+        QFrame#SuccessBanner {{
+            background-color: {t['success_bg']};
+            border: 1px solid {t['success']};
+            border-radius: 10px;
+        }}
+        QLabel#AppTitle {{
+            font-size: 16px;
+            font-weight: 700;
+            color: {t['text']};
+        }}
+        QLabel#HeroTitle {{
+            font-size: 22px;
+            font-weight: 700;
+            color: {t['text']};
+        }}
+        QLabel#HeroSubtitle {{
+            font-size: 13px;
+            color: {t['muted']};
+        }}
+        QLabel#SectionTitle {{
+            font-size: 15px;
+            font-weight: 700;
+        }}
+        QLabel#MutedLabel {{
+            color: {t['muted']};
+            font-size: 12px;
+        }}
+        QLabel#MetricTitle {{
+            color: {t['muted']};
+            font-size: 11px;
+            font-weight: 600;
+            text-transform: uppercase;
+        }}
+        QLabel#MetricValue {{
+            color: {t['text']};
+            font-size: 18px;
+            font-weight: 700;
+        }}
+        QLabel#MetricValueAccent {{
+            color: {t['accent']};
+            font-size: 18px;
+            font-weight: 700;
+        }}
+        QLabel#MetricValueSuccess {{
+            color: {t['success']};
+            font-size: 18px;
+            font-weight: 700;
+        }}
+        QLabel#PillBadge {{
+            background-color: {t['card_alt']};
+            border: 1px solid {t['border']};
+            border-radius: 10px;
+            padding: 4px 10px;
+            font-size: 12px;
+            font-weight: 600;
+            color: {t['muted']};
+        }}
+        QLabel#VolumeBadge {{
+            background-color: {t['drop_active']};
+            border: 1px solid {t['accent']};
+            border-radius: 10px;
+            padding: 4px 10px;
+            font-size: 12px;
+            font-weight: 600;
+            color: {t['accent']};
+        }}
+        QPushButton {{
+            background-color: {t['card']};
+            border: 1px solid {t['border']};
+            border-radius: 8px;
+            padding: 8px 14px;
+            font-weight: 600;
+            color: {t['text']};
+        }}
+        QPushButton:hover {{
+            background-color: {t['hover']};
+        }}
+        QPushButton:disabled {{
+            opacity: 0.5;
+            color: {t['muted']};
+        }}
+        QPushButton#PrimaryBtn {{
+            background-color: {t['accent']};
+            border: none;
+            color: {t['accent_text']};
+            padding: 10px 18px;
+            font-size: 13px;
+            font-weight: 700;
+        }}
+        QPushButton#PrimaryBtn:hover {{
+            background-color: {t['accent_hover']};
+        }}
+        QPushButton#DangerBtn {{
+            background-color: {t['danger']};
+            border: none;
+            color: #ffffff;
+            padding: 9px 16px;
+            font-weight: 700;
+        }}
+        QPushButton#GhostBtn {{
+            background-color: transparent;
+            border: 1px solid {t['border']};
+            padding: 6px 11px;
+            font-size: 12px;
+        }}
+        QLineEdit {{
+            background-color: {t['input_bg']};
+            border: 1px solid {t['border']};
+            border-radius: 8px;
+            padding: 7px 10px;
+            color: {t['text']};
+        }}
+        QLineEdit:focus {{
+            border-color: {t['accent']};
+        }}
+        QTreeWidget {{
+            background-color: {t['surface']};
+            border: 1px solid {t['border']};
+            border-radius: 10px;
+            alternate-background-color: {t['card_alt']};
+            outline: 0;
+        }}
+        QTreeWidget::item {{
+            padding: 5px 6px;
+        }}
+        QTreeWidget::item:selected {{
+            background-color: {t['drop_active']};
+            color: {t['text']};
+        }}
+        QHeaderView::section {{
+            background-color: {t['card']};
+            color: {t['muted']};
+            border: none;
+            border-bottom: 1px solid {t['border']};
+            padding: 6px 8px;
+            font-weight: 600;
+            font-size: 12px;
+        }}
+        QProgressBar {{
+            background-color: {t['input_bg']};
+            border: 1px solid {t['border']};
+            border-radius: 8px;
+            height: 16px;
+            text-align: center;
+            font-weight: 700;
+            font-size: 11px;
+        }}
+        QProgressBar::chunk {{
+            background-color: {t['accent']};
+            border-radius: 7px;
+        }}
+        QPlainTextEdit {{
+            background-color: {t['input_bg']};
+            border: 1px solid {t['border']};
+            border-radius: 8px;
+            font-family: 'Consolas', 'Courier New', monospace;
+            font-size: 11px;
+            color: {t['muted']};
+        }}
+        QCheckBox {{
+            spacing: 8px;
+            font-size: 13px;
+        }}
+    """
+
+
+def _resolve_icon_path() -> Path | None:
     meipass = getattr(sys, "_MEIPASS", None)
-    icon_candidates = [
+    candidates = [
         Path(meipass) / "zeroextract.ico" if meipass else None,
         Path(__file__).resolve().parent.parent.parent / "zeroextract.ico",
         Path(sys.executable).resolve().parent / "zeroextract.ico",
     ]
-    for icon_path in icon_candidates:
-        if icon_path is not None and icon_path.exists():
-            try:
-                root.iconbitmap(str(icon_path))
-                break
-            except Exception:
-                pass
+    for p in candidates:
+        if p is not None and p.exists():
+            return p
+    return None
 
-    # Palette & ttk styling
-    BG = "#f4f6f9"
-    SURFACE = "#ffffff"
-    BORDER = "#d8dee6"
-    ACCENT = "#0067c0"
-    ACCENT_HOVER = "#0056a3"
-    TEXT = "#1f2328"
-    MUTED = "#59636e"
-    SUCCESS = "#1a7f37"
-    FONT_FAMILY = "Segoe UI" if sys.platform == "win32" else "TkDefaultFont"
 
-    root.configure(bg=BG)
-    style = ttk.Style()
-    try:
-        style.theme_use("clam")
-    except Exception:
-        pass
+if HAS_PYSIDE6:
 
-    style.configure(".", font=(FONT_FAMILY, 9), background=BG, foreground=TEXT)
-    style.configure("TFrame", background=BG)
-    style.configure("Surface.TFrame", background=SURFACE)
-    style.configure("TLabel", background=BG, foreground=TEXT)
-    style.configure("Surface.TLabel", background=SURFACE, foreground=TEXT, font=(FONT_FAMILY, 8))
-    style.configure("SurfaceMuted.TLabel", background=SURFACE, foreground=MUTED, font=(FONT_FAMILY, 8))
-    style.configure("Muted.TLabel", background=BG, foreground=MUTED, font=(FONT_FAMILY, 8))
-    style.configure("Metric.TLabel", background=SURFACE, foreground=ACCENT, font=(FONT_FAMILY, 8, "bold"))
-    style.configure("Saved.TLabel", background=SURFACE, foreground=SUCCESS, font=(FONT_FAMILY, 8, "bold"))
-    style.configure("Toolbar.TFrame", background=SURFACE)
-    style.configure(
-        "Tool.TButton",
-        background=SURFACE,
-        foreground=TEXT,
-        borderwidth=1,
-        relief="flat",
-        padding=(10, 6),
-        font=(FONT_FAMILY, 9),
-    )
-    style.map("Tool.TButton", background=[("active", "#e8eef5"), ("pressed", "#dce5f0")])
-    style.configure(
-        "Accent.TButton",
-        background=ACCENT,
-        foreground="#ffffff",
-        borderwidth=0,
-        padding=(14, 6),
-        font=(FONT_FAMILY, 9, "bold"),
-    )
-    style.map(
-        "Accent.TButton",
-        background=[("active", ACCENT_HOVER), ("disabled", "#9eb8d0")],
-        foreground=[("disabled", "#eef3f8")],
-    )
-    style.configure(
-        "Treeview",
-        background=SURFACE,
-        fieldbackground=SURFACE,
-        foreground=TEXT,
-        rowheight=24,
-        borderwidth=0,
-        font=(FONT_FAMILY, 9),
-    )
-    style.configure(
-        "Treeview.Heading",
-        background="#eef1f5",
-        foreground=TEXT,
-        font=(FONT_FAMILY, 9, "bold"),
-        padding=(6, 4),
-    )
-    style.map("Treeview", background=[("selected", "#dbeafe")], foreground=[("selected", TEXT)])
-    style.configure("Horizontal.TProgressbar", troughcolor="#e2e8f0", background=ACCENT, thickness=12)
+    class _WorkerSignals(QtCore.QObject):
+        inspect_done = Signal(list, list, str)
+        inspect_err = Signal(str, str)
+        log_msg = Signal(str, str)
+        status_msg = Signal(str)
+        progress = Signal(float, str, str, str)
+        space_saved = Signal(int)
+        extract_done = Signal(int, str, str, bool, list)
+        test_done = Signal(bool, str, str, list, list)
 
-    def _norm_path(raw: str) -> str:
-        if sys.platform == "win32":
-            return normalize_windows_path(raw)
-        return raw.strip().strip('"').strip("'")
+    class _ExtractOptionsDialog(QDialog):
+        """Plain-English Extraction Path and Options dialog."""
 
-    # Application state
-    archive_queue: list[str] = []
-    current_archive_var = tk.StringVar(value="")
-    output_dir_var = tk.StringVar(value="")
-    password_var = tk.StringVar(value="")
-    preverify_var = tk.BooleanVar(value=True)
-    dry_run_var = tk.BooleanVar(value=False)
-    recover_var = tk.BooleanVar(value=False)
-    search_var = tk.StringVar(value="")
-    show_log_var = tk.BooleanVar(value=False)
+        def __init__(self, parent: ZeroExtractWindow) -> None:
+            super().__init__(parent)
+            self.setWindowTitle("Choose Where to Extract")
+            self.setMinimumWidth(520)
+            self.setModal(True)
 
-    status_var = tk.StringVar(value="Open or drag-and-drop an archive (.zip, .z01, .rar, .7z) to begin.")
-    summary_var = tk.StringVar(value="No archive loaded")
-    free_space_var = tk.StringVar(value="Free: --")
-    peak_saved_var = tk.StringVar(value="Space Saved: 0 B")
-    speed_eta_var = tk.StringVar(value="")
-    volume_badge_var = tk.StringVar(value="")
+            layout = QVBoxLayout(self)
+            layout.setSpacing(12)
+            layout.setContentsMargins(18, 18, 18, 18)
 
-    current_items: list[_ArchiveItem] = []
-    current_folder = ""
-    row_kind_map: dict[str, tuple[str, str]] = {}
+            title = QLabel("Extract Archive")
+            title.setObjectName("SectionTitle")
+            layout.addWidget(title)
 
-    log_queue: queue.Queue[tuple[str, str]] = queue.Queue()
-    is_extracting = False
-    dialog_open = False
-    cancel_event = threading.Event()
-    peak_saved_bytes = 0
-    saved_lock = threading.Lock()
-    active_explorer_req: tuple[str, str] | None = None
-    last_completed_req: dict[tuple[str, str], tuple[int, float]] = {}
-    last_opened_req: dict[tuple[str, str], float] = {}
+            dest_lbl = QLabel("Extract files to:")
+            layout.addWidget(dest_lbl)
 
-    ARCHIVE_FILETYPES = [
-        ("All Supported Archives", "*.zip;*.zip64;*.z01;*.rar;*.part*.rar;*.r00;*.7z;*.001"),
-        ("ZIP Archives (*.zip, *.z01, *.zip.001)", "*.zip;*.zip64;*.z01;*.zip.001"),
-        ("RAR Archives (*.rar, *.part*.rar, *.r00)", "*.rar;*.part*.rar;*.r00"),
-        ("7-Zip Archives (*.7z, *.7z.001)", "*.7z;*.001"),
-        ("All Files (*.*)", "*.*"),
-    ]
+            dest_row = QHBoxLayout()
+            self.dest_edit = QLineEdit(parent.dest_edit.text())
+            dest_row.addWidget(self.dest_edit, 1)
+            browse_btn = QPushButton("Browse...")
+            browse_btn.clicked.connect(self._browse)
+            dest_row.addWidget(browse_btn)
+            layout.addLayout(dest_row)
 
-    # --- Helpers ---
-    def update_free_space() -> None:
-        target = output_dir_var.get().strip() or current_archive_var.get().strip()
-        if not target:
-            free_space_var.set("Free: --")
-            return
-        try:
-            mon = HeadroomMonitor()
-            p = Path(target)
-            while not p.exists() and p.parent != p:
-                p = p.parent
-            if p.exists():
-                free_bytes = mon.get_free_space(p)
-                free_space_var.set(f"Free: {_format_bytes_human(free_bytes)}")
-        except Exception:
-            free_space_var.set("Free: --")
-
-    def refresh_tree() -> None:
-        tree.delete(*tree.get_children())
-        row_kind_map.clear()
-        rows = _build_folder_view(current_items, current_folder, search_var.get())
-        for kind, disp_name, sz_str, pk_str, type_str, _is_dir in rows:
-            icon = "⬆ " if kind == "up" else ("📁 " if kind == "dir" else "📄 ")
-            iid = tree.insert("", tk.END, values=(f"{icon}{disp_name}", sz_str, pk_str, type_str))
-            row_kind_map[iid] = (kind, disp_name)
-
-        loc = f"/{current_folder}" if current_folder else "/"
-        if len(archive_queue) > 1:
-            queue_lbl.configure(text=f"Queue: {len(archive_queue)} archives")
-        else:
-            queue_lbl.configure(text="")
-        path_loc_lbl.configure(text=f"Inside: {loc}")
-
-    def inspect_in_background(arch_path_str: str) -> None:
-        status_var.set(f"Reading '{Path(arch_path_str).name}'...")
-        summary_var.set("Inspecting archive...")
-
-        def _worker() -> None:
-            try:
-                items, volumes = _inspect_archive_entries(arch_path_str, password=password_var.get() or None)
-                total_sz = sum(i.size for i in items if not i.is_dir)
-                total_pk = sum(i.packed_size for i in items if not i.is_dir)
-                file_cnt = sum(1 for i in items if not i.is_dir)
-                vol_note = f"{len(volumes)} volumes (auto-cleaned)" if len(volumes) > 1 else "Single volume"
-                ready_suffix = f" ({len(volumes)} volumes)" if len(volumes) > 1 else ""
-
-                def _apply() -> None:
-                    nonlocal current_items, current_folder
-                    current_items = items
-                    current_folder = ""
-                    search_var.set("")
-                    volume_badge_var.set(vol_note)
-                    summary_var.set(
-                        f"{file_cnt} files  |  {_format_bytes_human(total_sz)} unpacked  |  {_format_bytes_human(total_pk)} packed"
-                    )
-                    status_var.set(f"Ready — {Path(arch_path_str).name}{ready_suffix}")
-                    refresh_tree()
-
-                root.after(0, _apply)
-            except Exception as exc:
-                def _err() -> None:
-                    nonlocal current_items, current_folder
-                    current_items = []
-                    current_folder = ""
-                    volume_badge_var.set("")
-                    summary_var.set("Could not preview contents (you can still try extracting or enabling --recover)")
-                    status_var.set(f"Preview note: {exc}")
-                    refresh_tree()
-                    log_queue.put(("INFO", f"Preview skipped for {Path(arch_path_str).name}: {exc}"))
-
-                root.after(0, _err)
-
-        threading.Thread(target=_worker, daemon=True).start()
-
-    def load_archives(paths: list[str], append: bool = False, preview: bool = True) -> None:
-        if is_extracting:
-            return
-        cleaned = [_norm_path(p) for p in paths if p and p.strip()]
-        cleaned = [p for p in cleaned if Path(p).exists()]
-        if not cleaned:
-            return
-
-        if append:
-            combined = deduplicate_archive_inputs(archive_queue + cleaned)
-            archive_queue.clear()
-            archive_queue.extend(combined)
-        else:
-            archive_queue.clear()
-            archive_queue.extend(deduplicate_archive_inputs(cleaned))
-
-        primary = archive_queue[0]
-        current_archive_var.set(primary)
-        if not output_dir_var.get().strip() or not append:
-            default_out = str(default_output_dir(primary))
-            try:
-                p_prim = Path(primary)
-                sj = (p_prim if p_prim.name.endswith(rar_store.SUFFIX) else rar_store.sidecar(p_prim)).resolve()
-                zj = (p_prim if p_prim.name.endswith(ZIP_JOURNAL_SUFFIX) else zip_journal_sidecar(p_prim)).resolve()
-                if sj.exists():
-                    default_out = str(rar_store.load_manifest(sj)["root"])
-                elif zj.exists():
-                    default_out = str(rar_store.load_manifest(zj)["root"])
-            except Exception:
-                pass
-            output_dir_var.set(default_out)
-        update_free_space()
-        if preview:
-            inspect_in_background(primary)
-
-    def browse_open(append: bool = False) -> None:
-        if is_extracting:
-            return
-        filenames = filedialog.askopenfilenames(
-            title="Add Archives to Queue" if append else "Open Archive",
-            filetypes=ARCHIVE_FILETYPES,
-        )
-        if filenames:
-            load_archives(list(filenames), append=append)
-
-    def clear_loaded() -> None:
-        if is_extracting:
-            return
-        nonlocal current_items, current_folder
-        archive_queue.clear()
-        current_archive_var.set("")
-        output_dir_var.set("")
-        volume_badge_var.set("")
-        current_items = []
-        current_folder = ""
-        search_var.set("")
-        summary_var.set("No archive loaded")
-        status_var.set("Open or drag-and-drop an archive (.zip, .z01, .rar, .7z) to begin.")
-        progress_bar.configure(value=0)
-        speed_eta_var.set("")
-        refresh_tree()
-        update_free_space()
-
-    def set_password_dialog() -> None:
-        entered = simpledialog.askstring(
-            "Archive Password",
-            "Enter password for encrypted archives (leave blank to clear):",
-            initialvalue=password_var.get(),
-            show="*",
-            parent=root,
-        )
-        if entered is not None:
-            password_var.set(entered)
-            if current_archive_var.get().strip():
-                inspect_in_background(current_archive_var.get().strip())
-
-    def test_archive() -> None:
-        if is_extracting:
-            return
-        arch_p = current_archive_var.get().strip()
-        if not arch_p:
-            messagebox.showwarning("No Archive", "Open an archive first before testing.", parent=root)
-            return
-
-        status_var.set(f"Testing integrity of '{Path(arch_p).name}' (0-byte preflight)...")
-        out_p = output_dir_var.get().strip() or None
-        pwd_val = password_var.get() or None
-        use_recover = recover_var.get()
-
-        def _test_worker() -> None:
-            report = run_gui_preflight(
-                arch_p,
-                output_dir=out_p,
-                password=pwd_val,
-                no_verify=False,
-                recover=use_recover,
-                check_output_collisions=False,
+            warn = QFrame()
+            warn.setObjectName("WarningBanner")
+            w_lay = QHBoxLayout(warn)
+            w_lay.setContentsMargins(10, 8, 10, 8)
+            w_lbl = QLabel(
+                "ZeroExtract frees space as files extract — original archive parts will shrink "
+                "or be removed when finished."
             )
-            summary_line = report.format_summary()
+            w_lbl.setWordWrap(True)
+            w_lay.addWidget(w_lbl)
+            layout.addWidget(warn)
 
-            def _done() -> None:
-                for warn in report.warnings:
-                    log_queue.put(("INFO", warn))
-                log_queue.put(("INFO", summary_line))
-                if report.ok:
-                    status_var.set(f"Test passed ({report.strategy}): '{Path(arch_p).name}' is intact.")
-                    messagebox.showinfo(
-                        "Archive Test Passed",
-                        f"'{Path(arch_p).name}' passed preflight verification with 0 errors.\n\n{summary_line}",
-                        parent=root,
-                    )
-                else:
-                    err_text = "\n".join(report.errors)
-                    status_var.set(f"Test failed for '{Path(arch_p).name}'.")
-                    log_queue.put(("ERROR", f"Integrity test FAILED: {err_text}"))
-                    messagebox.showerror(
-                        "Archive Test Failed",
-                        f"Issues found in '{Path(arch_p).name}':\n\n{err_text}\n\n{summary_line}",
-                        parent=root,
-                    )
+            self.chk_verify = QCheckBox("Verify files before extracting (Recommended)")
+            self.chk_verify.setChecked(parent.chk_verify.isChecked())
+            self.chk_dry = QCheckBox("Test without changing files")
+            self.chk_dry.setChecked(parent.chk_dry.isChecked())
+            self.chk_recover = QCheckBox("Fix damaged ZIP")
+            self.chk_recover.setChecked(parent.chk_recover.isChecked())
+            layout.addWidget(self.chk_verify)
+            layout.addWidget(self.chk_dry)
+            layout.addWidget(self.chk_recover)
 
-            root.after(0, _done)
+            pwd_row = QHBoxLayout()
+            pwd_row.addWidget(QLabel("Password (optional):"))
+            self.pwd_edit = QLineEdit(parent.password_value)
+            self.pwd_edit.setEchoMode(QLineEdit.Password)
+            pwd_row.addWidget(self.pwd_edit, 1)
+            layout.addLayout(pwd_row)
 
-        threading.Thread(target=_test_worker, daemon=True).start()
+            btn_row = QHBoxLayout()
+            btn_row.addStretch(1)
+            cancel_btn = QPushButton("Cancel")
+            cancel_btn.clicked.connect(self.reject)
+            ok_btn = QPushButton("Extract Now")
+            ok_btn.setObjectName("PrimaryBtn")
+            ok_btn.clicked.connect(self._accept)
+            btn_row.addWidget(cancel_btn)
+            btn_row.addWidget(ok_btn)
+            layout.addLayout(btn_row)
 
-    # --- Extraction Execution ---
-    def start_extraction(
-        dest_override: str | None = None,
-        extract_here: bool = False,
-    ) -> None:
-        nonlocal is_extracting, peak_saved_bytes
-        if is_extracting:
-            return
+        def _browse(self) -> None:
+            chosen = QFileDialog.getExistingDirectory(self, "Select Destination Folder", self.dest_edit.text())
+            if chosen:
+                self.dest_edit.setText(chosen)
 
-        targets = list(archive_queue) if archive_queue else ([current_archive_var.get().strip()] if current_archive_var.get().strip() else [])
-        targets = [t for t in targets if t]
-        if not targets:
-            messagebox.showwarning("Archive Required", "Please open an archive first.", parent=root)
-            return
+        def _accept(self) -> None:
+            if not self.dest_edit.text().strip():
+                QMessageBox.warning(self, "Destination Required", "Please choose a destination folder.")
+                return
+            self.accept()
 
-        for t in targets:
-            if not Path(t).exists():
-                messagebox.showerror("File Not Found", f"Archive file does not exist:\n{t}", parent=root)
+    class ZeroExtractWindow(QMainWindow):
+        """Main PySide6 window for ZeroExtract."""
+
+        ARCHIVE_FILTER = (
+            "All Supported Archives (*.zip *.zip64 *.z01 *.rar *.r00 *.7z *.001);;"
+            "ZIP Archives (*.zip *.zip64 *.z01 *.zip.001);;"
+            "RAR Archives (*.rar *.r00);;"
+            "7-Zip Archives (*.7z *.001);;"
+            "All Files (*)"
+        )
+
+        def __init__(
+            self,
+            initial_archive: str | None = None,
+            open_extract_dialog: bool = False,
+            explorer_queue: Any = None,
+        ) -> None:
+            super().__init__()
+            self.setWindowTitle(f"ZeroExtract v{__version__}")
+            self.resize(960, 680)
+            self.setMinimumSize(760, 540)
+            self.setAcceptDrops(True)
+
+            icon_p = _resolve_icon_path()
+            if icon_p is not None:
+                self.setWindowIcon(QIcon(str(icon_p)))
+
+            # State
+            self.dark_mode = True
+            self.archive_queue: list[str] = []
+            self.current_archive = ""
+            self.password_value = ""
+            self.current_items: list[_ArchiveItem] = []
+            self.current_folder = ""
+            self.row_kind_map: list[tuple[str, str]] = []
+            self.is_extracting = False
+            self.dialog_open = False
+            self.cancel_event = threading.Event()
+            self.peak_saved_bytes = 0
+            self.saved_lock = threading.Lock()
+            self.last_output_dir = ""
+
+            # Explorer IPC state
+            self.explorer_queue = explorer_queue
+            self.active_explorer_req: tuple[str, str, str] | None = None
+            self.last_completed_req: dict[tuple[str, str, str], tuple[int, float]] = {}
+            self.last_opened_req: dict[tuple[str, str, str], float] = {}
+            self._pending_explorer: list[tuple[str, str]] = []
+
+            self.signals = _WorkerSignals()
+            self._connect_signals()
+            self._build_ui()
+            self._apply_theme()
+
+            if initial_archive and initial_archive.strip():
+                self.load_archives([initial_archive], append=False)
+                if open_extract_dialog:
+                    QTimer.singleShot(150, self.open_extract_to_dialog)
+            else:
+                self.update_free_space()
+
+            if self.explorer_queue is not None:
+                self._explorer_timer = QTimer(self)
+                self._explorer_timer.timeout.connect(self._poll_explorer)
+                self._explorer_timer.start(150)
+                QTimer.singleShot(0, self._poll_explorer)
+
+        def _connect_signals(self) -> None:
+            self.signals.inspect_done.connect(self._on_inspect_done)
+            self.signals.inspect_err.connect(self._on_inspect_err)
+            self.signals.log_msg.connect(self._append_log)
+            self.signals.status_msg.connect(self._on_status_msg)
+            self.signals.progress.connect(self._on_progress)
+            self.signals.space_saved.connect(self._on_space_saved)
+            self.signals.extract_done.connect(self._on_extract_done)
+            self.signals.test_done.connect(self._on_test_done)
+
+        def _build_ui(self) -> None:
+            central = QWidget()
+            self.setCentralWidget(central)
+            root_layout = QVBoxLayout(central)
+            root_layout.setContentsMargins(0, 0, 0, 0)
+            root_layout.setSpacing(0)
+
+            # Top header bar
+            top_bar = QFrame()
+            top_bar.setObjectName("TopBar")
+            top_lay = QHBoxLayout(top_bar)
+            top_lay.setContentsMargins(18, 10, 18, 10)
+
+            title_lbl = QLabel("ZeroExtract")
+            title_lbl.setObjectName("AppTitle")
+            ver_badge = QLabel(f"v{__version__}")
+            ver_badge.setObjectName("PillBadge")
+            top_lay.addWidget(title_lbl)
+            top_lay.addWidget(ver_badge)
+            top_lay.addStretch(1)
+
+            self.top_free_badge = QLabel("Free Space: --")
+            self.top_free_badge.setObjectName("PillBadge")
+            top_lay.addWidget(self.top_free_badge)
+
+            self.theme_btn = QPushButton("Light Mode")
+            self.theme_btn.setObjectName("GhostBtn")
+            self.theme_btn.clicked.connect(self._toggle_theme)
+            top_lay.addWidget(self.theme_btn)
+            root_layout.addWidget(top_bar)
+
+            # Main stacked pages: 0=Hero, 1=Workspace, 2=Progress/Outcome
+            self.stack = QStackedWidget()
+            self.stack.addWidget(self._build_hero_page())
+            self.stack.addWidget(self._build_workspace_page())
+            self.stack.addWidget(self._build_progress_page())
+            root_layout.addWidget(self.stack, 1)
+
+            # Collapsible Activity Log Drawer (hidden by default)
+            self.log_drawer = QFrame()
+            self.log_drawer.setVisible(False)
+            log_lay = QVBoxLayout(self.log_drawer)
+            log_lay.setContentsMargins(18, 6, 18, 8)
+            self.log_view = QPlainTextEdit()
+            self.log_view.setReadOnly(True)
+            self.log_view.setFixedHeight(130)
+            log_lay.addWidget(self.log_view)
+            root_layout.addWidget(self.log_drawer)
+
+            # Footer Bar
+            footer = QFrame()
+            footer.setObjectName("FooterBar")
+            foot_lay = QHBoxLayout(footer)
+            foot_lay.setContentsMargins(18, 8, 18, 8)
+            self.footer_status = QLabel("Drop an archive (.zip, .rar, .7z) anywhere to start.")
+            self.footer_status.setObjectName("MutedLabel")
+            foot_lay.addWidget(self.footer_status, 1)
+
+            self.log_toggle_btn = QPushButton("Details / Log")
+            self.log_toggle_btn.setObjectName("GhostBtn")
+            self.log_toggle_btn.setCheckable(True)
+            self.log_toggle_btn.clicked.connect(self._toggle_log_drawer)
+            foot_lay.addWidget(self.log_toggle_btn)
+            root_layout.addWidget(footer)
+
+            # Keyboard shortcuts
+            open_act = QAction(self)
+            open_act.setShortcut("Ctrl+O")
+            open_act.triggered.connect(lambda: self.browse_open(False))
+            self.addAction(open_act)
+
+        def _build_hero_page(self) -> QWidget:
+            page = QWidget()
+            lay = QVBoxLayout(page)
+            lay.setContentsMargins(36, 32, 36, 32)
+            lay.addStretch(1)
+
+            self.drop_zone = QFrame()
+            self.drop_zone.setObjectName("DropZone")
+            self.drop_zone.setMinimumHeight(340)
+            dz_lay = QVBoxLayout(self.drop_zone)
+            dz_lay.setAlignment(Qt.AlignCenter)
+            dz_lay.setSpacing(12)
+            dz_lay.setContentsMargins(32, 32, 32, 32)
+
+            icon_badge = QLabel("ZIP  •  RAR  •  7Z")
+            icon_badge.setObjectName("VolumeBadge")
+            icon_badge.setAlignment(Qt.AlignCenter)
+            dz_lay.addWidget(icon_badge, 0, Qt.AlignCenter)
+
+            hero_title = QLabel("Drop your .zip, .rar, or .7z here")
+            hero_title.setObjectName("HeroTitle")
+            hero_title.setAlignment(Qt.AlignCenter)
+            dz_lay.addWidget(hero_title)
+
+            hero_sub = QLabel(
+                "Extract huge games and archives without needing 2x free disk space.\n"
+                "Drag & drop a file or multi-part archive onto this window, or choose one below."
+            )
+            hero_sub.setObjectName("HeroSubtitle")
+            hero_sub.setAlignment(Qt.AlignCenter)
+            dz_lay.addWidget(hero_sub)
+
+            btn_row = QHBoxLayout()
+            btn_row.setSpacing(10)
+            choose_btn = QPushButton("Choose Archive")
+            choose_btn.setObjectName("PrimaryBtn")
+            choose_btn.setMinimumWidth(170)
+            choose_btn.clicked.connect(lambda: self.browse_open(False))
+            btn_row.addWidget(choose_btn)
+            dz_lay.addLayout(btn_row)
+
+            hint = QLabel("Supports multi-part archives (.part01.rar, .z01, .7z.001) • In-place space recovery")
+            hint.setObjectName("MutedLabel")
+            hint.setAlignment(Qt.AlignCenter)
+            dz_lay.addWidget(hint)
+
+            lay.addWidget(self.drop_zone)
+            lay.addStretch(1)
+            return page
+
+        def _build_workspace_page(self) -> QWidget:
+            page = QWidget()
+            lay = QVBoxLayout(page)
+            lay.setContentsMargins(18, 14, 18, 10)
+            lay.setSpacing(10)
+
+            # Archive Header Card
+            hdr_card = QFrame()
+            hdr_card.setObjectName("Card")
+            hdr_lay = QVBoxLayout(hdr_card)
+            hdr_lay.setContentsMargins(14, 12, 14, 12)
+            hdr_lay.setSpacing(8)
+
+            top_row = QHBoxLayout()
+            self.arch_name_lbl = QLabel("archive.zip")
+            self.arch_name_lbl.setObjectName("SectionTitle")
+            top_row.addWidget(self.arch_name_lbl, 1)
+
+            self.volume_badge = QLabel("")
+            self.volume_badge.setObjectName("VolumeBadge")
+            self.volume_badge.setVisible(False)
+            top_row.addWidget(self.volume_badge)
+
+            self.queue_badge = QLabel("")
+            self.queue_badge.setObjectName("PillBadge")
+            self.queue_badge.setVisible(False)
+            top_row.addWidget(self.queue_badge)
+
+            add_btn = QPushButton("Add More")
+            add_btn.setObjectName("GhostBtn")
+            add_btn.clicked.connect(lambda: self.browse_open(True))
+            top_row.addWidget(add_btn)
+
+            clear_btn = QPushButton("Change File")
+            clear_btn.setObjectName("GhostBtn")
+            clear_btn.clicked.connect(self.clear_loaded)
+            top_row.addWidget(clear_btn)
+            hdr_lay.addLayout(top_row)
+
+            self.summary_lbl = QLabel("Inspecting archive...")
+            self.summary_lbl.setObjectName("MutedLabel")
+            hdr_lay.addWidget(self.summary_lbl)
+
+            # Destination row
+            dest_row = QHBoxLayout()
+            dest_row.addWidget(QLabel("Extract to:"))
+            self.dest_edit = QLineEdit()
+            self.dest_edit.textChanged.connect(self.update_free_space)
+            dest_row.addWidget(self.dest_edit, 1)
+
+            browse_dest_btn = QPushButton("Browse...")
+            browse_dest_btn.clicked.connect(self._browse_dest)
+            dest_row.addWidget(browse_dest_btn)
+
+            extract_here_btn = QPushButton("Extract Here")
+            extract_here_btn.clicked.connect(self.extract_here)
+            dest_row.addWidget(extract_here_btn)
+            hdr_lay.addLayout(dest_row)
+
+            # Unmistakable In-Place Warning Banner
+            warn_banner = QFrame()
+            warn_banner.setObjectName("WarningBanner")
+            w_lay = QHBoxLayout(warn_banner)
+            w_lay.setContentsMargins(10, 7, 10, 7)
+            warn_lbl = QLabel(
+                "In-place extraction: ZeroExtract frees space as files extract — original archive parts "
+                "will shrink or be removed when finished. Keep a backup if you still need the archive."
+            )
+            warn_lbl.setWordWrap(True)
+            w_lay.addWidget(warn_lbl)
+            hdr_lay.addWidget(warn_banner)
+
+            # Primary actions + Advanced toggle
+            act_row = QHBoxLayout()
+            self.extract_btn = QPushButton("Extract Now")
+            self.extract_btn.setObjectName("PrimaryBtn")
+            self.extract_btn.clicked.connect(lambda: self.start_extraction())
+            act_row.addWidget(self.extract_btn)
+
+            self.test_btn = QPushButton("Check Archive")
+            self.test_btn.clicked.connect(self.test_archive)
+            act_row.addWidget(self.test_btn)
+
+            self.pwd_btn = QPushButton("Password")
+            self.pwd_btn.clicked.connect(self.set_password_dialog)
+            act_row.addWidget(self.pwd_btn)
+
+            act_row.addStretch(1)
+
+            self.adv_btn = QPushButton("Advanced ▾")
+            self.adv_btn.setObjectName("GhostBtn")
+            self.adv_btn.setCheckable(True)
+            self.adv_btn.clicked.connect(self._toggle_advanced)
+            act_row.addWidget(self.adv_btn)
+            hdr_lay.addLayout(act_row)
+
+            # Collapsible Advanced Drawer (Plain-English labels)
+            self.adv_drawer = QFrame()
+            self.adv_drawer.setVisible(False)
+            adv_lay = QHBoxLayout(self.adv_drawer)
+            adv_lay.setContentsMargins(4, 6, 4, 2)
+            adv_lay.setSpacing(18)
+
+            self.chk_verify = QCheckBox("Verify files before extracting (Recommended)")
+            self.chk_verify.setChecked(True)
+            self.chk_verify.setToolTip("Checks archive integrity before modifying any files.")
+
+            self.chk_dry = QCheckBox("Test without changing files")
+            self.chk_dry.setChecked(False)
+            self.chk_dry.setToolTip("Simulates extraction without writing or deleting anything.")
+
+            self.chk_recover = QCheckBox("Fix damaged ZIP")
+            self.chk_recover.setChecked(False)
+            self.chk_recover.setToolTip("Scans local headers if a ZIP file's central directory is missing.")
+
+            adv_lay.addWidget(self.chk_verify)
+            adv_lay.addWidget(self.chk_dry)
+            adv_lay.addWidget(self.chk_recover)
+            adv_lay.addStretch(1)
+            hdr_lay.addWidget(self.adv_drawer)
+
+            lay.addWidget(hdr_card)
+
+            # Archive Contents Browser
+            browser_bar = QHBoxLayout()
+            self.inside_lbl = QLabel("Inside: /")
+            self.inside_lbl.setObjectName("MutedLabel")
+            browser_bar.addWidget(self.inside_lbl)
+            browser_bar.addStretch(1)
+            self.search_edit = QLineEdit()
+            self.search_edit.setPlaceholderText("Filter files inside archive...")
+            self.search_edit.setMaximumWidth(260)
+            self.search_edit.textChanged.connect(self._refresh_tree)
+            browser_bar.addWidget(self.search_edit)
+            lay.addLayout(browser_bar)
+
+            self.tree = QTreeWidget()
+            self.tree.setHeaderLabels(["Name", "Size", "Packed", "Type"])
+            self.tree.setAlternatingRowColors(True)
+            self.tree.setRootIsDecorated(False)
+            header = self.tree.header()
+            header.setSectionResizeMode(0, QHeaderView.Stretch)
+            header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+            header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+            header.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+            self.tree.itemDoubleClicked.connect(self._on_tree_double_click)
+            lay.addWidget(self.tree, 1)
+
+            return page
+
+        def _build_progress_page(self) -> QWidget:
+            page = QWidget()
+            lay = QVBoxLayout(page)
+            lay.setContentsMargins(28, 24, 28, 24)
+            lay.setSpacing(16)
+
+            self.prog_header_lbl = QLabel("Extracting...")
+            self.prog_header_lbl.setObjectName("HeroTitle")
+            lay.addWidget(self.prog_header_lbl)
+
+            self.prog_vol_badge = QLabel("")
+            self.prog_vol_badge.setObjectName("VolumeBadge")
+            self.prog_vol_badge.setVisible(False)
+            lay.addWidget(self.prog_vol_badge, 0, Qt.AlignLeft)
+
+            # Gamer-Friendly Live Metric Cards
+            metrics_row = QHBoxLayout()
+            metrics_row.setSpacing(12)
+            self.m_progress = self._make_metric_card("Progress", "0.0%", "MetricValueAccent")
+            self.m_free = self._make_metric_card("Free Space", "--", "MetricValue")
+            self.m_saved = self._make_metric_card("Space Saved", "0 B", "MetricValueSuccess")
+            self.m_speed = self._make_metric_card("Speed", "0.00 B/s", "MetricValue")
+            self.m_eta = self._make_metric_card("ETA", "--:--", "MetricValue")
+            for card, _lbl in (self.m_progress, self.m_free, self.m_saved, self.m_speed, self.m_eta):
+                metrics_row.addWidget(card, 1)
+            lay.addLayout(metrics_row)
+
+            # Progress Bar + Current File
+            prog_card = QFrame()
+            prog_card.setObjectName("Card")
+            pc_lay = QVBoxLayout(prog_card)
+            pc_lay.setContentsMargins(16, 14, 16, 14)
+            pc_lay.setSpacing(8)
+            self.progress_bar = QProgressBar()
+            self.progress_bar.setRange(0, 100)
+            self.progress_bar.setValue(0)
+            pc_lay.addWidget(self.progress_bar)
+
+            self.current_file_lbl = QLabel("Preparing...")
+            self.current_file_lbl.setObjectName("MutedLabel")
+            pc_lay.addWidget(self.current_file_lbl)
+            lay.addWidget(prog_card)
+
+            # Action / Outcome Cards
+            self.pause_btn = QPushButton("Pause Safely")
+            self.pause_btn.setObjectName("DangerBtn")
+            self.pause_btn.clicked.connect(self.on_cancel_clicked)
+            lay.addWidget(self.pause_btn, 0, Qt.AlignLeft)
+
+            self.outcome_card = QFrame()
+            self.outcome_card.setObjectName("OutcomeCard")
+            self.outcome_card.setVisible(False)
+            oc_lay = QVBoxLayout(self.outcome_card)
+            oc_lay.setContentsMargins(18, 16, 18, 16)
+            oc_lay.setSpacing(10)
+
+            self.outcome_title = QLabel("")
+            self.outcome_title.setObjectName("SectionTitle")
+            oc_lay.addWidget(self.outcome_title)
+
+            self.outcome_body = QLabel("")
+            self.outcome_body.setWordWrap(True)
+            oc_lay.addWidget(self.outcome_body)
+
+            oc_btns = QHBoxLayout()
+            self.open_folder_btn = QPushButton("Open Output Folder")
+            self.open_folder_btn.setObjectName("PrimaryBtn")
+            self.open_folder_btn.clicked.connect(self._open_last_output)
+            oc_btns.addWidget(self.open_folder_btn)
+
+            self.resume_btn = QPushButton("Resume Extraction")
+            self.resume_btn.setObjectName("PrimaryBtn")
+            self.resume_btn.clicked.connect(lambda: self.start_extraction())
+            oc_btns.addWidget(self.resume_btn)
+
+            self.view_log_err_btn = QPushButton("View Details / Log")
+            self.view_log_err_btn.clicked.connect(self._show_log_drawer)
+            oc_btns.addWidget(self.view_log_err_btn)
+
+            self.back_btn = QPushButton("Back to Archive")
+            self.back_btn.clicked.connect(lambda: self.stack.setCurrentIndex(1))
+            oc_btns.addWidget(self.back_btn)
+
+            self.another_btn = QPushButton("Extract Another")
+            self.another_btn.clicked.connect(self.clear_loaded)
+            oc_btns.addWidget(self.another_btn)
+            oc_btns.addStretch(1)
+
+            oc_lay.addLayout(oc_btns)
+            lay.addWidget(self.outcome_card)
+            lay.addStretch(1)
+            return page
+
+        def _make_metric_card(self, title: str, initial: str, val_obj_name: str) -> tuple[QFrame, QLabel]:
+            card = QFrame()
+            card.setObjectName("MetricCard")
+            c_lay = QVBoxLayout(card)
+            c_lay.setContentsMargins(12, 10, 12, 10)
+            c_lay.setSpacing(4)
+            t_lbl = QLabel(title)
+            t_lbl.setObjectName("MetricTitle")
+            v_lbl = QLabel(initial)
+            v_lbl.setObjectName(val_obj_name)
+            c_lay.addWidget(t_lbl)
+            c_lay.addWidget(v_lbl)
+            return card, v_lbl
+
+        # --- Theme & Toggles ---
+        def _apply_theme(self) -> None:
+            self.setStyleSheet(_build_stylesheet(self.dark_mode))
+            self.theme_btn.setText("Light Mode" if self.dark_mode else "Dark Mode")
+
+        def _toggle_theme(self) -> None:
+            self.dark_mode = not self.dark_mode
+            self._apply_theme()
+
+        def _toggle_advanced(self) -> None:
+            vis = self.adv_btn.isChecked()
+            self.adv_drawer.setVisible(vis)
+            self.adv_btn.setText("Advanced ▴" if vis else "Advanced ▾")
+
+        def _toggle_log_drawer(self) -> None:
+            self.log_drawer.setVisible(self.log_toggle_btn.isChecked())
+
+        def _show_log_drawer(self) -> None:
+            self.log_toggle_btn.setChecked(True)
+            self.log_drawer.setVisible(True)
+
+        # --- Drag & Drop ---
+        def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+            if not self.is_extracting and event.mimeData().hasUrls():
+                event.acceptProposedAction()
+                self.drop_zone.setProperty("dragActive", True)
+                self.drop_zone.style().unpolish(self.drop_zone)
+                self.drop_zone.style().polish(self.drop_zone)
+
+        def dragLeaveEvent(self, event: QDragLeaveEvent) -> None:
+            self.drop_zone.setProperty("dragActive", False)
+            self.drop_zone.style().unpolish(self.drop_zone)
+            self.drop_zone.style().polish(self.drop_zone)
+
+        def dropEvent(self, event: QDropEvent) -> None:
+            self.drop_zone.setProperty("dragActive", False)
+            self.drop_zone.style().unpolish(self.drop_zone)
+            self.drop_zone.style().polish(self.drop_zone)
+            if self.is_extracting:
+                return
+            urls = event.mimeData().urls()
+            paths = [u.toLocalFile() for u in urls if u.isLocalFile()]
+            if paths:
+                self.load_archives(paths, append=False)
+
+        # --- Archive Loading & Inspection ---
+        def _norm_path(self, raw: str) -> str:
+            if sys.platform == "win32":
+                return normalize_windows_path(raw)
+            return raw.strip().strip('"').strip("'")
+
+        def update_free_space(self) -> None:
+            target = self.dest_edit.text().strip() or self.current_archive
+            if not target:
+                self.top_free_badge.setText("Free Space: --")
+                self.m_free[1].setText("--")
+                return
+            try:
+                mon = HeadroomMonitor()
+                p = Path(target)
+                while not p.exists() and p.parent != p:
+                    p = p.parent
+                if p.exists():
+                    free_str = _format_bytes_human(mon.get_free_space(p))
+                    self.top_free_badge.setText(f"Free Space: {free_str}")
+                    self.m_free[1].setText(free_str)
+            except Exception:
+                self.top_free_badge.setText("Free Space: --")
+                self.m_free[1].setText("--")
+
+        def load_archives(self, paths: list[str], append: bool = False, preview: bool = True) -> None:
+            if self.is_extracting:
+                return
+            cleaned = [self._norm_path(p) for p in paths if p and p.strip()]
+            cleaned = [p for p in cleaned if Path(p).exists()]
+            if not cleaned:
                 return
 
-        if extract_here:
-            output_dir_var.set(str(Path(targets[0]).resolve().parent))
-            update_free_space()
-        elif dest_override is not None:
-            output_dir_var.set(dest_override)
-            update_free_space()
-        elif not output_dir_var.get().strip():
-            output_dir_var.set(str(default_output_dir(targets[0])))
-            update_free_space()
+            if append:
+                combined = deduplicate_archive_inputs(self.archive_queue + cleaned)
+                self.archive_queue = list(combined)
+            else:
+                self.archive_queue = list(deduplicate_archive_inputs(cleaned))
 
-        # Prompt for password via shared preflight when encrypted and empty
-        if not password_var.get() and preverify_var.get():
-            probe = run_gui_preflight(
-                targets[0],
-                output_dir=None if extract_here else (output_dir_var.get().strip() or None),
-                extract_here=extract_here,
-                no_verify=True,
-                recover=recover_var.get(),
-                check_output_collisions=False,
+            primary = self.archive_queue[0]
+            self.current_archive = primary
+            self.arch_name_lbl.setText(Path(primary).name)
+
+            if len(self.archive_queue) > 1:
+                self.queue_badge.setText(f"{len(self.archive_queue)} archives queued")
+                self.queue_badge.setVisible(True)
+            else:
+                self.queue_badge.setVisible(False)
+
+            if not self.dest_edit.text().strip() or not append:
+                default_out = str(default_output_dir(primary))
+                try:
+                    p_prim = Path(primary)
+                    sj = (p_prim if p_prim.name.endswith(rar_store.SUFFIX) else rar_store.sidecar(p_prim)).resolve()
+                    zj = (p_prim if p_prim.name.endswith(ZIP_JOURNAL_SUFFIX) else zip_journal_sidecar(p_prim)).resolve()
+                    if sj.exists():
+                        default_out = str(rar_store.load_manifest(sj)["root"])
+                    elif zj.exists():
+                        default_out = str(rar_store.load_manifest(zj)["root"])
+                except Exception:
+                    pass
+                self.dest_edit.setText(default_out)
+
+            self.stack.setCurrentIndex(1)
+            self.update_free_space()
+            if preview:
+                self._inspect_in_background(primary)
+
+        def _inspect_in_background(self, arch_path_str: str) -> None:
+            self.footer_status.setText(f"Reading '{Path(arch_path_str).name}'...")
+            self.summary_lbl.setText("Inspecting archive contents...")
+            pwd = self.password_value or None
+
+            def _worker() -> None:
+                try:
+                    items, volumes = _inspect_archive_entries(arch_path_str, password=pwd)
+                    self.signals.inspect_done.emit(items, volumes, arch_path_str)
+                except Exception as exc:
+                    self.signals.inspect_err.emit(str(exc), arch_path_str)
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        def _on_inspect_done(self, items: list, volumes: list, arch_path_str: str) -> None:
+            self.current_items = items
+            self.current_folder = ""
+            self.search_edit.setText("")
+            total_sz = sum(i.size for i in items if not i.is_dir)
+            total_pk = sum(i.packed_size for i in items if not i.is_dir)
+            file_cnt = sum(1 for i in items if not i.is_dir)
+
+            if len(volumes) > 1:
+                badge = f"{len(volumes)}-part archive — old parts will auto-clean as they finish"
+                self.volume_badge.setText(badge)
+                self.volume_badge.setVisible(True)
+                self.prog_vol_badge.setText(badge)
+                self.prog_vol_badge.setVisible(True)
+            else:
+                self.volume_badge.setVisible(False)
+                self.prog_vol_badge.setVisible(False)
+
+            self.summary_lbl.setText(
+                f"{file_cnt} files  •  {_format_bytes_human(total_sz)} unpacked  •  {_format_bytes_human(total_pk)} packed"
             )
-            if not probe.ok and any("password" in e.lower() or "encrypted" in e.lower() for e in probe.errors):
-                entered = simpledialog.askstring(
-                    "Archive Password Required",
-                    f"'{Path(targets[0]).name}' is password-protected.\nEnter password:",
-                    show="*",
-                    parent=root,
-                )
-                if entered is None:
-                    return
-                password_var.set(entered)
+            self.footer_status.setText(f"Ready — {Path(arch_path_str).name}")
+            self._refresh_tree()
 
-        cancel_event.clear()
-        peak_saved_bytes = 0
-        peak_saved_var.set("Space Saved: 0 B")
-        is_extracting = True
-        _set_controls_extracting(True)
-        progress_bar.configure(value=0)
-        status_var.set("Initializing zero-space extraction...")
+        def _on_inspect_err(self, err: str, arch_path_str: str) -> None:
+            self.current_items = []
+            self.current_folder = ""
+            self.volume_badge.setVisible(False)
+            self.summary_lbl.setText("Preview unavailable — you can still extract or enable 'Fix damaged ZIP' in Advanced.")
+            self.footer_status.setText(f"Ready — {Path(arch_path_str).name}")
+            self._append_log("INFO", f"Preview skipped for {Path(arch_path_str).name}: {err}")
+            self._refresh_tree()
 
-        threading.Thread(
-            target=_extraction_worker,
-            args=(targets, extract_here),
-            daemon=True,
-        ).start()
+        def _refresh_tree(self) -> None:
+            self.tree.clear()
+            self.row_kind_map.clear()
+            rows = _build_folder_view(self.current_items, self.current_folder, self.search_edit.text())
+            for kind, disp_name, sz_str, pk_str, type_str, _is_dir in rows:
+                prefix = "⬆ " if kind == "up" else ("📁 " if kind == "dir" else "📄 ")
+                item = QTreeWidgetItem([f"{prefix}{disp_name}", sz_str, pk_str, type_str])
+                self.tree.addTopLevelItem(item)
+                self.row_kind_map.append((kind, disp_name))
+            loc = f"/{self.current_folder}" if self.current_folder else "/"
+            self.inside_lbl.setText(f"Inside: {loc}")
 
-    def _set_controls_extracting(running: bool) -> None:
-        state_idle = tk.DISABLED if running else tk.NORMAL
-        state_run = tk.NORMAL if running else tk.DISABLED
-        btn_open.configure(state=state_idle)
-        btn_extract_to.configure(state=state_idle)
-        btn_extract_here.configure(state=state_idle)
-        btn_test.configure(state=state_idle)
-        btn_clear.configure(state=state_idle)
-        btn_cancel.configure(state=state_run)
-
-    def _extraction_worker(targets: list[str], use_extract_here: bool = False) -> None:
-        nonlocal is_extracting, peak_saved_bytes, active_explorer_req
-        import time as _time
-        out_p = output_dir_var.get().strip()
-        pwd_val = password_var.get() or None
-        is_dry = dry_run_var.get()
-        no_ver = not preverify_var.get()
-        use_recover = recover_var.get()
-
-        from zeroextract.cli.main import extract_single_archive
-
-        def record_space_saved(delta: int) -> None:
-            nonlocal peak_saved_bytes
-            if delta <= 0:
+        def _on_tree_double_click(self, item: QTreeWidgetItem, _col: int) -> None:
+            idx = self.tree.indexOfTopLevelItem(item)
+            if idx < 0 or idx >= len(self.row_kind_map):
                 return
-            with saved_lock:
-                peak_saved_bytes += delta
-                total_saved = peak_saved_bytes
-            root.after(0, lambda s=total_saved: peak_saved_var.set(f"Space Saved: {_format_bytes_human(s)}"))
+            kind, disp_name = self.row_kind_map[idx]
+            if kind == "up":
+                self.current_folder = self.current_folder.rsplit("/", 1)[0] if "/" in self.current_folder else ""
+                self._refresh_tree()
+            elif kind == "dir":
+                self.current_folder = f"{self.current_folder}/{disp_name}" if self.current_folder else disp_name
+                self._refresh_tree()
 
-        dry_summaries: list[str] = []
+        # --- Actions ---
+        def browse_open(self, append: bool = False) -> None:
+            if self.is_extracting:
+                return
+            title = "Add Archives to Queue" if append else "Choose Archive"
+            files, _ = QFileDialog.getOpenFileNames(self, title, "", self.ARCHIVE_FILTER)
+            if files:
+                self.load_archives(files, append=append)
 
-        class GuiUI(TerminalUI):
-            def render_info(self, msg: str) -> None:
-                log_queue.put(("INFO", msg))
-                if msg.startswith("[Preflight]") or msg.startswith("First budget-exceeding point:"):
-                    dry_summaries.append(msg)
-                root.after(0, lambda m=msg: status_var.set(m))
+        def _browse_dest(self) -> None:
+            chosen = QFileDialog.getExistingDirectory(self, "Select Destination Folder", self.dest_edit.text())
+            if chosen:
+                self.dest_edit.setText(chosen)
 
-            def render_error(self, msg: str) -> None:
-                log_queue.put(("ERROR", msg))
-                root.after(0, lambda m=msg: status_var.set(f"Error: {m}"))
+        def clear_loaded(self) -> None:
+            if self.is_extracting:
+                return
+            self.archive_queue.clear()
+            self.current_archive = ""
+            self.current_items = []
+            self.current_folder = ""
+            self.dest_edit.setText("")
+            self.search_edit.setText("")
+            self.volume_badge.setVisible(False)
+            self.prog_vol_badge.setVisible(False)
+            self.queue_badge.setVisible(False)
+            self.tree.clear()
+            self.stack.setCurrentIndex(0)
+            self.footer_status.setText("Drop an archive (.zip, .rar, .7z) anywhere to start.")
+            self.update_free_space()
 
-            def render_progress(
+        def set_password_dialog(self) -> None:
+            text, ok = QInputDialog.getText(
                 self,
-                current_bytes: int,
-                total_bytes: int,
-                current_member: str = "",
-                speed: float = 0.0,
-                eta: float = 0.0,
-                force: bool = False,
-            ) -> None:
-                pct = (current_bytes / total_bytes * 100.0) if total_bytes > 0 else 100.0
-                spd_str = self.format_throughput(speed)
-                eta_str = self.format_eta(eta)
-                member_note = f"Extracting: {Path(current_member).name}" if current_member else ""
-                root.after(0, lambda p=pct: progress_bar.configure(value=p))
-                root.after(0, lambda s=spd_str, e=eta_str: speed_eta_var.set(f"{s} | ETA: {e}"))
-                if member_note:
-                    root.after(0, lambda mn=member_note: status_var.set(mn))
+                "Archive Password",
+                "Enter password for encrypted archives (leave blank to clear):",
+                QLineEdit.Password,
+                self.password_value,
+            )
+            if ok:
+                self.password_value = text
+                self.pwd_btn.setText("Password ✓" if text else "Password")
+                if self.current_archive:
+                    self._inspect_in_background(self.current_archive)
 
-        gui_ui = GuiUI(quiet=False)
-        final_code = 0
-        last_arch = targets[-1]
+        def open_extract_to_dialog(self) -> None:
+            if self.is_extracting or self.dialog_open:
+                return
+            if not self.current_archive and not self.archive_queue:
+                QMessageBox.information(self, "Choose Archive", "Drop or choose an archive first.")
+                return
+            self.dialog_open = True
+            dlg = _ExtractOptionsDialog(self)
+            res = dlg.exec()
+            self.dialog_open = False
+            if res == QDialog.Accepted:
+                self.chk_verify.setChecked(dlg.chk_verify.isChecked())
+                self.chk_dry.setChecked(dlg.chk_dry.isChecked())
+                self.chk_recover.setChecked(dlg.chk_recover.isChecked())
+                self.password_value = dlg.pwd_edit.text()
+                self.pwd_btn.setText("Password ✓" if self.password_value else "Password")
+                if self.active_explorer_req is not None and self.active_explorer_req[0] == "dialog":
+                    self.last_opened_req[self.active_explorer_req] = time.time()
+                self.start_extraction(dest_override=dlg.dest_edit.text().strip())
+            else:
+                if self.active_explorer_req is not None and self.active_explorer_req[0] == "dialog":
+                    self.last_opened_req[self.active_explorer_req] = time.time()
+                    self.active_explorer_req = None
 
-        try:
-            for idx, arch_p in enumerate(targets):
-                if cancel_event.is_set():
-                    final_code = 130
-                    break
-                last_arch = arch_p
-                if len(targets) > 1:
-                    log_queue.put(("INFO", f"Processing archive {idx + 1}/{len(targets)}: {Path(arch_p).name}"))
-                code = extract_single_archive(
-                    archive_path_str=arch_p,
-                    output_dir_str=None if use_extract_here else (out_p or None),
-                    dry_run=is_dry,
-                    no_verify=no_ver,
-                    chunk_size=1048576,
-                    min_headroom=10 * 1024 * 1024,
-                    ui=gui_ui,
+        def extract_here(self) -> None:
+            if not self.current_archive and not self.archive_queue:
+                return
+            target = self.archive_queue[0] if self.archive_queue else self.current_archive
+            parent_dir = str(Path(target).resolve().parent)
+            self.start_extraction(dest_override=parent_dir, extract_here=True)
+
+        def test_archive(self) -> None:
+            if self.is_extracting or not self.current_archive:
+                return
+            arch_p = self.current_archive
+            out_p = self.dest_edit.text().strip() or None
+            pwd_val = self.password_value or None
+            use_recover = self.chk_recover.isChecked()
+            self.footer_status.setText(f"Checking '{Path(arch_p).name}'...")
+
+            def _worker() -> None:
+                report = run_gui_preflight(
+                    arch_p,
+                    output_dir=out_p,
                     password=pwd_val,
-                    cancel_event=cancel_event,
-                    on_space_saved=record_space_saved,
+                    no_verify=False,
                     recover=use_recover,
-                    extract_here=use_extract_here,
+                    check_output_collisions=False,
                 )
-                if code != 0:
-                    final_code = code
-                    break
+                self.signals.test_done.emit(
+                    report.ok,
+                    arch_p,
+                    report.format_summary(),
+                    list(report.warnings),
+                    list(report.errors),
+                )
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        def _on_test_done(self, ok: bool, arch_p: str, summary: str, warnings: list, errors: list) -> None:
+            for w in warnings:
+                self._append_log("INFO", w)
+            self._append_log("INFO", summary)
+            name = Path(arch_p).name
+            if ok:
+                self.footer_status.setText(f"Check passed: '{name}' is healthy.")
+                QMessageBox.information(self, "Archive Check Passed", f"'{name}' is intact and ready to extract.\n\n{summary}")
+            else:
+                err_text = "\n".join(errors)
+                self.footer_status.setText(f"Check found issues in '{name}'.")
+                self._append_log("ERROR", err_text)
+                QMessageBox.warning(self, "Archive Check Failed", f"{_friendly_error_message(err_text)}\n\nDetails:\n{err_text}")
+
+        def start_extraction(self, dest_override: str | None = None, extract_here: bool = False) -> None:
+            if self.is_extracting:
+                return
+            targets = list(self.archive_queue) if self.archive_queue else ([self.current_archive] if self.current_archive else [])
+            targets = [t for t in targets if t]
+            if not targets:
+                return
+
+            for t in targets:
+                if not Path(t).exists():
+                    QMessageBox.critical(self, "File Not Found", f"Archive file does not exist:\n{t}")
+                    return
+
+            if extract_here:
+                self.dest_edit.setText(str(Path(targets[0]).resolve().parent))
+            elif dest_override is not None:
+                self.dest_edit.setText(dest_override)
+            elif not self.dest_edit.text().strip():
+                self.dest_edit.setText(str(default_output_dir(targets[0])))
+            self.update_free_space()
+
+            if not self.password_value and self.chk_verify.isChecked():
+                probe = run_gui_preflight(
+                    targets[0],
+                    output_dir=None if extract_here else (self.dest_edit.text().strip() or None),
+                    extract_here=extract_here,
+                    no_verify=True,
+                    recover=self.chk_recover.isChecked(),
+                    check_output_collisions=False,
+                )
+                if not probe.ok and any("password" in e.lower() or "encrypted" in e.lower() for e in probe.errors):
+                    pwd, ok = QInputDialog.getText(
+                        self,
+                        "Password Required",
+                        f"'{Path(targets[0]).name}' is password-protected.\nEnter password:",
+                        QLineEdit.Password,
+                    )
+                    if not ok:
+                        return
+                    self.password_value = pwd
+
+            self.cancel_event.clear()
+            self.peak_saved_bytes = 0
+            self.is_extracting = True
+            self.last_output_dir = self.dest_edit.text().strip()
+
+            # Switch to live extraction view
+            self.prog_header_lbl.setText(
+                f"Testing {Path(targets[0]).name}..." if self.chk_dry.isChecked() else f"Extracting {Path(targets[0]).name}"
+            )
+            self.m_progress[1].setText("0.0%")
+            self.m_saved[1].setText("0 B")
+            self.m_speed[1].setText("0.00 B/s")
+            self.m_eta[1].setText("--:--")
+            self.progress_bar.setValue(0)
+            self.current_file_lbl.setText("Checking archive and preparing space...")
+            self.pause_btn.setVisible(True)
+            self.pause_btn.setEnabled(True)
+            self.outcome_card.setVisible(False)
+            self.stack.setCurrentIndex(2)
+
+            threading.Thread(
+                target=self._extraction_worker,
+                args=(targets, extract_here),
+                daemon=True,
+            ).start()
+
+        def _extraction_worker(self, targets: list[str], use_extract_here: bool) -> None:
+            from zeroextract.cli.main import extract_single_archive
+
+            out_p = self.dest_edit.text().strip()
+            pwd_val = self.password_value or None
+            is_dry = self.chk_dry.isChecked()
+            no_ver = not self.chk_verify.isChecked()
+            use_recover = self.chk_recover.isChecked()
+            signals = self.signals
+            saved_lock = self.saved_lock
+            dry_summaries: list[str] = []
+            error_messages: list[str] = []
+
+            def record_space_saved(delta: int) -> None:
+                if delta <= 0:
+                    return
+                with saved_lock:
+                    self.peak_saved_bytes += delta
+                    total_saved = self.peak_saved_bytes
+                signals.space_saved.emit(total_saved)
+
+            class GuiUI(TerminalUI):
+                def render_info(self, msg: str) -> None:
+                    signals.log_msg.emit("INFO", msg)
+                    if msg.startswith("[Preflight]") or msg.startswith("First budget-exceeding point:"):
+                        dry_summaries.append(msg)
+                    signals.status_msg.emit(msg)
+
+                def render_error(self, msg: str) -> None:
+                    signals.log_msg.emit("ERROR", msg)
+                    error_messages.append(msg)
+                    signals.status_msg.emit(f"Error: {msg}")
+
+                def render_progress(
+                    self,
+                    current_bytes: int,
+                    total_bytes: int,
+                    current_member: str = "",
+                    speed: float = 0.0,
+                    eta: float = 0.0,
+                    force: bool = False,
+                ) -> None:
+                    pct = (current_bytes / total_bytes * 100.0) if total_bytes > 0 else 100.0
+                    spd_str = self.format_throughput(speed)
+                    eta_str = self.format_eta(eta)
+                    member_note = f"Extracting: {Path(current_member).name}" if current_member else ""
+                    signals.progress.emit(pct, spd_str, eta_str, member_note)
+
+            gui_ui = GuiUI(quiet=False)
+            final_code = 0
+            last_arch = targets[-1]
+
+            try:
+                for idx, arch_p in enumerate(targets):
+                    if self.cancel_event.is_set():
+                        final_code = 130
+                        break
+                    last_arch = arch_p
+                    if len(targets) > 1:
+                        signals.log_msg.emit("INFO", f"Processing archive {idx + 1}/{len(targets)}: {Path(arch_p).name}")
+                    code = extract_single_archive(
+                        archive_path_str=arch_p,
+                        output_dir_str=None if use_extract_here else (out_p or None),
+                        dry_run=is_dry,
+                        no_verify=no_ver,
+                        chunk_size=1048576,
+                        min_headroom=10 * 1024 * 1024,
+                        ui=gui_ui,
+                        password=pwd_val,
+                        cancel_event=self.cancel_event,
+                        on_space_saved=record_space_saved,
+                        recover=use_recover,
+                        extract_here=use_extract_here,
+                    )
+                    if code != 0:
+                        final_code = code
+                        break
+            except Exception as exc:
+                final_code = 1
+                error_messages.append(str(exc))
+                signals.log_msg.emit("ERROR", str(exc))
+
+            detail_list = dry_summaries if is_dry else error_messages
+            signals.extract_done.emit(final_code, last_arch, out_p, is_dry, detail_list)
+
+        def on_cancel_clicked(self) -> None:
+            if not self.is_extracting:
+                return
+            self.cancel_event.set()
+            self.pause_btn.setEnabled(False)
+            self.footer_status.setText("Pausing safely (saving resume state)...")
+
+        # --- Signal Slots ---
+        def _append_log(self, level: str, message: str) -> None:
+            self.log_view.appendPlainText(f"[{level}] {message}")
+
+        def _on_status_msg(self, msg: str) -> None:
+            self.footer_status.setText(msg)
+
+        def _on_progress(self, pct: float, spd_str: str, eta_str: str, member_note: str) -> None:
+            val = max(0, min(100, int(round(pct))))
+            self.progress_bar.setValue(val)
+            self.m_progress[1].setText(f"{pct:.1f}%")
+            self.m_speed[1].setText(spd_str)
+            self.m_eta[1].setText(eta_str)
+            if member_note:
+                self.current_file_lbl.setText(member_note)
+
+        def _on_space_saved(self, total_saved: int) -> None:
+            self.m_saved[1].setText(_format_bytes_human(total_saved))
+            self.update_free_space()
+
+        def _on_extract_done(
+            self,
+            final_code: int,
+            last_arch: str,
+            out_p: str,
+            is_dry: bool,
+            details: list,
+        ) -> None:
+            if self.active_explorer_req is not None:
+                self.last_completed_req[self.active_explorer_req] = (final_code, time.time())
+                self.active_explorer_req = None
+            self.is_extracting = False
+            self.cancel_event.clear()
+            self.pause_btn.setVisible(False)
+            self.update_free_space()
+
+            self.outcome_card.setVisible(True)
+            self.open_folder_btn.setVisible(False)
+            self.resume_btn.setVisible(False)
+            self.view_log_err_btn.setVisible(False)
+            self.back_btn.setVisible(False)
+            self.another_btn.setVisible(True)
 
             if final_code == 0:
-                root.after(0, lambda: progress_bar.configure(value=100))
-                root.after(0, update_free_space)
+                self.progress_bar.setValue(100)
+                self.m_progress[1].setText("100.0%")
+                self.m_eta[1].setText("00:00")
                 if is_dry:
-                    dry_detail = "\n".join(dry_summaries) if dry_summaries else "Zero files written, archive untouched."
-                    root.after(0, lambda: status_var.set("Dry-run complete (no files modified)."))
-                    root.after(0, lambda d=dry_detail: messagebox.showinfo(
-                        "Dry Run Complete",
-                        f"Simulation passed with zero disk modifications.\n\n{d}",
-                        parent=root,
-                    ))
+                    self.prog_header_lbl.setText("Test Complete — No Files Changed")
+                    self.outcome_title.setText("Simulation Passed")
+                    summary = "\n".join(details) if details else "Archive verified. Zero files written or modified."
+                    self.outcome_body.setText(summary)
+                    self.back_btn.setVisible(True)
+                    self.footer_status.setText("Dry-run test passed.")
                 else:
-                    root.after(0, lambda: status_var.set(f"Extraction complete -> {out_p}"))
-                    root.after(0, lambda: messagebox.showinfo(
-                        "Extraction Complete",
-                        f"Completed successfully. Output directory:\n{out_p}",
-                        parent=root,
-                    ))
+                    saved_str = _format_bytes_human(self.peak_saved_bytes)
+                    self.prog_header_lbl.setText("Extraction Complete!")
+                    self.outcome_title.setText("All Files Extracted")
+                    self.outcome_body.setText(
+                        f"Saved {saved_str} of extra disk space while extracting.\n"
+                        f"Output folder: {out_p}"
+                    )
+                    self.open_folder_btn.setVisible(True)
+                    self.footer_status.setText(f"Extraction complete -> {out_p}")
             elif final_code == 130:
                 pause_msg = _build_pause_status_text(last_arch)
-                root.after(0, lambda m=pause_msg: status_var.set(m))
+                self.prog_header_lbl.setText("Extraction Paused Safely")
+                self.outcome_title.setText("Paused — Keep Your Resume File")
+                self.outcome_body.setText(pause_msg)
+                self.resume_btn.setVisible(True)
+                self.footer_status.setText(pause_msg)
             else:
-                fail_title = "Dry Run Failed" if is_dry else "Extraction Error"
-                fail_msg = (
-                    "Dry-run preflight simulation failed. Please check the Activity Log for details."
-                    if is_dry
-                    else "Archive extraction failed. Please check the Activity Log for details."
-                )
-                root.after(0, lambda: status_var.set(
-                    "Dry-run halted with errors (see Activity Log)." if is_dry else "Extraction halted with errors (see Activity Log)."
-                ))
-                if not show_log_var.get():
-                    root.after(0, lambda: (show_log_var.set(True), toggle_log_drawer()))
-                root.after(0, lambda t=fail_title, m=fail_msg: messagebox.showerror(t, m, parent=root))
-        except Exception as exc:
-            final_code = 1
-            log_queue.put(("ERROR", str(exc)))
-            root.after(0, lambda: messagebox.showerror("Fatal Error", f"Unhandled exception: {exc}", parent=root))
-        finally:
-            if active_explorer_req is not None:
-                last_completed_req[active_explorer_req] = (final_code, _time.time())
-                active_explorer_req = None
-            is_extracting = False
-            cancel_event.clear()
-            root.after(0, lambda: _set_controls_extracting(False))
+                raw_err = details[-1] if details else "Extraction failed."
+                friendly = _friendly_error_message(raw_err)
+                self.prog_header_lbl.setText("Extraction Stopped")
+                self.outcome_title.setText("Could Not Finish Extraction")
+                self.outcome_body.setText(friendly)
+                self.view_log_err_btn.setVisible(True)
+                self.back_btn.setVisible(True)
+                self.footer_status.setText("Extraction halted with errors.")
 
-    def on_cancel_clicked() -> None:
-        if not is_extracting:
-            return
-        cancel_event.set()
-        btn_cancel.configure(state=tk.DISABLED)
-        status_var.set("Pausing safely (saving sidecar journal for resume)...")
+        def _open_last_output(self) -> None:
+            target = self.last_output_dir or self.dest_edit.text().strip()
+            if target and Path(target).exists():
+                _open_folder(target)
 
-    def open_extract_to_dialog() -> None:
-        """WinRAR-style 'Extraction path and options' dialog."""
-        nonlocal dialog_open, active_explorer_req
-        if is_extracting or dialog_open:
-            return
-        if not current_archive_var.get().strip() and not archive_queue:
-            messagebox.showwarning("No Archive", "Please open an archive first.", parent=root)
-            return
-
-        dialog_open = True
-        dlg = tk.Toplevel(root)
-        dlg.title("Extraction Path and Options")
-        dlg.geometry("520x300")
-        dlg.resizable(False, False)
-        dlg.transient(root)
-        dlg.grab_set()
-        dlg.configure(bg=BG)
-
-        frm = ttk.Frame(dlg, padding=16)
-        frm.pack(fill=tk.BOTH, expand=True)
-
-        ttk.Label(frm, text="Destination path:", font=(FONT_FAMILY, 9, "bold")).pack(anchor="w")
-        dest_row = ttk.Frame(frm)
-        dest_row.pack(fill=tk.X, pady=(4, 12))
-        dest_var = tk.StringVar(value=output_dir_var.get())
-        dest_entry = ttk.Entry(dest_row, textvariable=dest_var)
-        dest_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
-
-        def _pick_dest() -> None:
-            d = filedialog.askdirectory(title="Select Destination Folder", parent=dlg)
-            if d:
-                dest_var.set(d)
-
-        ttk.Button(dest_row, text="Browse...", command=_pick_dest).pack(side=tk.RIGHT)
-
-        opts_box = ttk.LabelFrame(frm, text=" Options ", padding=10)
-        opts_box.pack(fill=tk.X, pady=(0, 12))
-        ttk.Checkbutton(opts_box, text="0-Byte Preflight Verification (check CRCs before modifying archive)", variable=preverify_var).pack(anchor="w", pady=2)
-        ttk.Checkbutton(opts_box, text="Dry Run Simulation (test without writing or deleting)", variable=dry_run_var).pack(anchor="w", pady=2)
-        ttk.Checkbutton(opts_box, text="Recover EOCD-less ZIP (--recover)", variable=recover_var).pack(anchor="w", pady=2)
-
-        pwd_row = ttk.Frame(frm)
-        pwd_row.pack(fill=tk.X, pady=(0, 14))
-        ttk.Label(pwd_row, text="Password (optional):").pack(side=tk.LEFT, padx=(0, 8))
-        ttk.Entry(pwd_row, textvariable=password_var, show="*").pack(side=tk.LEFT, fill=tk.X, expand=True)
-
-        btn_row = ttk.Frame(frm)
-        btn_row.pack(fill=tk.X)
-
-        def _close_dialog(started: bool = False) -> None:
-            nonlocal dialog_open, active_explorer_req
-            import time as _time
-            dialog_open = False
-            if active_explorer_req is not None and active_explorer_req[0] == "dialog":
-                last_opened_req[active_explorer_req] = _time.time()
-                if not started:
-                    active_explorer_req = None
-            dlg.destroy()
-
-        def _ok() -> None:
-            chosen = dest_var.get().strip()
-            if not chosen:
-                messagebox.showwarning("Destination Required", "Please enter a destination folder.", parent=dlg)
-                return
-            _close_dialog(started=True)
-            start_extraction(dest_override=chosen)
-
-        dlg.protocol("WM_DELETE_WINDOW", lambda: _close_dialog(started=False))
-        ttk.Button(btn_row, text="Cancel", command=lambda: _close_dialog(started=False)).pack(side=tk.RIGHT, padx=(6, 0))
-        ttk.Button(btn_row, text="Extract Now", style="Accent.TButton", command=_ok).pack(side=tk.RIGHT)
-        dest_entry.focus_set()
-
-    def extract_here() -> None:
-        if not current_archive_var.get().strip() and not archive_queue:
-            messagebox.showwarning("No Archive", "Please open an archive first.", parent=root)
-            return
-        target = archive_queue[0] if archive_queue else current_archive_var.get().strip()
-        parent_dir = str(Path(target).resolve().parent)
-        start_extraction(dest_override=parent_dir, extract_here=True)
-
-    # --- Menu Bar ---
-    menubar = tk.Menu(root)
-    file_menu = tk.Menu(menubar, tearoff=0)
-    file_menu.add_command(label="Open Archive...", accelerator="Ctrl+O", command=lambda: browse_open(False))
-    file_menu.add_command(label="Add Archives to Queue...", command=lambda: browse_open(True))
-    file_menu.add_separator()
-    file_menu.add_command(label="Exit", command=root.destroy)
-    menubar.add_cascade(label="File", menu=file_menu)
-
-    cmd_menu = tk.Menu(menubar, tearoff=0)
-    cmd_menu.add_command(label="Extract To...", accelerator="Alt+E", command=open_extract_to_dialog)
-    cmd_menu.add_command(label="Extract Here", command=extract_here)
-    cmd_menu.add_command(label="Test Archive", accelerator="Alt+T", command=test_archive)
-    cmd_menu.add_separator()
-    cmd_menu.add_command(label="Pause / Cancel", command=on_cancel_clicked)
-    menubar.add_cascade(label="Commands", menu=cmd_menu)
-
-    opt_menu = tk.Menu(menubar, tearoff=0)
-    opt_menu.add_checkbutton(label="0-Byte Preflight Verification", variable=preverify_var)
-    opt_menu.add_checkbutton(label="Dry Run Simulation", variable=dry_run_var)
-    opt_menu.add_checkbutton(label="Recover EOCD-less ZIP", variable=recover_var)
-    opt_menu.add_separator()
-    opt_menu.add_command(label="Set Password...", command=set_password_dialog)
-    menubar.add_cascade(label="Options", menu=opt_menu)
-
-    help_menu = tk.Menu(menubar, tearoff=0)
-    help_menu.add_command(
-        label="About ZeroExtract",
-        command=lambda: messagebox.showinfo(
-            "About ZeroExtract",
-            f"ZeroExtract v{__version__}\n\n"
-            "In-place zero-extra-space archive extractor.\n"
-            "Supports ZIP, ZIP64, Split ZIP (.z01/.zip.001), RAR, and 7z.",
-            parent=root,
-        ),
-    )
-    menubar.add_cascade(label="Help", menu=help_menu)
-    root.config(menu=menubar)
-
-    # --- Top WinRAR-style Toolbar ---
-    toolbar = ttk.Frame(root, style="Toolbar.TFrame", padding=(10, 8))
-    toolbar.pack(fill=tk.X)
-
-    btn_open = ttk.Button(toolbar, text="📂 Open", style="Tool.TButton", command=lambda: browse_open(False))
-    btn_open.pack(side=tk.LEFT, padx=(0, 4))
-
-    btn_add_q = ttk.Button(toolbar, text="➕ Add Queue", style="Tool.TButton", command=lambda: browse_open(True))
-    btn_add_q.pack(side=tk.LEFT, padx=(0, 10))
-
-    btn_extract_to = ttk.Button(toolbar, text="📦 Extract To...", style="Accent.TButton", command=open_extract_to_dialog)
-    btn_extract_to.pack(side=tk.LEFT, padx=(0, 6))
-
-    btn_extract_here = ttk.Button(toolbar, text="⚡ Extract Here", style="Tool.TButton", command=extract_here)
-    btn_extract_here.pack(side=tk.LEFT, padx=(0, 4))
-
-    btn_test = ttk.Button(toolbar, text="🛡 Test", style="Tool.TButton", command=test_archive)
-    btn_test.pack(side=tk.LEFT, padx=(0, 4))
-
-    btn_pwd = ttk.Button(toolbar, text="🔑 Password", style="Tool.TButton", command=set_password_dialog)
-    btn_pwd.pack(side=tk.LEFT, padx=(0, 4))
-
-    btn_clear = ttk.Button(toolbar, text="🗑 Clear", style="Tool.TButton", command=clear_loaded)
-    btn_clear.pack(side=tk.LEFT, padx=(0, 4))
-
-    btn_cancel = ttk.Button(toolbar, text="⏸ Pause", style="Tool.TButton", state=tk.DISABLED, command=on_cancel_clicked)
-    btn_cancel.pack(side=tk.RIGHT)
-
-    ttk.Separator(root, orient="horizontal").pack(fill=tk.X)
-
-    # --- Address & Filter Bar ---
-    addr_bar = ttk.Frame(root, padding=(12, 8))
-    addr_bar.pack(fill=tk.X)
-
-    ttk.Label(addr_bar, text="Archive:").pack(side=tk.LEFT, padx=(0, 6))
-    addr_entry = ttk.Entry(addr_bar, textvariable=current_archive_var)
-    addr_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
-    addr_entry.bind("<Return>", lambda _e: load_archives([current_archive_var.get()], append=False))
-
-    vol_lbl = ttk.Label(addr_bar, textvariable=volume_badge_var, style="Muted.TLabel")
-    vol_lbl.pack(side=tk.LEFT, padx=(0, 8))
-
-    queue_lbl = ttk.Label(addr_bar, text="", style="Muted.TLabel")
-    queue_lbl.pack(side=tk.LEFT, padx=(0, 8))
-
-    ttk.Label(addr_bar, text="Filter:").pack(side=tk.LEFT, padx=(4, 4))
-    search_entry = ttk.Entry(addr_bar, textvariable=search_var, width=18)
-    search_entry.pack(side=tk.LEFT)
-    search_var.trace_add("write", lambda *_args: refresh_tree())
-
-    # Sub-bar showing current folder inside archive
-    sub_bar = ttk.Frame(root, padding=(12, 0, 12, 4))
-    sub_bar.pack(fill=tk.X)
-    path_loc_lbl = ttk.Label(sub_bar, text="Inside: /", style="Muted.TLabel")
-    path_loc_lbl.pack(side=tk.LEFT)
-
-    # --- Archive Contents Browser (Treeview) ---
-    browser_frame = ttk.Frame(root, padding=(12, 0, 12, 6))
-    browser_frame.pack(fill=tk.BOTH, expand=True)
-
-    cols = ("name", "size", "packed", "type")
-    tree = ttk.Treeview(browser_frame, columns=cols, show="headings", selectmode="browse")
-    tree.heading("name", text="Name", anchor="w")
-    tree.heading("size", text="Size", anchor="e")
-    tree.heading("packed", text="Packed", anchor="e")
-    tree.heading("type", text="Type", anchor="w")
-
-    tree.column("name", width=440, anchor="w")
-    tree.column("size", width=110, anchor="e")
-    tree.column("packed", width=110, anchor="e")
-    tree.column("type", width=110, anchor="w")
-
-    tree_scroll = ttk.Scrollbar(browser_frame, orient="vertical", command=tree.yview)
-    tree.configure(yscrollcommand=tree_scroll.set)
-    tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-    tree_scroll.pack(side=tk.RIGHT, fill=tk.Y)
-
-    def on_tree_double_click(_event=None) -> None:
-        nonlocal current_folder
-        sel = tree.selection()
-        if not sel:
-            return
-        kind, disp_name = row_kind_map.get(sel[0], ("", ""))
-        if kind == "up":
-            if "/" in current_folder:
-                current_folder = current_folder.rsplit("/", 1)[0]
-            else:
-                current_folder = ""
-            refresh_tree()
-        elif kind == "dir":
-            current_folder = f"{current_folder}/{disp_name}" if current_folder else disp_name
-            refresh_tree()
-
-    tree.bind("<Double-1>", on_tree_double_click)
-
-    # Drag & Drop on window
-    if HAS_TKDND:
-        try:
-            root.drop_target_register(DND_FILES)  # type: ignore[attr-defined]
-            root.dnd_bind(  # type: ignore[attr-defined]
-                "<<Drop>>",
-                lambda e: load_archives(_parse_drop_paths(e.data), append=False),
-            )
-        except Exception:
-            pass
-
-    # --- Collapsible Activity Log Drawer ---
-    log_container = ttk.Frame(root, padding=(12, 0, 12, 6))
-    log_text = tk.Text(log_container, height=7, font=("Consolas", 8), wrap="word", bg=SURFACE, fg=TEXT, relief="solid", bd=1)
-    log_scroll = ttk.Scrollbar(log_container, orient="vertical", command=log_text.yview)
-    log_text.configure(yscrollcommand=log_scroll.set)
-    log_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-    log_scroll.pack(side=tk.RIGHT, fill=tk.Y)
-
-    def toggle_log_drawer() -> None:
-        if show_log_var.get():
-            log_container.pack(fill=tk.X, before=bottom_bar)
-        else:
-            log_container.pack_forget()
-
-    def append_log(message: str, level: str = "INFO") -> None:
-        log_text.insert(tk.END, f"[{level}] {message}\n")
-        log_text.see(tk.END)
-
-    def check_log_queue() -> None:
-        while not log_queue.empty():
-            try:
-                lvl, msg = log_queue.get_nowait()
-                append_log(msg, lvl)
-            except queue.Empty:
-                break
-        root.after(100, check_log_queue)
-
-    # --- Bottom Progress & Status Bar ---
-    bottom_bar = ttk.Frame(root, style="Surface.TFrame", padding=(12, 8))
-    bottom_bar.pack(fill=tk.X, side=tk.BOTTOM)
-
-    prog_row = ttk.Frame(bottom_bar, style="Surface.TFrame")
-    prog_row.pack(fill=tk.X, pady=(0, 6))
-    progress_bar = ttk.Progressbar(prog_row, mode="determinate")
-    progress_bar.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 10))
-    ttk.Label(prog_row, textvariable=speed_eta_var, style="Surface.TLabel").pack(side=tk.RIGHT)
-
-    info_row = ttk.Frame(bottom_bar, style="Surface.TFrame")
-    info_row.pack(fill=tk.X)
-    ttk.Label(info_row, textvariable=status_var, style="Surface.TLabel").pack(side=tk.LEFT)
-    ttk.Checkbutton(info_row, text="Log", variable=show_log_var, command=toggle_log_drawer).pack(side=tk.RIGHT, padx=(10, 0))
-    ttk.Label(info_row, textvariable=peak_saved_var, style="Saved.TLabel").pack(side=tk.RIGHT, padx=(10, 0))
-    ttk.Label(info_row, textvariable=free_space_var, style="Metric.TLabel").pack(side=tk.RIGHT, padx=(10, 0))
-    ttk.Label(info_row, textvariable=summary_var, style="SurfaceMuted.TLabel").pack(side=tk.RIGHT, padx=(0, 12))
-
-    # Keyboard shortcuts
-    root.bind("<Control-o>", lambda _e: browse_open(False))
-    root.bind("<Alt-e>", lambda _e: open_extract_to_dialog())
-    root.bind("<Alt-t>", lambda _e: test_archive())
-
-    # Initial load
-    if initial_archive and initial_archive.strip():
-        load_archives([initial_archive], append=False)
-        if open_extract_dialog:
-            root.after(150, open_extract_to_dialog)
-    else:
-        update_free_space()
-    check_log_queue()
-
-    if explorer_queue is not None:
-        import time as _time
-        pending: list[tuple[str, str]] = []
-
-        def _pop_explorer_item() -> tuple[str, list[str], float | None]:
-            action, paths = explorer_queue.get_nowait()
+        # --- Explorer IPC Polling ---
+        def _pop_explorer_item(self) -> tuple[str, list[str], float | None]:
+            action, paths = self.explorer_queue.get_nowait()
             req_ts: float | None = None
-            meta_lock = getattr(explorer_queue, "_meta_lock", None)
-            meta_times = getattr(explorer_queue, "_request_times", None)
+            meta_lock = getattr(self.explorer_queue, "_meta_lock", None)
+            meta_times = getattr(self.explorer_queue, "_request_times", None)
             if meta_lock is not None and meta_times is not None:
                 mkey = (action, tuple(paths))
                 with meta_lock:
@@ -1208,91 +1786,112 @@ def launch_gui(
                             meta_times.pop(mkey, None)
             return action, paths, req_ts
 
-        def _should_enqueue(key: tuple[str, str, str], req_ts: float | None) -> bool:
-            if any(
-                _explorer_set_key(a, p) == key
-                for a, p in pending
-            ):
+        def _should_enqueue(self, key: tuple[str, str, str], req_ts: float | None) -> bool:
+            if any(_explorer_set_key(a, p) == key for a, p in self._pending_explorer):
                 return False
-            if key == active_explorer_req and (is_extracting or dialog_open):
+            if key == self.active_explorer_req and (self.is_extracting or self.dialog_open):
                 return False
 
             action = key[0]
             if action in ("folder", "here", "test"):
-                prev = last_completed_req.get(key)
+                prev = self.last_completed_req.get(key)
                 if prev is not None:
                     prev_code, finished_ts = prev
                     if req_ts is not None:
                         if req_ts <= finished_ts:
                             return False
-                    elif prev_code == 0 and (_time.time() - finished_ts) < 1.5:
+                    elif prev_code == 0 and (time.time() - finished_ts) < 1.5:
                         return False
                 return True
 
             if action == "dialog":
-                if dialog_open:
+                if self.dialog_open:
                     return False
-                prev_ts = last_opened_req.get(key)
+                prev_ts = self.last_opened_req.get(key)
                 if prev_ts is not None and req_ts is not None and req_ts <= prev_ts:
                     return False
                 return True
 
-            # "open"
-            prev_ts = last_opened_req.get(key)
+            prev_ts = self.last_opened_req.get(key)
             if prev_ts is not None:
-                check_ts = req_ts if req_ts is not None else _time.time()
+                check_ts = req_ts if req_ts is not None else time.time()
                 if (check_ts - prev_ts) < 1.5:
                     return False
             return True
 
-        def poll_explorer() -> None:
-            nonlocal active_explorer_req
+        def _poll_explorer(self) -> None:
+            if self.explorer_queue is None:
+                return
             batch: list[tuple[str, list[str], float | None]] = []
-            while not explorer_queue.empty():
-                batch.append(_pop_explorer_item())
+            while not self.explorer_queue.empty():
+                batch.append(self._pop_explorer_item())
 
             for action, paths, req_ts in batch:
-                existing_paths = [p for p in paths if Path(p).exists()]
-                if not existing_paths:
+                existing = [p for p in paths if Path(p).exists()]
+                if not existing:
                     continue
-                for path in deduplicate_archive_inputs(existing_paths):
+                for path in deduplicate_archive_inputs(existing):
                     resolved = str(Path(path).resolve())
                     if not Path(resolved).exists():
                         continue
                     key = _explorer_set_key(action, resolved)
-                    if _should_enqueue(key, req_ts):
-                        pending.append((action, resolved))
+                    if self._should_enqueue(key, req_ts):
+                        self._pending_explorer.append((action, resolved))
 
-            if pending and not is_extracting and not dialog_open:
-                action, path = pending.pop(0)
+            if self._pending_explorer and not self.is_extracting and not self.dialog_open:
+                action, path = self._pending_explorer.pop(0)
                 key = _explorer_set_key(action, path)
                 immediate_run = action in ("here", "folder", "test")
-                load_archives([path], append=False, preview=not immediate_run)
-                root.deiconify()
-                root.lift()
-                dry_run_var.set(action == "test")
+                self.load_archives([path], append=False, preview=not immediate_run)
+                self.showNormal()
+                self.raise_()
+                self.activateWindow()
+                self.chk_dry.setChecked(action == "test")
                 if action == "open":
-                    last_opened_req[key] = _time.time()
+                    self.last_opened_req[key] = time.time()
                 elif action == "dialog":
-                    active_explorer_req = key
-                    open_extract_to_dialog()
-                    if not dialog_open:
-                        active_explorer_req = None
+                    self.active_explorer_req = key
+                    self.open_extract_to_dialog()
+                    if not self.dialog_open and not self.is_extracting:
+                        self.active_explorer_req = None
                 elif action == "here":
-                    active_explorer_req = key
-                    extract_here()
-                    if not is_extracting:
-                        active_explorer_req = None
+                    self.active_explorer_req = key
+                    self.extract_here()
+                    if not self.is_extracting:
+                        self.active_explorer_req = None
                 elif action in ("folder", "test"):
-                    active_explorer_req = key
-                    start_extraction()
-                    if not is_extracting:
-                        active_explorer_req = None
-            root.after(150, poll_explorer)
+                    self.active_explorer_req = key
+                    self.start_extraction()
+                    if not self.is_extracting:
+                        self.active_explorer_req = None
 
-        root.after(0, poll_explorer)
 
-    root.mainloop()
+def launch_gui(
+    initial_archive: str | None = None,
+    open_extract_dialog: bool = False,
+    explorer_queue=None,
+) -> int:
+    """Launches the ZeroExtract PySide6 Desktop Graphical User Interface."""
+    if not HAS_PYSIDE6:
+        print(
+            "[ERROR] ZeroExtract GUI requires PySide6. Install it with: pip install zeroextract[gui]",
+            file=sys.stderr,
+        )
+        return 1
+
+    app = QApplication.instance()
+    owns_app = app is None
+    if app is None:
+        app = QApplication(sys.argv[:1])
+
+    win = ZeroExtractWindow(
+        initial_archive=initial_archive,
+        open_extract_dialog=open_extract_dialog,
+        explorer_queue=explorer_queue,
+    )
+    win.show()
+    if owns_app:
+        return int(app.exec())
     return 0
 
 

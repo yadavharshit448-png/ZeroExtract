@@ -116,3 +116,20 @@ Version strings live in:
 - `docs/index.html` and `docs/app.js` (display version strings)
 
 Pushing a tag matching `v*` (e.g. `git tag -a v0.2.0 -m "Release v0.2.0" && git push origin main v0.2.0`) triggers `.github/workflows/release.yml` to run all tests, build `dist/zeroextract.exe` and the Python wheel/sdist, and publish a GitHub Release automatically.
+
+---
+
+## Desktop UI & UX Guidelines (Gamers & Non-Tech Users)
+
+When modifying or redesigning the desktop GUI (`zeroextract/cli/gui.py` or a new frontend), enforce these user-experience invariants:
+
+1. **Plain-Language Copy (Zero Jargon by Default)**:
+   - Never expose raw CLI flags or internal terms like `EOCD-less ZIP (--recover)`, `0-Byte Preflight`, or `sidecar journal` as primary labels.
+   - Use plain-English equivalents (e.g., *"Verify files before extracting"*, *"Fix damaged ZIP"*, *"Test without changing files"*), with technical details tucked into tooltips or an *"Advanced"* expander.
+2. **Make In-Place Archive Modification Unmistakable**:
+   - Because ZeroExtract shrinks/truncates and deletes consumed multi-volume parts in place, warn first-time or non-tech users clearly *before* extraction starts (e.g., *"Original archive parts will be freed as files extract — keep a backup if needed"*).
+3. **Hero Drop Zone & Visible Drag-and-Drop**:
+   - Never show a blank white table on launch. Display a clear centered drop zone / quick-start card (*"Drop .zip, .rar, or .7z here or click Open"*), and gracefully indicate when `tkinterdnd2` is unavailable instead of silently disabling drag-and-drop.
+4. **Actionable Completion & Gamer-Friendly Feedback**:
+   - On completion, offer an **"Open Output Folder"** button directly in the completion state/dialog instead of a plain OK-only `messagebox`.
+   - Keep **Free Space**, **Space Saved**, and **ETA** prominent during large multi-part extractions.
