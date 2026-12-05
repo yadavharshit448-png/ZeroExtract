@@ -38,7 +38,7 @@ Instead of forcing you to uninstall games just to make temporary room, ZeroExtra
 
 ---
 
-## Quick Start (No Command Line Needed)
+## Quick Start on Windows
 
 ### 1. Download & Open
 1. Grab **`zeroextract.exe`** from the [**Latest Release**](https://github.com/yadavharshit448-png/ZeroExtract/releases/latest) (no Python or extra installers required).
@@ -61,6 +61,17 @@ Want to unpack directly from File Explorer?
   - **Extract Here (No Extra Space)**
   - **Test archive (Dry-Run)**
 - Or drag and drop any archive file directly onto **`zeroextract.bat`**.
+
+## Quick Start on macOS
+
+Install from a [source checkout](#option-2-install-from-source-python-39) with Python 3.12 for the optional desktop app. From the checkout, open Terminal and run:
+
+```bash
+python3 -m pip install -e ".[gui]"
+python3 -m zeroextract --gui
+```
+
+For the command line, install with `python3 -m pip install -e .`. Try `python3 -m zeroextract ~/Downloads/GameArchive.zip --dry-run` to check an archive before extracting. Use an APFS drive to reclaim space inside RAR Store archive parts. Archives with filenames that differ only by letter case or equivalent Unicode spellings are rejected on macOS to prevent files from overwriting each other.
 - To remove the right-click menu anytime, run **`uninstall_context_menu.bat`**.
 
 ---
@@ -137,7 +148,7 @@ Everything below covers Python/CLI installation, command-line flags, internal sp
 <a id="option-2-install-from-source-python-39"></a>
 ### Install from Source (Python 3.9+)
 
-Tested on **Python 3.9, 3.12, and 3.13** across **Windows** and **Linux**. Core extraction has **zero third-party runtime dependencies** (`dependencies = []` — pure Python stdlib + `ctypes` OS bindings).
+The CI matrix covers **Windows**, **Linux**, and **macOS 15** on Apple silicon and Intel with **Python 3.9, 3.12, and 3.13**. Core extraction uses only the Python standard library.
 
 ```bash
 git clone https://github.com/yadavharshit448-png/ZeroExtract.git
@@ -200,7 +211,7 @@ zeroextract "D:\Downloads\GameArchive.7z" -p "secret" -o "D:\Games\GameArchive"
 2. **Single ZIP / ZIP64 Reverse Tail-Truncation (`zeroextract/formats/zip_reverse.py`)**:
    - Extracts members strictly tail-to-head by physical header offset, writing each member to `.unpack_part`, flushing with `os.fsync`, verifying CRC32, promoting via `durable_replace` (`MoveFileExW` / `os.replace`), and truncating the archive tail via Win32 `SetEndOfFile` / POSIX `ftruncate`.
 3. **Multipart RAR4 Store (`-m0`) Sparse Punching & Volume Unlinking (`zeroextract/formats/rar_store.py`)**:
-   - Verifies member layouts upfront, extracts in 16 MiB batches with `os.fsync` and SHA-256 readback verification, writes dual-slot `.cursor` checkpoints + HMAC-authenticated `.<stem>.rar-store-journal.json` manifests, punches 64 KiB-aligned sparse holes (`FSCTL_SET_ZERO_DATA` on NTFS/ReFS; `fallocate(FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE)` on Linux), and logs `unlink_intent` before deleting completed volume slices.
+   - Verifies member layouts upfront, flushes 16 MiB batches and checks SHA-256 on readback, writes dual-slot `.cursor` checkpoints and authenticated manifests, then punches 64 KiB-aligned sparse holes and journals each volume deletion. See the [filesystem map](map/objects/filesystem-safety/sparse-puncher.md) for the platform-specific calls.
 4. **Multipart ZIP Member-Level Reclamation (`zeroextract/formats/multi_volume.py`)**:
    - Maps Central Directory + Local File Header volume spans with upfront CRC32 validation and HMAC-authenticated `.<stem>.zip-multi-journal.json` restart state, unlinking finished slices progressively when layout is safe (falling back to full source retention on unsafe or data-descriptor `bit 3` layouts).
 5. **External Decoders for Compressed RAR4/RAR5 & 7z (`zeroextract/formats/rar_sparse.py`, `sevenz_sparse.py`, `external.py`)**:

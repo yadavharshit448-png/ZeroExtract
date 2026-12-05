@@ -16,8 +16,8 @@ from multiprocessing.connection import (
 import os
 from pathlib import Path
 from queue import Queue
+import stat
 import sys
-import tempfile
 from threading import Lock, Thread
 import time
 
@@ -436,6 +436,16 @@ def launch(action: str, paths: list[str] | tuple[str, ...]) -> int:
         )
         socket_path = state_dir / f"ze-{token}.sock"
         address = str(socket_path)
+        if sys.platform == "darwin" and len(os.fsencode(address)) >= 104:
+            # Darwin has no abstract sockets, and its per-user temp path can be long.
+            digest = hmac.new(key, os.fsencode(state_dir.resolve()), hashlib.sha256).hexdigest()[:24]
+            socket_dir = Path("/tmp") / f"zeroextract-{uid}-{digest}"
+            socket_dir.mkdir(mode=0o700, exist_ok=True)
+            metadata = socket_dir.lstat()
+            if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != uid or metadata.st_mode & 0o077:
+                raise PermissionError(f"Unsafe ZeroExtract socket directory: {socket_dir}")
+            socket_path = socket_dir / "ipc.sock"
+            address = str(socket_path)
         if sys.platform.startswith("linux") and len(os.fsencode(address)) >= 108:
             # Abstract sockets avoid Linux's filesystem socket path limit. Keep
             # the endpoint tied to this runtime directory and the existing auth key.

@@ -113,7 +113,7 @@ def _build_zipcrypto_zip(path: Path, filename: str, data: bytes, password: str) 
 class TestLinuxSparseAndTruncate:
     """Tests for Linux fallocate hole punching and ftruncate support."""
 
-    def test_linux_fallocate_punch_hole_mocked(self, tmp_path: Path) -> None:
+    def test_linux_fallocate_punch_hole_mocked(self, tmp_path: Path, monkeypatch) -> None:
         target = tmp_path / "linux_sparse.bin"
         target.write_bytes(b"\xAA" * (256 * 1024))
 
@@ -123,6 +123,7 @@ class TestLinuxSparseAndTruncate:
         puncher = SparsePuncher(kernel32_dll=None, libc_cdll=mock_libc)
         # Force _k32 to None even when running on Windows
         puncher._k32 = None
+        monkeypatch.setattr(sys, "platform", "linux")
 
         assert puncher.is_sparse_supported(target) is True
         assert puncher.mark_as_sparse(target) is True
@@ -135,7 +136,7 @@ class TestLinuxSparseAndTruncate:
         assert args[2].value == 0
         assert args[3].value == 131072
 
-    def test_linux_fallocate_error_raises_sparse_error(self, tmp_path: Path) -> None:
+    def test_linux_fallocate_error_raises_sparse_error(self, tmp_path: Path, monkeypatch) -> None:
         target = tmp_path / "linux_err.bin"
         target.write_bytes(b"\xAA" * (128 * 1024))
 
@@ -144,6 +145,7 @@ class TestLinuxSparseAndTruncate:
 
         puncher = SparsePuncher(kernel32_dll=None, libc_cdll=mock_libc)
         puncher._k32 = None
+        monkeypatch.setattr(sys, "platform", "linux")
 
         with pytest.raises(SparseError, match="fallocate"):
             puncher.punch_hole(target, offset=0, length=65536, cluster_size=65536)

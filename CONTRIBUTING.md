@@ -20,7 +20,7 @@ python -m pip install -e ".[gui]"
 
 ## Running Tests Before Submitting
 
-All pull requests run across **Windows** and **Ubuntu Linux** (Python 3.9, 3.12, and 3.13) plus offscreen PySide6 GUI tests:
+Pull requests to `main` run across **Windows**, **Ubuntu Linux**, and **macOS 15** on Apple silicon and Intel (Python 3.9, 3.12, and 3.13), plus offscreen PySide6 GUI tests:
 
 ```bash
 # 1. Unit tests

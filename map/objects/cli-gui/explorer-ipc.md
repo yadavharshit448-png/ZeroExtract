@@ -19,6 +19,7 @@ Right-clicking a multi-part archive selection in Explorer invokes the shell comm
 
 - Allowed actions: `ACTIONS = {"open", "dialog", "folder", "here", "test"}`.
 - Security boundaries: current-user SID DACL, `FILE_FLAG_FIRST_PIPE_INSTANCE`, `PIPE_REJECT_REMOTE_CLIENTS`, peer PID/session/SID checks, and mutual HMAC `authkey` challenge-response.
+- The shared launcher uses authenticated Unix sockets on POSIX. macOS uses a short, private socket directory under `/tmp` when the default path exceeds Darwin's socket path limit.
 
 Citations: `zeroextract/cli/explorer.py:27-38`, `zeroextract/cli/explorer.py:43-100`, `zeroextract/cli/explorer.py:406`
 

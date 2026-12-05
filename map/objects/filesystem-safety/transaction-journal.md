@@ -17,14 +17,15 @@ In-place reclamation deletes or truncates source bytes permanently; atomic `.unp
 
 ## Shape
 
-- `sync_parent()` (`zeroextract/safety/journal.py:22`) fsyncs parent directories on POSIX and stops cleanly at read-only mount boundaries.
+- `sync_file()` uses `F_FULLFSYNC` on macOS for regular output and journal files before the caller can reclaim source bytes. Other platforms use `os.fsync`.
+- `sync_parent()` fsyncs parent directories on POSIX and stops at read-only mount boundaries.
 - Sidecars: `.<archive>.zeroextract-journal.json` (single ZIP / external decoders), `.<stem>.rar-store-journal.json` + `.cursor`, `.<stem>.zip-multi-journal.json` (legacy `.unpack_journal.json` in output dir is `leftover` compat).
 
 Citations: `zeroextract/safety/journal.py:22-60`, `zeroextract/safety/journal.py:79-104`
 
 ## Connected to
 
-- **owns:** `TransactionJournal`, `JournalState`, `durable_replace`, `sync_parent`
+- **owns:** `TransactionJournal`, `JournalState`, `durable_replace`, `sync_file`, `sync_parent`
 - **owned-by:** `zeroextract.safety`
 - **joins:** [zip-reverse.md](../extraction/zip-reverse.md), [rar-store.md](../extraction/rar-store.md), [multi-volume.md](../extraction/multi-volume.md)
 - **looks-like-but-is-not:** `zeroextract/safety/atomic.py` (`AtomicWriter` helper)

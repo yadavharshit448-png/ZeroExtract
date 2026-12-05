@@ -9,7 +9,7 @@ verified_at: 2026-12-05 (3c99b12)
 
 # Sparse Hole Puncher (`SparsePuncher`)
 
-Cross-platform sparse file deallocator issuing Win32 `FSCTL_SET_SPARSE` / `FSCTL_SET_ZERO_DATA` on NTFS/ReFS and `fallocate(FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE)` on Linux.
+Cross-platform sparse file deallocator for Windows, Linux, and macOS.
 
 ## Why this shape
 
@@ -19,6 +19,7 @@ Middle-of-file bytes inside multi-part or streamed archives cannot be tail-trunc
 
 - Win32 IOCTLs: `FSCTL_SET_SPARSE = 0x000900C4`, `FSCTL_SET_ZERO_DATA = 0x000980C8`, `FSCTL_QUERY_ALLOCATED_RANGES = 0x000940CF`.
 - Linux `fallocate`: `FALLOC_FL_KEEP_SIZE = 0x01`, `FALLOC_FL_PUNCH_HOLE = 0x02`.
+- macOS `F_PUNCHHOLE` lives in `zeroextract/fs/_macos.py`. `SparsePuncher` checks a disposable file on the same volume for both physical block reclamation and `SEEK_DATA` / `SEEK_HOLE` support before budgeting sparse savings.
 
 Citations: `zeroextract/fs/sparse.py:19-26`, `zeroextract/fs/sparse.py:44-62`, `zeroextract/fs/sparse.py:186`
 
@@ -31,7 +32,7 @@ Citations: `zeroextract/fs/sparse.py:19-26`, `zeroextract/fs/sparse.py:44-62`, `
 
 ## If you change this
 
-- **Hits:** `tests/unit/test_fs.py`, `map/_shared/cross-platform.md` (Win32 `ctypes` guards)
+- **Hits:** `tests/unit/test_fs.py`, `tests/unit/test_store_recovery.py`, [cross-platform CI rules](../../_shared/cross-platform.md)
 - **Does not hit:** `zeroextract/cli/gui.py`
 
 ## Surfaces

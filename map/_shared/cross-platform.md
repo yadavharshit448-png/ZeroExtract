@@ -1,6 +1,6 @@
 # Cross-Platform CI Rules
 
-CI runs every push and PR across `windows-latest` and `ubuntu-latest` on Python `3.9`, `3.12`, and `3.13` (plus offscreen PySide6 GUI tests on `3.12`).
+The [CI workflow](../../.github/workflows/release.yml) runs Windows, Ubuntu, and macOS 15 (Apple silicon and Intel) on Python `3.9`, `3.12`, and `3.13`, with offscreen PySide6 GUI tests on `3.12`. The macOS `3.12` jobs also exercise low-space extraction and recovery on disposable APFS disk images.
 
 1. **Guard Windows-only APIs with `sys.platform == "win32"`**:
    - `ctypes.WinDLL("kernel32", ...)` and `ctypes.get_last_error()` do not exist on Linux; use `getattr(ctypes, "get_last_error", None)` or platform guards.
@@ -12,3 +12,6 @@ CI runs every push and PR across `windows-latest` and `ubuntu-latest` on Python 
    - Always copy archive fixtures to a temporary directory before running ZeroExtract, since in-place extraction mutates/truncates/punches holes in source archives.
 4. **Headless CLI Isolation**:
    - Keep `dependencies = []` in `pyproject.toml`. Never import `zeroextract.cli.gui` or `PySide6` on `import zeroextract.cli.main`.
+5. **macOS paths and flushing**:
+   - Use `zeroextract/safety/paths.py` for collision checks. It treats case variants and canonically equivalent Unicode spellings as aliases on macOS, including on case-sensitive volumes.
+   - See the [transaction journal](../objects/filesystem-safety/transaction-journal.md) for file flushes that must complete before reclamation.

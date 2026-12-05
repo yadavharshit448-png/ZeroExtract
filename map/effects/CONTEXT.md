@@ -11,6 +11,7 @@ Open only the cards listed for the area you are modifying, plus check external c
 | Single ZIP extraction or `--recover` | [zip-reverse.md](../objects/extraction/zip-reverse.md), [reverse-truncator.md](../objects/filesystem-safety/reverse-truncator.md) | Does not affect `rar_store.py` |
 | Compressed RAR4/RAR5 or 7z external decoding | [external-decoders.md](../objects/extraction/external-decoders.md), [preflight-report.md](../objects/extraction/preflight-report.md) | Retains source archive; requires `UnRAR` / `7z` |
 | Multipart RAR4 Store or Split ZIP cleanup | [rar-store.md](../objects/extraction/rar-store.md), [multi-volume.md](../objects/extraction/multi-volume.md), [sparse-puncher.md](../objects/filesystem-safety/sparse-puncher.md) | Requires `os.fsync` + `unlink_intent` before deletion |
+| macOS filesystem support or CI | [cross-platform.md](../_shared/cross-platform.md), [sparse-puncher.md](../objects/filesystem-safety/sparse-puncher.md), [transaction-journal.md](../objects/filesystem-safety/transaction-journal.md) | Keep capability checks on disposable files |
 | Release version, `README.md` tag snippet, or `docs/` | [release-bump-and-verify.md](../processes/release-bump-and-verify.md), [release-rules.md](../_shared/release-rules.md) | `scripts/release.py` checks exact strings in `README.md` & `docs/index.html` |
 
 ## External Consumers (Pointing Into the Tree)
@@ -18,4 +19,4 @@ Open only the cards listed for the area you are modifying, plus check external c
 - **PyInstaller spec (`zeroextract.spec`)**: Bundles `run_zeroextract.py` into `dist/zeroextract.exe` and `dist/zeroextract-explorer.exe`.
 - **Windows Registry (`install_context_menu.bat`)**: Registers `%LOCALAPPDATA%\Programs\ZeroExtract\zeroextract-explorer.exe --explorer <action> "%1"`.
 - **GitHub Pages (`docs/index.html`, `docs/app.js`)**: Deep-links to `README.md#corruption--crash-safeguards` and `README.md#option-2-install-from-source-python-39` and reads GitHub Releases API for `zeroextract.exe` + SHA-256.
-- **GitHub Actions (`.github/workflows/release.yml`)**: Calls `scripts/release.py` and runs unit/GUI/E2E tests across Windows & Ubuntu.
+- **GitHub Actions (`.github/workflows/release.yml`)**: Calls `scripts/release.py` and runs the [cross-platform CI matrix](../_shared/cross-platform.md).
