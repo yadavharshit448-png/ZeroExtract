@@ -26,6 +26,10 @@ class PathTraversalError(SafetyError):
     """Raised when an archive member attempts directory traversal (Zip Slip)."""
 
 
+class JournalError(CorruptionError, ValueError):
+    """Raised when a resume journal is unreadable, malformed, or incompatible."""
+
+
 class CorruptionGuard:
     """Security and corruption safeguard layer."""
 
@@ -144,5 +148,6 @@ __all__ = [
     "ChecksumError",
     "CorruptionError",
     "PathTraversalError",
+    "JournalError",
     "CorruptionGuard",
 ]

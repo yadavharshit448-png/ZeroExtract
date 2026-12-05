@@ -15,12 +15,12 @@ from pathlib import Path
 import struct
 import sys
 import threading
-from typing import Any, BinaryIO, Callable, Optional
+from typing import Any, BinaryIO, Callable, Mapping, Optional
 import zlib
 
 from zeroextract.fs.sparse import SparseError, SparsePuncher
 from zeroextract.fs.truncator import ReverseTruncator, TruncateError
-from zeroextract.safety.journal import durable_replace, sync_parent
+from zeroextract.safety.journal import TransactionJournal, durable_replace, sync_parent
 
 logger = logging.getLogger(__name__)
 
@@ -116,6 +116,97 @@ def _sanitize_path(filename: str, output_dir: Path) -> Path:
     return target
 
 
+def _norm_path_key(path: Path) -> str:
+    """Returns a case-normalized path key for collision detection."""
+    text = str(path.resolve() if path.exists() else path.absolute())
+    return os.path.normcase(text) if os.name == "nt" else text
+
+
+def verify_extracted_output(
+    target: Path,
+    expected_size: int,
+    expected_crc32: int,
+    *,
+    is_dir: bool = False,
+    check_crc: bool = True,
+) -> bool:
+    """Verifies that an existing output path matches expected type, size, and CRC32."""
+    if target.is_symlink():
+        return False
+    if is_dir:
+        return target.exists() and target.is_dir()
+    if not target.exists() or not target.is_file():
+        return False
+    try:
+        st = target.stat()
+    except OSError:
+        return False
+    if st.st_nlink != 1 or st.st_size != expected_size:
+        return False
+    if not check_crc:
+        return True
+    running_crc = 0
+    try:
+        with open(target, "rb") as fh:
+            while chunk := fh.read(1024 * 1024):
+                running_crc = zlib.crc32(chunk, running_crc)
+    except OSError:
+        return False
+    return (running_crc & 0xFFFFFFFF) == (expected_crc32 & 0xFFFFFFFF)
+
+
+def entry_has_intact_payload(arch_file: BinaryIO, entry: ZipEntry, archive_size: int) -> bool:
+    """Checks whether a ZIP entry's LFH and compressed payload still exist intact in the archive."""
+    if entry.local_header_offset < 0 or entry.local_header_offset + 30 > archive_size:
+        return False
+    try:
+        arch_file.seek(entry.local_header_offset)
+        lfh_buf = _read_exact(arch_file, 30)
+        if len(lfh_buf) < 30 or not lfh_buf.startswith(SIG_LFH):
+            return False
+        lfh = struct.unpack(STRUCT_LFH, lfh_buf)
+        data_offset = entry.local_header_offset + 30 + lfh[9] + lfh[10]
+        return data_offset + entry.compressed_size <= archive_size
+    except OSError:
+        return False
+
+
+def validate_zip_output_collisions(
+    entries: list[ZipEntry],
+    out_root: Path,
+    *,
+    archive_path: str | os.PathLike | None = None,
+    journal_path: str | os.PathLike | None = None,
+) -> None:
+    """Rejects duplicate destination targets, staging collisions, and parent-file conflicts."""
+    seen_paths: set[str] = set()
+    if archive_path is not None:
+        seen_paths.add(_norm_path_key(Path(archive_path)))
+    if journal_path is not None:
+        seen_paths.add(_norm_path_key(Path(journal_path)))
+
+    file_dests: set[Path] = set()
+    resolved_dests: list[Path] = []
+    for entry in entries:
+        dest = _sanitize_path(entry.filename, out_root)
+        dkey = _norm_path_key(dest)
+        if dkey in seen_paths:
+            raise FileExistsError(f"Output collision: {dest}")
+        seen_paths.add(dkey)
+        resolved_dests.append(dest)
+        if not entry.is_dir:
+            file_dests.add(dest)
+            stage = dest.with_name(dest.name + ".unpack_part")
+            skey = _norm_path_key(stage)
+            if skey in seen_paths:
+                raise FileExistsError(f"Output collision: {stage}")
+            seen_paths.add(skey)
+
+    for entry, dest in zip(entries, resolved_dests):
+        if any(parent in file_dests for parent in dest.parents):
+            raise FileExistsError(f"Output path collides with parent file: {entry.filename}")
+
+
 def _read_exact(f: BinaryIO, length: int) -> bytes:
     """Reads up to length bytes cleanly across buffered or unbuffered FileIO streams."""
     buf = f.read(length)
@@ -172,7 +263,7 @@ class ZipReverseExtractor:
         puncher: SparsePuncher | None = None,
         chunk_size: int = DEFAULT_CHUNK_SIZE,
         entries: list[ZipEntry] | None = None,
-        enable_intra_entry_sparse: bool = True,
+        enable_intra_entry_sparse: bool = False,
         sparse_punch_threshold: int = DEFAULT_SPARSE_THRESHOLD,
         password: str | None = None,
     ) -> None:
@@ -692,7 +783,6 @@ class ZipReverseExtractor:
             running_crc = 0
             bytes_written = 0
             remaining_comp = entry.compressed_size
-            stream_pos = data_offset
 
             decrypter: _ZipCryptoDecrypter | None = None
             if is_encrypted:
@@ -704,21 +794,9 @@ class ZipReverseExtractor:
                 decrypter = _ZipCryptoDecrypter(self.password.encode("utf-8"))
                 enc_hdr = decrypter.decrypt(_read_exact(f, 12))
                 remaining_comp -= 12
-                stream_pos += 12
                 check_byte = (entry.mod_time >> 8) & 0xFF if (entry.flag_bits & 0x08) else (entry.crc32 >> 24) & 0xFF
                 if enc_hdr[11] != check_byte:
                     raise ZipFormatError(f"Incorrect password for entry '{entry.filename}'.")
-
-            cluster_size = self.SPARSE_CLUSTER_SIZE
-            last_punched_end = ((data_offset + cluster_size - 1) // cluster_size) * cluster_size
-            punch_batch = ((max(self.chunk_size, 2 * 1024 * 1024) + cluster_size - 1) // cluster_size) * cluster_size
-            sparse_active = enable_sparse and entry.compressed_size >= cluster_size
-            if sparse_active:
-                try:
-                    self.puncher.mark_as_sparse(f)
-                except (SparseError, OSError) as exc:
-                    logger.debug("Sparse mark disabled for '%s': %s", entry.filename, exc)
-                    sparse_active = False
 
             # Windows long path handling
             target_str = str(temp_target)
@@ -736,7 +814,6 @@ class ZipReverseExtractor:
                             f"Unexpected EOF reading compressed stream for '{entry.filename}'"
                         )
                     remaining_comp -= len(chunk)
-                    stream_pos += len(chunk)
 
                     if decrypter is not None:
                         chunk = decrypter.decrypt(chunk)
@@ -757,19 +834,6 @@ class ZipReverseExtractor:
                         bytes_written += len(out_chunk)
                         if on_bytes_progress is not None:
                             on_bytes_progress(len(out_chunk), entry.filename)
-
-                    if sparse_active:
-                        aligned_end = (stream_pos // cluster_size) * cluster_size
-                        pending_len = aligned_end - last_punched_end
-                        if pending_len >= punch_batch or (remaining_comp == 0 and pending_len > 0):
-                            try:
-                                punched = self.puncher.punch_hole(f, last_punched_end, pending_len, cluster_size=cluster_size)
-                                last_punched_end = aligned_end
-                                if punched > 0 and on_space_saved is not None:
-                                    on_space_saved(punched)
-                            except (SparseError, OSError) as exc:
-                                logger.warning("Intra-entry sparse punch failed for '%s': %s", entry.filename, exc)
-                                sparse_active = False
 
                 if decompressor is not None:
                     try:
@@ -869,7 +933,8 @@ class ZipReverseExtractor:
         on_bytes_progress: Optional[Callable[[int, str], None]] = None,
         cancel_event: Optional[threading.Event] = None,
         on_space_saved: Optional[Callable[[int], None]] = None,
-        completed_members: Optional[set[str]] = None,
+        completed_members: Optional[set[str] | Mapping[str, Any]] = None,
+        on_entry_extracted: Optional[Callable[[ZipEntry], None]] = None,
     ) -> list[str]:
         """Extracts entries strictly tail-to-head and truncates archive in lockstep."""
         path = self.archive_path
@@ -880,44 +945,79 @@ class ZipReverseExtractor:
             entries = self._entries
         else:
             entries = self.scan_central_directory()
+
+        out_root = Path(output_dir).resolve()
+        validate_zip_output_collisions(entries, out_root, archive_path=path)
+
         extracted_paths: list[str] = []
         cumulative_freed = 0
         total_count = len(entries)
 
-        sparse_supported = False
-        if self.enable_intra_entry_sparse:
-            try:
-                sparse_supported = self.puncher.is_sparse_supported(path)
-            except Exception:
-                sparse_supported = False
+        completed_map: dict[str, dict[str, Any]] = (
+            TransactionJournal.resolve_completed_entries(completed_members, entries)
+            if completed_members
+            else {}
+        )
+        verified_completed: set[str] = set()
 
         with open(path, "r+b", buffering=0) as arch_file:
+            arch_file.seek(0, io.SEEK_END)
+            curr_size = arch_file.tell()
+
+            for entry in entries:
+                rec_id = TransactionJournal.entry_record_id(entry.filename, entry.local_header_offset)
+                if rec_id not in completed_map:
+                    continue
+                target = _sanitize_path(entry.filename, out_root)
+                meta = completed_map[rec_id]
+                has_meta = (
+                    isinstance(meta, dict)
+                    and "uncompressed_size" in meta
+                    and not (
+                        meta.get("uncompressed_size", 0) == 0
+                        and meta.get("crc32", 0) == 0
+                        and entry.uncompressed_size > 0
+                    )
+                )
+                exp_size = int(meta["uncompressed_size"]) if has_meta else entry.uncompressed_size
+                exp_crc = int(meta.get("crc32", entry.crc32)) if has_meta else entry.crc32
+
+                if has_meta and (exp_size != entry.uncompressed_size or (exp_crc & 0xFFFFFFFF) != (entry.crc32 & 0xFFFFFFFF)):
+                    raise CorruptArchiveError(
+                        f"Journal completion metadata mismatch for '{entry.filename}'."
+                    )
+
+                if verify_extracted_output(target, exp_size, exp_crc, is_dir=entry.is_dir):
+                    verified_completed.add(rec_id)
+                elif entry_has_intact_payload(arch_file, entry, curr_size):
+                    # Output missing or stale while archive still holds the member intact: re-extract cleanly.
+                    continue
+                else:
+                    raise CorruptArchiveError(
+                        f"Cannot resume '{Path(path).name}': previously completed output '{entry.filename}' "
+                        f"is missing or modified at '{target}' and is no longer present in the archive."
+                    )
+
             for idx, entry in enumerate(entries):
                 if cancel_event is not None and cancel_event.is_set():
                     raise InterruptedError("Extraction cancelled by user.")
-                target = _sanitize_path(entry.filename, Path(output_dir))
-                if completed_members and entry.filename in completed_members:
-                    # Previously extracted and truncated in an earlier run; do not re-read from archive
-                    if target.exists():
-                        extracted_paths.append(str(target))
-                elif target.exists() and not entry.is_dir and target.stat().st_size == entry.uncompressed_size:
+                target = _sanitize_path(entry.filename, out_root)
+                rec_id = TransactionJournal.entry_record_id(entry.filename, entry.local_header_offset)
+                if rec_id in verified_completed:
                     extracted_paths.append(str(target))
-                    if on_bytes_progress is not None and entry.uncompressed_size > 0:
-                        on_bytes_progress(entry.uncompressed_size, entry.filename)
-                    if on_member_extracted is not None:
-                        on_member_extracted(entry.filename)
                 else:
-                    use_sparse = sparse_supported and (entry.compressed_size >= self.sparse_punch_threshold)
                     dest_path = self.extract_entry(
                         entry,
-                        output_dir,
+                        out_root,
                         archive_file=arch_file,
-                        enable_sparse=use_sparse,
+                        enable_sparse=False,
                         on_bytes_progress=on_bytes_progress,
                         cancel_event=cancel_event,
                         on_space_saved=on_space_saved,
                     )
                     extracted_paths.append(dest_path)
+                    if on_entry_extracted is not None:
+                        on_entry_extracted(entry)
                     if on_member_extracted is not None:
                         on_member_extracted(entry.filename)
 
@@ -946,7 +1046,8 @@ class ZipReverseExtractor:
         on_bytes_progress: Optional[Callable[[int, str], None]] = None,
         cancel_event: Optional[threading.Event] = None,
         on_space_saved: Optional[Callable[[int], None]] = None,
-        completed_members: Optional[set[str]] = None,
+        completed_members: Optional[set[str] | Mapping[str, Any]] = None,
+        on_entry_extracted: Optional[Callable[[ZipEntry], None]] = None,
     ) -> list[str]:
         """Convenience method for extraction with optional archive_path override."""
         if archive_path is not None:
@@ -961,4 +1062,5 @@ class ZipReverseExtractor:
             cancel_event=cancel_event,
             on_space_saved=on_space_saved,
             completed_members=completed_members,
+            on_entry_extracted=on_entry_extracted,
         )

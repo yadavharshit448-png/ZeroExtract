@@ -9,9 +9,14 @@ import struct
 import subprocess
 import sys
 import threading
-from typing import Callable, Dict, List, NamedTuple, Optional
+from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional
 
-from zeroextract.formats.external import extract_to_file
+from zeroextract.formats.external import (
+    check_verified_completed,
+    compute_file_crc32,
+    extract_to_file,
+    validate_external_targets,
+)
 from zeroextract.formats.rar_store import target_for
 from zeroextract.fs.sparse import SparsePuncher
 from zeroextract.safety.exceptions import CorruptionError
@@ -171,23 +176,26 @@ class SevenZSparseExtractor:
         on_space_saved: Optional[Callable[[int], None]] = None,
         cancel_event: Optional[threading.Event] = None,
         on_member_extracted: Optional[Callable[[str], None]] = None,
+        completed_members: Optional[Mapping[str, Any] | set[str]] = None,
+        on_member_committed: Optional[Callable[[str, int, int], None]] = None,
     ) -> int:
-        """Extracts all files and punches sparse holes into completed pack blocks.
+        """Extracts all files via external 7z decoder with source retention and verified resume.
 
         Args:
             output_dir: Destination directory.
             progress_cb: Callback (filename, bytes_extracted, total_unpacked, total_packed).
-            enable_sparse_punch: Whether to punch sparse holes in the source archive.
+            enable_sparse_punch: Unused (retained for API compatibility; source is retained).
             password: Optional archive password.
-            on_space_saved: Callback invoked with delta bytes punched/freed.
+            on_space_saved: Unused (retained for API compatibility).
             cancel_event: Optional threading.Event to safely abort extraction.
             on_member_extracted: Callback invoked with each completed member name.
+            completed_members: Optional previously committed member map or name set for resume.
+            on_member_committed: Callback invoked with (name, size, crc32) after durable commit.
 
         Returns:
-            Number of files extracted.
+            Number of files extracted (including verified skipped files on resume).
         """
         out_dir = Path(output_dir).resolve()
-        out_dir.mkdir(parents=True, exist_ok=True)
 
         entries = self.get_entries(password=password)
         file_entries = [e for e in entries if not e.is_dir]
@@ -196,22 +204,54 @@ class SevenZSparseExtractor:
 
         if not entries or any(e.size < 0 for e in file_entries):
             raise ValueError("Cannot establish unpacked size for external 7z decoder")
-        if shutil.disk_usage(out_dir).free < total_unpacked:
-            raise OSError(28, f"External 7z decoding needs {total_unpacked} output bytes")
+
+        validate_external_targets(entries, out_dir, target_for)
+
+        verified_skip: set[str] = set()
+        remaining_unpacked = 0
+        for entry in entries:
+            dest = target_for(out_dir, entry.name)
+            if check_verified_completed(
+                entry.name,
+                dest,
+                entry.size,
+                completed_members,
+                is_dir=entry.is_dir,
+            ):
+                verified_skip.add(entry.name)
+            elif not entry.is_dir:
+                if dest.exists():
+                    raise FileExistsError(dest)
+                remaining_unpacked += entry.size
+
+        out_dir.mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(out_dir).free < remaining_unpacked:
+            raise OSError(28, f"External 7z decoding needs {remaining_unpacked} output bytes")
 
         pwd_arg = f"-p{password}" if password is not None else "-p"
         done = 0
         for entry in entries:
+            if cancel_event is not None and cancel_event.is_set():
+                raise InterruptedError("Extraction cancelled by user.")
             dest = target_for(out_dir, entry.name)
             if entry.is_dir:
                 dest.mkdir(parents=True, exist_ok=True)
                 continue
+            if entry.name in verified_skip:
+                done += entry.size
+                if progress_cb:
+                    progress_cb(entry.name, done, total_unpacked, total_packed)
+                continue
             cmd = [self.sevenz_bin, "x", "-so", "-spd", pwd_arg, "--",
                    str(self.archive_path), entry.name]
-            extract_to_file(cmd, dest, entry.size, cancel_event)
+            crc_val = extract_to_file(cmd, dest, entry.size, cancel_event)
+            if crc_val is None and dest.exists():
+                crc_val = compute_file_crc32(dest)
             done += entry.size
             if progress_cb:
                 progress_cb(entry.name, done, total_unpacked, total_packed)
+            if on_member_committed:
+                on_member_committed(entry.name, entry.size, int(crc_val or 0))
             if on_member_extracted:
                 on_member_extracted(entry.name)
         return len(file_entries)

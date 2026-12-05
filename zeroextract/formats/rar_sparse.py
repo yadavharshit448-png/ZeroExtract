@@ -9,10 +9,15 @@ import struct
 import subprocess
 import sys
 import threading
-from typing import BinaryIO, Callable, Dict, Generator, List, NamedTuple, Optional, Sequence, Tuple
+from typing import Any, BinaryIO, Callable, Dict, Generator, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 import zlib
 
-from zeroextract.formats.external import extract_to_file
+from zeroextract.formats.external import (
+    check_verified_completed,
+    compute_file_crc32,
+    extract_to_file,
+    validate_external_targets,
+)
 from zeroextract.formats import rar_store
 from zeroextract.fs.sparse import SparsePuncher
 from zeroextract.fs.volume_cleaner import VolumeCleaner
@@ -301,23 +306,11 @@ class RarSparseExtractor:
         cancel_event: Optional[threading.Event] = None,
         on_member_extracted: Optional[Callable[[str], None]] = None,
         on_volume_done: Optional[Callable[[str, int], None]] = None,
+        completed_members: Optional[Mapping[str, Any] | set[str]] = None,
+        on_member_committed: Optional[Callable[[str, int, int], None]] = None,
     ) -> int:
-        """Extracts all files member-by-member and punches sparse holes in lockstep.
-
-        For multi-volume RAR archives, mid-extraction sparse hole-punching is disabled
-        so UnRAR can safely read solid/split streams across volumes, and all discovered
-        volumes are unlinked after extraction completes.
-
-        Args:
-            output_dir: Directory where extracted files will be placed.
-            progress_cb: Callback (filename, bytes_extracted, total_unpacked, total_packed).
-            enable_sparse_punch: Whether to deallocate source archive sectors.
-
-        Returns:
-            Total number of files extracted.
-        """
+        """Extracts all files via external decoder with source retention and verified resume."""
         out_dir = Path(output_dir).resolve()
-        out_dir.mkdir(parents=True, exist_ok=True)
 
         if self.is_multi_volume and password is None and enable_sparse_punch:
             try:
@@ -332,33 +325,65 @@ class RarSparseExtractor:
         entries = self.get_entries(password=password)
         total_unpacked = sum(e.unpacked_size for e in entries)
         total_packed = sum(e.packed_size for e in entries)
-        bytes_done = 0
-        files_extracted = 0
 
         if not entries or any(e.unpacked_size < 0 for e in entries):
             raise ValueError("Cannot establish unpacked size for external RAR decoder")
-        if shutil.disk_usage(out_dir).free < total_unpacked:
-            raise OSError(28, f"External RAR decoding needs {total_unpacked} output bytes")
+
+        validate_external_targets(entries, out_dir, rar_store.target_for)
+
+        verified_skip: set[str] = set()
+        remaining_unpacked = 0
+        for entry in entries:
+            target = rar_store.target_for(out_dir, entry.name)
+            if check_verified_completed(
+                entry.name,
+                target,
+                entry.unpacked_size,
+                completed_members,
+                is_dir=entry.is_dir,
+            ):
+                verified_skip.add(entry.name)
+            elif not entry.is_dir:
+                if target.exists():
+                    raise FileExistsError(target)
+                remaining_unpacked += entry.unpacked_size
+
+        out_dir.mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(out_dir).free < remaining_unpacked:
+            raise OSError(28, f"External RAR decoding needs {remaining_unpacked} output bytes")
 
         pwd_flag = f"-p{password}" if password is not None else "-p-"
+        bytes_done = 0
+        files_extracted = 0
 
         for entry in entries:
             if cancel_event is not None and cancel_event.is_set():
                 raise InterruptedError("Extraction cancelled by user.")
 
+            target = rar_store.target_for(out_dir, entry.name)
             if entry.is_dir:
-                rar_store.target_for(out_dir, entry.name).mkdir(parents=True, exist_ok=True)
+                target.mkdir(parents=True, exist_ok=True)
                 continue
 
-            target = rar_store.target_for(out_dir, entry.name)
+            if entry.name in verified_skip:
+                bytes_done += entry.unpacked_size
+                files_extracted += 1
+                if progress_cb:
+                    progress_cb(entry.name, bytes_done, total_unpacked, total_packed)
+                continue
+
             cmd = [self.unrar_bin, "p", "-inul", pwd_flag, "--", str(self.archive_path), entry.name]
-            extract_to_file(cmd, target, entry.unpacked_size, cancel_event)
+            crc_val = extract_to_file(cmd, target, entry.unpacked_size, cancel_event)
+            if crc_val is None and target.exists():
+                crc_val = compute_file_crc32(target)
 
             bytes_done += entry.unpacked_size
             files_extracted += 1
 
             if progress_cb:
                 progress_cb(entry.name, bytes_done, total_unpacked, total_packed)
+            if on_member_committed:
+                on_member_committed(entry.name, entry.unpacked_size, int(crc_val or 0))
             if on_member_extracted:
                 on_member_extracted(entry.name)
 

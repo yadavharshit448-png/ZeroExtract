@@ -14,7 +14,9 @@ from pathlib import Path
 import stat
 import sys
 import time
-from typing import Any
+from typing import Any, Sequence
+
+from zeroextract.safety.exceptions import JournalError
 
 
 def sync_parent(path: Path | str) -> None:
@@ -163,45 +165,179 @@ class TransactionJournal:
         """String path to the journal file on disk."""
         return str(self._journal_p)
 
+    @classmethod
+    def validate_journal_data(cls, data: Any, *, source: str | os.PathLike | None = None) -> dict[str, Any]:
+        """Validates parsed journal JSON structure and schema version without mutating disk."""
+        src_note = f" '{source}'" if source is not None else ""
+        if not isinstance(data, dict):
+            raise JournalError(
+                f"Resume journal{src_note} has invalid top-level format (expected JSON object)."
+            )
+
+        schema_ver = data.get("schema_version", 1)
+        if isinstance(schema_ver, bool) or not isinstance(schema_ver, int):
+            raise JournalError(
+                f"Resume journal{src_note} has invalid schema_version: {schema_ver!r}."
+            )
+        if schema_ver < 1 or schema_ver > cls.CURRENT_SCHEMA_VERSION:
+            raise JournalError(
+                f"Unsupported journal schema version: {schema_ver} "
+                f"(max supported: {cls.CURRENT_SCHEMA_VERSION})"
+            )
+
+        arch_val = data.get("archive_path")
+        if arch_val is not None and not isinstance(arch_val, str):
+            raise JournalError(f"Resume journal{src_note} has invalid 'archive_path' field.")
+
+        raw_completed = data.get("completed_members", {})
+        normalized_completed: dict[str, dict[str, Any]] = {}
+        if isinstance(raw_completed, dict):
+            for k, v in raw_completed.items():
+                if not isinstance(k, str) or not isinstance(v, dict):
+                    raise JournalError(
+                        f"Resume journal{src_note} has invalid 'completed_members' entry for {k!r}."
+                    )
+                normalized_completed[k] = dict(v)
+        elif isinstance(raw_completed, list):
+            for item in raw_completed:
+                if not isinstance(item, str):
+                    raise JournalError(
+                        f"Resume journal{src_note} has non-string item in legacy 'completed_members' list."
+                    )
+                normalized_completed[item] = {}
+        else:
+            raise JournalError(
+                f"Resume journal{src_note} has invalid 'completed_members' structure."
+            )
+
+        for list_key in ("unlinked_volumes", "unlink_intent"):
+            raw_list = data.get(list_key, [])
+            if not isinstance(raw_list, list) or not all(isinstance(x, str) for x in raw_list):
+                raise JournalError(
+                    f"Resume journal{src_note} has invalid '{list_key}' field."
+                )
+
+        chunk_prog = data.get("chunk_progress", {})
+        if not isinstance(chunk_prog, dict) or not all(
+            isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool)
+            for k, v in chunk_prog.items()
+        ):
+            raise JournalError(
+                f"Resume journal{src_note} has invalid 'chunk_progress' field."
+            )
+
+        planned = data.get("planned_entries", [])
+        if not isinstance(planned, list) or not all(isinstance(x, dict) for x in planned):
+            raise JournalError(
+                f"Resume journal{src_note} has invalid 'planned_entries' field."
+            )
+
+        validated = dict(data)
+        validated["schema_version"] = schema_ver
+        validated["completed_members"] = normalized_completed
+        validated.setdefault("unlinked_volumes", [])
+        validated.setdefault("unlink_intent", [])
+        validated.setdefault("chunk_progress", {})
+        validated.setdefault("planned_entries", [])
+        return validated
+
+    @classmethod
+    def validate_existing_file(cls, path: str | os.PathLike) -> dict[str, Any]:
+        """Reads and validates an existing journal file without modifying it on disk."""
+        j_path = Path(path)
+        try:
+            raw_text = j_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise JournalError(
+                f"Resume journal '{j_path}' cannot be read ({exc}); keeping it intact on disk."
+            ) from exc
+
+        try:
+            data = json.loads(raw_text)
+        except json.JSONDecodeError as exc:
+            raise JournalError(
+                f"Resume journal '{j_path}' contains malformed JSON ({exc}); keeping it intact on disk."
+            ) from exc
+
+        return cls.validate_journal_data(data, source=j_path)
+
+    @staticmethod
+    def entry_record_id(filename: str, local_header_offset: int) -> str:
+        """Returns a stable per-record identity for a ZIP entry."""
+        return f"{int(local_header_offset)}:{filename}"
+
+    @classmethod
+    def resolve_completed_entries(
+        cls,
+        raw_completed: dict[str, dict[str, Any]] | list[str] | set[str],
+        entries: Sequence[Any],
+    ) -> dict[str, dict[str, Any]]:
+        """Resolves recorded completions against archive entries using record identity.
+
+        Legacy name-only entries are migrated only when the filename matches a single
+        unambiguous entry in ``entries``.
+        """
+        if isinstance(raw_completed, dict):
+            comp_map: dict[str, dict[str, Any]] = {
+                str(k): (dict(v) if isinstance(v, dict) else {})
+                for k, v in raw_completed.items()
+            }
+        else:
+            comp_map = {str(name): {} for name in raw_completed}
+
+        def _fname(e: Any) -> str:
+            return e["filename"] if isinstance(e, dict) else str(getattr(e, "filename", getattr(e, "name", "")))
+
+        def _offset(e: Any) -> int | None:
+            if isinstance(e, dict):
+                return e.get("local_header_offset")
+            return getattr(e, "local_header_offset", None)
+
+        by_name: dict[str, list[Any]] = {}
+        record_keys: set[str] = set()
+        for e in entries:
+            fn = _fname(e)
+            by_name.setdefault(fn, []).append(e)
+            off = _offset(e)
+            if off is not None:
+                record_keys.add(cls.entry_record_id(fn, off))
+
+        resolved: dict[str, dict[str, Any]] = {}
+        for key, meta in comp_map.items():
+            if key in record_keys:
+                resolved[key] = meta
+                continue
+
+            # Legacy or name-only entry: migrate only when match is unambiguous.
+            target_name = meta.get("filename") if isinstance(meta.get("filename"), str) else key
+            matches = by_name.get(target_name, [])
+            if len(matches) == 1:
+                m = matches[0]
+                off = _offset(m)
+                rec_key = cls.entry_record_id(target_name, off) if off is not None else target_name
+                resolved[rec_key] = meta
+            elif len(matches) > 1:
+                raise JournalError(
+                    f"Ambiguous legacy journal completion entry '{target_name}' matches {len(matches)} archive records."
+                )
+
+        return resolved
+
     def _load_or_create_internal(self) -> dict[str, Any]:
         """Loads state from disk if present, or initializes a new journal."""
         if self._journal_p.exists():
-            self._clear_readonly(self._journal_p)
             try:
-                raw_text = self._journal_p.read_text(encoding="utf-8")
-                data = json.loads(raw_text)
-
-                schema_ver = data.get("schema_version", 1)
-                if schema_ver > self.CURRENT_SCHEMA_VERSION:
-                    raise ValueError(
-                        f"Unsupported journal schema version: {schema_ver} "
-                        f"(max supported: {self.CURRENT_SCHEMA_VERSION})"
-                    )
-
-                raw_completed = data.get("completed_members", {})
-                if isinstance(raw_completed, dict):
-                    self._completed_members = raw_completed
-                elif isinstance(raw_completed, list):
-                    # List format fallback
-                    self._completed_members = {name: {} for name in raw_completed}
-                else:
-                    self._completed_members = {}
-
-                self._unlinked_volumes = set(data.get("unlinked_volumes", []))
-                self._unlink_intent = set(data.get("unlink_intent", []))
-                self._chunk_progress = data.get("chunk_progress", {})
-                self._planned_entries = data.get("planned_entries", [])
-                return JournalState(data)
-
-            except json.JSONDecodeError:
-                # Corrupted or truncated journal recovered cleanly
-                self._completed_members = {}
-                self._unlinked_volumes = set()
-                self._unlink_intent = set()
-                self._chunk_progress = {}
-                self._planned_entries = []
-                self._flush()
-                return JournalState(self._build_state_dict())
+                data = self.validate_existing_file(self._journal_p)
+            except Exception:
+                # Never overwrite an unreadable or incompatible journal during GC (__del__).
+                self._is_open = False
+                raise
+            self._completed_members = dict(data["completed_members"])
+            self._unlinked_volumes = set(data["unlinked_volumes"])
+            self._unlink_intent = set(data["unlink_intent"])
+            self._chunk_progress = dict(data["chunk_progress"])
+            self._planned_entries = list(data["planned_entries"])
+            return JournalState(data)
 
         # New journal file initialization
         state = self._build_state_dict()
@@ -239,6 +375,9 @@ class TransactionJournal:
         uncompressed_size: int = 0,
         crc32: int = 0,
         flush: bool = False,
+        *,
+        record_id: str | None = None,
+        local_header_offset: int | None = None,
     ) -> None:
         """Records a successfully extracted and verified archive member.
 
@@ -247,11 +386,19 @@ class TransactionJournal:
             uncompressed_size: Size in bytes of uncompressed file.
             crc32: 32-bit CRC checksum.
             flush: If True, forces an immediate on-disk flush.
+            record_id: Optional stable per-record identity key.
+            local_header_offset: Optional archive byte offset of the record.
         """
-        self._completed_members[member_name] = {
-            "uncompressed_size": uncompressed_size,
-            "crc32": crc32,
+        key = record_id or member_name
+        record: dict[str, Any] = {
+            "uncompressed_size": int(uncompressed_size),
+            "crc32": int(crc32) & 0xFFFFFFFF,
         }
+        if record_id is not None:
+            record["filename"] = member_name
+        if local_header_offset is not None:
+            record["local_header_offset"] = int(local_header_offset)
+        self._completed_members[key] = record
         self._ops_count += 1
         now = time.monotonic()
         if flush or self._ops_count <= 5 or (now - self._last_flush_time >= 0.05):
@@ -260,12 +407,28 @@ class TransactionJournal:
 
     def is_completed(self, member_name: str) -> bool:
         """Checks if a member was already verified and written to disk."""
-        return member_name in self._completed_members
+        if member_name in self._completed_members:
+            return True
+        return any(
+            isinstance(v, dict) and v.get("filename") == member_name
+            for v in self._completed_members.values()
+        )
+
+    @property
+    def completed_members(self) -> dict[str, dict[str, Any]]:
+        """Returns a copy of recorded completed member metadata."""
+        return {k: dict(v) for k, v in self._completed_members.items()}
 
     @property
     def completed_member_names(self) -> set[str]:
         """Returns the set of member names recorded as completed."""
-        return set(self._completed_members.keys())
+        names: set[str] = set()
+        for k, v in self._completed_members.items():
+            if isinstance(v, dict) and isinstance(v.get("filename"), str):
+                names.add(v["filename"])
+            else:
+                names.add(k)
+        return names
 
     def record_unlink_intent(self, volume_name: str, flush: bool = True) -> None:
         """Records intent to unlink an archive volume BEFORE performing the unlink."""
