@@ -72,6 +72,11 @@ def update_version_files(
                 (r"(zeroextract )v\d+\.\d+\.\d+", rf"\g<1>{vtag}", "docs terminal version"),
                 (r"(ZeroExtract )v\d+\.\d+\.\d+", rf"\g<1>{vtag}", "docs copy/footer version"),
                 (r"(<code>zeroextract\.exe</code> · )v\d+\.\d+\.\d+", rf"\g<1>{vtag}", "docs trust-strip version"),
+                (
+                    r"https://github\.com/yadavharshit448-png/ZeroExtract/releases/download/v\d+\.\d+\.\d+/zeroextract\.exe",
+                    f"https://github.com/yadavharshit448-png/ZeroExtract/releases/download/{vtag}/zeroextract.exe",
+                    "docs fallback download URL",
+                ),
             ],
         ),
     ]
@@ -147,6 +152,7 @@ def verify_release_metadata(
         f"zeroextract {vtag}",
         f"ZeroExtract {vtag}",
         f"<code>zeroextract.exe</code> · {vtag}",
+        f"releases/download/{vtag}/zeroextract.exe",
     ):
         if snippet not in docs_text:
             raise ValueError(f"docs/index.html is missing expected release reference: {snippet!r}")

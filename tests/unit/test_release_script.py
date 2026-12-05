@@ -58,6 +58,7 @@ def test_update_version_files_and_exe_metadata(tmp_path: Path) -> None:
     assert "zeroextract v0.2.2" in html
     assert "ZeroExtract v0.2.2" in html
     assert "<code>zeroextract.exe</code> · v0.2.2" in html
+    assert "https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.2.2/zeroextract.exe" in html
 
     fake_exe = root / "zeroextract.exe"
     payload = b"MZ" + (b"\x00" * (2 * 1024 * 1024 + 123))
@@ -146,6 +147,12 @@ def test_workflow_static_validation_d1_d2_d4_t2_t5() -> None:
         assert re.match(r"^[^@]+@[0-9a-f]{40}$", target), f"Unpinned GitHub Action: {target}"
     assert "requirements-release.txt" in wf_text
     assert "--no-isolation" in wf_text
+    assert "pip install --upgrade pip" not in wf_text
+
+    # D3: Static docs fallback asset button must use immutable tagged asset URL matching checksum
+    current_vtag = f"v{release_script.verify_release_metadata(root=REPO_ROOT)}"
+    index_html = (REPO_ROOT / "docs" / "index.html").read_text(encoding="utf-8")
+    assert f'id="download-exe-btn" class="btn btn-light btn-lg" href="https://github.com/yadavharshit448-png/ZeroExtract/releases/download/{current_vtag}/zeroextract.exe"' in index_html
 
     # T2 & T5: Python 3.9, 3.12, 3.13 matrix and required offscreen GUI job
     assert '"3.9"' in wf_text and '"3.12"' in wf_text and '"3.13"' in wf_text
@@ -195,7 +202,7 @@ async function runCase({ fetchImpl, initialCache }) {
   const warpSub = makeElem('Download ZeroExtract v0.2.1 ...');
   const footerSum = makeElem('ZeroExtract v0.2.1 ...');
   const footerLeg = makeElem('ZeroExtract v0.2.1 ...');
-  const dlBtn = makeElem('', { href: 'https://github.com/yadavharshit448-png/ZeroExtract/releases/latest' });
+  const dlBtn = makeElem('', { href: 'https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.2.1/zeroextract.exe' });
   const dlLabel = makeElem('Download zeroextract.exe (45.7 MB)');
   const assetMeta = makeElem('zeroextract.exe · v0.2.1');
   const shaEl = makeElem('4a9d3d961afa2cf673264d86ad4b987ecaaca7399d251d1ce51386504fa2c7d2');
