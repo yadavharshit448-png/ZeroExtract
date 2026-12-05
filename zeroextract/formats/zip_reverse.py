@@ -609,7 +609,7 @@ class ZipReverseExtractor:
                     except UnicodeDecodeError:
                         filename = fn_bytes.decode("cp437", errors="replace")
 
-                _sanitize_path(filename, Path("."))
+                _sanitize_path(filename, Path.cwd())
 
                 if flag_bits & 0x01:
                     raise UnsupportedCompressionError(

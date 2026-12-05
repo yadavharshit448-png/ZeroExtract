@@ -182,17 +182,16 @@ class TestF1SparsePuncherBoundaries(unittest.TestCase):
 
     def test_massive_hole_punch(self) -> None:
         """Punches a massive multi-megabyte sparse hole; checks allocated disk space and content zeroing."""
-        if sys.platform != "win32" or not self.puncher.is_sparse_supported(self.dir_path):
-            self.skipTest("Requires Windows NTFS volume supporting sparse files")
+        if not self.puncher.is_sparse_supported(self.dir_path):
+            self.skipTest("Filesystem does not support sparse files")
 
         large_file = self.dir_path / "massive_sparse.bin"
         chunk_size = 64 * 1024
         total_size = 64 * 1024 * 1024  # 64MB
 
         with open(large_file, "wb") as f:
-            f.write(b"START_HEADER_MARK" + b"\x00" * (chunk_size - 17))
-            f.seek(total_size - chunk_size)
-            f.write(b"END_FOOTER_MARK" + b"\x00" * (chunk_size - 15))
+            for _ in range(total_size // chunk_size):
+                f.write(os.urandom(chunk_size))
 
         self.puncher.mark_as_sparse(large_file)
 
@@ -209,6 +208,7 @@ class TestF1SparsePuncherBoundaries(unittest.TestCase):
 
         alloc_size = get_allocated_file_size(large_file)
         self.assertLess(alloc_size, 10 * 1024 * 1024)
+        self.assertEqual(large_file.stat().st_size, total_size)
 
     def test_hole_punch_at_exact_file_boundary(self) -> None:
         """Punches a hole at exact cluster boundary (second 64KB block of a 128KB file)."""
