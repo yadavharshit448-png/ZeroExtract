@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import ctypes
+from ctypes import wintypes
 from dataclasses import dataclass
 import os
 from pathlib import Path
 import queue
+import re
 import subprocess
 import sys
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
 import zipfile
 
 try:
@@ -45,6 +48,8 @@ except ImportError:  # pragma: no cover - exercised in CLI-only / headless CI
     HAS_PYSIDE6 = False
 
 from zeroextract import __version__
+from zeroextract.app.inspect import ArchiveEntry as _ArchiveItem, inspect_archive
+from zeroextract.app.preflight import PreflightReport, run_preflight
 from zeroextract.cli.ui import TerminalUI
 from zeroextract.cli.windows_setup import normalize_windows_path
 from zeroextract.formats import rar_store
@@ -55,11 +60,8 @@ from zeroextract.formats.multi_volume import (
     default_output_dir,
     zip_journal_sidecar,
 )
-from zeroextract.formats.rar_sparse import RarSparseExtractor, is_rar_file
-from zeroextract.formats.sevenz_sparse import SevenZSparseExtractor, is_7z_file
 from zeroextract.fs.headroom import HeadroomMonitor
 from zeroextract.safety.journal import TransactionJournal
-from zeroextract.safety.preverify import PreflightReport, run_preflight
 
 
 def run_gui_preflight(
@@ -84,16 +86,6 @@ def run_gui_preflight(
         recover=recover,
         check_output_collisions=check_output_collisions,
     )
-
-
-@dataclass(slots=True)
-class _ArchiveItem:
-    """Normalized metadata for a single file or directory inside an archive."""
-
-    name: str
-    size: int
-    packed_size: int
-    is_dir: bool
 
 
 def _explorer_set_key(action: str, archive_path_str: str) -> tuple[str, str, str]:
@@ -126,9 +118,132 @@ def _build_pause_status_text(archive_path_str: str) -> str:
     """Builds the GUI status message shown when extraction is paused/cancelled."""
     sidecar_name = TransactionJournal.sidecar_path_for(archive_path_str).name if archive_path_str else "resume file"
     return (
-        f"Paused safely. Archive was modified in-place; "
-        f"do not delete {sidecar_name} next to your archive if you want to continue later."
+        f"The archive may already have been modified in-place. "
+        f"Keep the extracted files, the remaining archive parts, and {sidecar_name} together to resume."
     )
+
+
+_SPLIT_PART_NAMES = (
+    re.compile(r"(?P<base>.+)\.part[0-9]+\.rar", re.IGNORECASE),
+    re.compile(r"(?P<base>.+)\.rar|(?P<legacy>.+)\.r[0-9]{2,}", re.IGNORECASE),
+    re.compile(r"(?P<base>.+)\.zip\.[0-9]+", re.IGNORECASE),
+    re.compile(r"(?P<base>.+)\.zip|(?P<legacy>.+)\.z[0-9]{2,}", re.IGNORECASE),
+    re.compile(r"(?P<base>.+)\.7z\.[0-9]+", re.IGNORECASE),
+    re.compile(r"(?P<base>.+)\.[0-9]{3,}", re.IGNORECASE),
+)
+
+
+def _split_part_family(path: Path) -> tuple[int, str] | None:
+    for family, pattern in enumerate(_SPLIT_PART_NAMES):
+        match = pattern.fullmatch(path.name)
+        if match:
+            base = match.group("base") or match.group("legacy")
+            return family, os.path.normcase(base)
+    return None
+
+
+def _plan_part_moves(archive: Path, selected: list[str]) -> list[tuple[Path, Path]]:
+    """Plan same-drive moves without replacing or copying any archive parts."""
+    archive = archive.resolve()
+    family = _split_part_family(archive)
+    target_drive = archive.parent.stat().st_dev
+    moves = []
+    destinations = set()
+    for raw_path in selected:
+        source = Path(raw_path)
+        if source.is_symlink() or not source.is_file() or source.stat().st_nlink != 1:
+            raise ValueError(f"Choose a regular archive part without links: {source.name}")
+        source = source.resolve()
+        if family is None or _split_part_family(source) != family:
+            raise ValueError(f"{source.name} does not match the naming pattern of {archive.name}.")
+        if source.parent == archive.parent:
+            continue
+        if source.stat().st_dev != target_drive:
+            raise ValueError(f"{source.name} is on another drive. Select parts from the archive's drive.")
+        destination = archive.parent / source.name
+        dest_key = os.path.normcase(destination.name)
+        if destination.exists() or destination.is_symlink() or dest_key in destinations:
+            raise ValueError(f"A file named {source.name} already exists in the archive folder or selection.")
+        moves.append((source, destination))
+        destinations.add(dest_key)
+    return moves
+
+
+def _move_archive_part(source: Path, destination: Path) -> None:
+    if sys.platform == "win32":
+        source.rename(destination)  # Windows rename fails if the destination exists.
+        return
+    # POSIX rename can replace an existing file. Creating the destination link
+    # first keeps the move on the same filesystem and refuses any collision.
+    os.link(source, destination)
+    try:
+        source.unlink()
+    except OSError:
+        destination.unlink()
+        raise
+
+
+def _archive_output_dir(archive: str) -> Path:
+    path = Path(archive)
+    for sidecar, suffix in ((rar_store.sidecar, rar_store.SUFFIX), (zip_journal_sidecar, ZIP_JOURNAL_SUFFIX)):
+        journal = path if path.name.endswith(suffix) else sidecar(path)
+        if journal.is_file():
+            try:
+                return Path(rar_store.load_manifest(journal)["root"])
+            except (KeyError, TypeError, ValueError, OSError):
+                break
+    return default_output_dir(path)
+
+
+def _archive_disk_usage_reader(archive: str) -> Callable[[], int | None]:
+    """Measure the same set of archive parts throughout an extraction."""
+    path = Path(archive).resolve()
+    try:
+        manifest = next((
+            candidate for candidate in (zip_journal_sidecar(path), rar_store.sidecar(path))
+            if candidate.is_file()
+        ), None)
+        if path.name.endswith((ZIP_JOURNAL_SUFFIX, rar_store.SUFFIX)):
+            manifest = path
+        if manifest is not None:
+            parts = [manifest.parent / entry[0] for entry in rar_store.load_manifest(manifest)["volumes"]]
+        else:
+            parts = [Path(part) for part in MultiVolumeStreamer().discover_volumes(path)]
+    except (OSError, ValueError, KeyError, TypeError):
+        return lambda: None
+
+    if sys.platform == "win32":
+        get_size = ctypes.WinDLL("kernel32", use_last_error=True).GetCompressedFileSizeW
+        get_size.argtypes = (wintypes.LPCWSTR, ctypes.POINTER(wintypes.DWORD))
+        get_size.restype = wintypes.DWORD
+
+        def part_usage(part: Path) -> int:
+            high = wintypes.DWORD()
+            ctypes.set_last_error(0)
+            low = get_size(str(part), ctypes.byref(high))
+            if low == 0xFFFFFFFF:
+                error = ctypes.get_last_error()
+                if error in (2, 3):
+                    return 0
+                if error:
+                    raise ctypes.WinError(error)
+            return (high.value << 32) | low
+
+    else:
+        def part_usage(part: Path) -> int:
+            try:
+                info = part.stat()
+            except FileNotFoundError:
+                return 0
+            return info.st_blocks * 512
+
+    def read_usage() -> int | None:
+        try:
+            return sum(part_usage(part) for part in parts)
+        except (OSError, AttributeError):
+            return None
+
+    return read_usage
 
 
 def _format_bytes_human(num_bytes: int) -> str:
@@ -171,6 +286,20 @@ def _parse_drop_paths(raw_data: str) -> list[str]:
 def _friendly_error_message(raw_error: str) -> str:
     """Converts technical extraction errors into plain-English guidance."""
     lower = raw_error.lower()
+    if lower.startswith(("output already exists:", "output collision:")):
+        path = raw_error.split(":", 1)[1].strip()
+        return f"A destination file already exists. Choose a different output folder for this archive.\n\n{path}"
+    if "cannot safely resume" in lower or "previously completed" in lower or "missing or modified" in lower:
+        return (
+            "Some already-extracted files are missing or changed and were already removed from the archive. "
+            "Keep your archive, extracted folder, and progress file together, or restore the missing files from a backup before resuming."
+        )
+    if "journal" in lower or "schema version" in lower or "schema_version" in lower:
+        return (
+            "The resume progress file is damaged or incompatible. ZeroExtract left it untouched on disk — "
+            "keep your archive, extracted folder, and progress file together, or remove/back up the broken "
+            "progress file if you need a fresh start."
+        )
     if "password" in lower or "encrypted" in lower:
         return "This archive is password-protected. Click 'Password' and enter the correct password, then try again."
     if "crc" in lower or "corrupt" in lower or "checksum" in lower:
@@ -199,112 +328,13 @@ def _inspect_archive_entries(
     archive_path_str: str,
     password: str | None = None,
 ) -> tuple[list[_ArchiveItem], list[str]]:
-    """Reads archive member listings without modifying or extracting files.
+    """Reads archive member listings via the shared application inspection layer.
 
     Returns:
         Tuple of (normalized entries, discovered volume paths).
     """
-    arch_path = Path(archive_path_str)
-    store_sc = (
-        arch_path if arch_path.name.endswith(rar_store.SUFFIX) else rar_store.sidecar(arch_path)
-    ).resolve()
-    if store_sc.exists():
-        state = rar_store.load_manifest(store_sc)
-        vols = [str((store_sc.parent / name).resolve()) for name, _ in state.get("volumes", [])]
-        items = [
-            _ArchiveItem(
-                name=m["name"].replace("\\", "/"),
-                size=int(m.get("size", 0)),
-                packed_size=int(m.get("size", 0)),
-                is_dir=bool(m.get("dir", False)),
-            )
-            for m in state.get("members", [])
-        ]
-        return items, vols or [str(arch_path)]
-
-    zip_sc = (
-        arch_path if arch_path.name.endswith(ZIP_JOURNAL_SUFFIX) else zip_journal_sidecar(arch_path)
-    ).resolve()
-    if zip_sc.exists():
-        state = rar_store.load_manifest(zip_sc)
-        vols = [str((zip_sc.parent / entry[0]).resolve()) for entry in state.get("volumes", [])]
-        items = [
-            _ArchiveItem(
-                name=m["filename"].replace("\\", "/"),
-                size=int(m.get("uncompressed_size", 0)),
-                packed_size=int(m.get("compressed_size", 0)),
-                is_dir=bool(m.get("is_dir", False)),
-            )
-            for m in state.get("members", [])
-        ]
-        return items, vols or [str(arch_path)]
-
-    streamer = MultiVolumeStreamer(first_volume_path=str(arch_path))
-    try:
-        volumes = streamer.discover_volumes(str(arch_path))
-    except Exception:
-        volumes = [str(arch_path)]
-
-    items: list[_ArchiveItem] = []
-    first_path = Path(volumes[0]) if len(volumes) > 1 else arch_path
-
-    if is_rar_file(first_path):
-        entries = RarSparseExtractor(
-            first_path,
-            volumes=volumes if len(volumes) > 1 else None,
-        ).get_entries(password=password)
-        for e in entries:
-            items.append(
-                _ArchiveItem(
-                    name=e.name.replace("\\", "/"),
-                    size=e.unpacked_size,
-                    packed_size=e.packed_size,
-                    is_dir=e.is_dir,
-                )
-            )
-        return items, volumes
-
-    if is_7z_file(first_path):
-        entries_7z = SevenZSparseExtractor(first_path).get_entries(password=password)
-        for e in entries_7z:
-            items.append(
-                _ArchiveItem(
-                    name=e.name.replace("\\", "/"),
-                    size=e.size,
-                    packed_size=e.packed_size,
-                    is_dir=e.is_dir,
-                )
-            )
-        return items, volumes
-
-    if len(volumes) > 1:
-        reader = streamer.open_stream(str(arch_path))
-        try:
-            with zipfile.ZipFile(reader, "r") as zf:
-                for info in zf.infolist():
-                    items.append(
-                        _ArchiveItem(
-                            name=info.filename.replace("\\", "/"),
-                            size=info.file_size,
-                            packed_size=info.compress_size,
-                            is_dir=info.is_dir(),
-                        )
-                    )
-        finally:
-            reader.close()
-        return items, volumes
-
-    with zipfile.ZipFile(arch_path, "r") as zf:
-        for info in zf.infolist():
-            items.append(
-                _ArchiveItem(
-                    name=info.filename.replace("\\", "/"),
-                    size=info.file_size,
-                    packed_size=info.compress_size,
-                    is_dir=info.is_dir(),
-                )
-            )
-    return items, volumes
+    inspection = inspect_archive(archive_path_str, password=password)
+    return inspection.entries, inspection.volumes
 
 
 def _build_folder_view(
@@ -402,23 +432,17 @@ def _build_folder_view(
 
 _DARK_THEME = {
     "bg": "#0b1120",
-    "surface": "#111827",
-    "card": "#1e293b",
-    "card_alt": "#162032",
-    "border": "#334155",
-    "text": "#f8fafc",
-    "muted": "#94a3b8",
-    "accent": "#0ea5e9",
-    "accent_hover": "#38bdf8",
-    "accent_text": "#ffffff",
-    "success": "#22c55e",
-    "success_bg": "#052e16",
-    "warning": "#f59e0b",
+    "surface": "#121b2b",
+    "card": "#151f31",
+    "card_alt": "#182438",
+    "border": "#2b3a50",
+    "text": "#f1f5fc",
+    "muted": "#a9b8cc",
+    "accent": "#8cb8ff",
+    "accent_hover": "#afceff",
+    "accent_text": "#10254a",
     "warning_bg": "#2a1d06",
     "warning_border": "#92400e",
-    "danger": "#ef4444",
-    "danger_bg": "#2b0d12",
-    "danger_border": "#991b1b",
     "input_bg": "#0f172a",
     "hover": "#273549",
     "drop_bg": "#0f192d",
@@ -433,17 +457,11 @@ _LIGHT_THEME = {
     "border": "#cbd5e1",
     "text": "#0f172a",
     "muted": "#475569",
-    "accent": "#0284c7",
-    "accent_hover": "#0369a1",
+    "accent": "#255abe",
+    "accent_hover": "#184aab",
     "accent_text": "#ffffff",
-    "success": "#16a34a",
-    "success_bg": "#dcfce7",
-    "warning": "#b45309",
     "warning_bg": "#fef3c7",
     "warning_border": "#f59e0b",
-    "danger": "#dc2626",
-    "danger_bg": "#fee2e2",
-    "danger_border": "#ef4444",
     "input_bg": "#ffffff",
     "hover": "#e2e8f0",
     "drop_bg": "#f8fafc",
@@ -466,6 +484,17 @@ def _build_stylesheet(dark: bool) -> str:
             color: {t['text']};
             font-family: {font};
         }}
+        QMenu, QToolTip {{
+            background-color: {t['surface']};
+            color: {t['text']};
+            border: 1px solid {t['border']};
+        }}
+        QMenu::item {{
+            padding: 7px 18px 7px 26px;
+        }}
+        QMenu::item:selected {{
+            background-color: {t['drop_active']};
+        }}
         QFrame#TopBar, QFrame#FooterBar {{
             background-color: {t['surface']};
             border-bottom: 1px solid {t['border']};
@@ -474,34 +503,35 @@ def _build_stylesheet(dark: bool) -> str:
             border-bottom: none;
             border-top: 1px solid {t['border']};
         }}
-        QFrame#Card, QFrame#MetricCard, QFrame#OutcomeCard {{
+        QFrame#Card, QFrame#OutcomeCard {{
             background-color: {t['card']};
             border: 1px solid {t['border']};
             border-radius: 12px;
         }}
+        QFrame#MetricCard {{
+            background-color: {t['card_alt']};
+            border-radius: 8px;
+        }}
         QFrame#DropZone {{
             background-color: {t['drop_bg']};
-            border: 2px dashed {t['border']};
-            border-radius: 18px;
+            border: 1px dashed {t['border']};
+            border-radius: 12px;
         }}
         QFrame#DropZone[dragActive="true"] {{
             background-color: {t['drop_active']};
-            border: 2px dashed {t['accent']};
+            border: 1px dashed {t['accent']};
         }}
         QFrame#WarningBanner {{
             background-color: {t['warning_bg']};
             border: 1px solid {t['warning_border']};
             border-radius: 10px;
         }}
-        QFrame#ErrorBanner {{
-            background-color: {t['danger_bg']};
-            border: 1px solid {t['danger_border']};
-            border-radius: 10px;
-        }}
-        QFrame#SuccessBanner {{
-            background-color: {t['success_bg']};
-            border: 1px solid {t['success']};
-            border-radius: 10px;
+        QLabel#AppMark {{
+            background-color: {t['accent']};
+            color: {t['accent_text']};
+            border-radius: 8px;
+            font-size: 17px;
+            font-weight: 700;
         }}
         QLabel#AppTitle {{
             font-size: 16px;
@@ -509,7 +539,7 @@ def _build_stylesheet(dark: bool) -> str:
             color: {t['text']};
         }}
         QLabel#HeroTitle {{
-            font-size: 22px;
+            font-size: 34px;
             font-weight: 700;
             color: {t['text']};
         }}
@@ -518,7 +548,7 @@ def _build_stylesheet(dark: bool) -> str:
             color: {t['muted']};
         }}
         QLabel#SectionTitle {{
-            font-size: 15px;
+            font-size: 18px;
             font-weight: 700;
         }}
         QLabel#MutedLabel {{
@@ -529,7 +559,6 @@ def _build_stylesheet(dark: bool) -> str:
             color: {t['muted']};
             font-size: 11px;
             font-weight: 600;
-            text-transform: uppercase;
         }}
         QLabel#MetricValue {{
             color: {t['text']};
@@ -538,11 +567,6 @@ def _build_stylesheet(dark: bool) -> str:
         }}
         QLabel#MetricValueAccent {{
             color: {t['accent']};
-            font-size: 18px;
-            font-weight: 700;
-        }}
-        QLabel#MetricValueSuccess {{
-            color: {t['success']};
             font-size: 18px;
             font-weight: 700;
         }}
@@ -576,12 +600,11 @@ def _build_stylesheet(dark: bool) -> str:
             background-color: {t['hover']};
         }}
         QPushButton:disabled {{
-            opacity: 0.5;
             color: {t['muted']};
         }}
         QPushButton#PrimaryBtn {{
             background-color: {t['accent']};
-            border: none;
+            border: 2px solid transparent;
             color: {t['accent_text']};
             padding: 10px 18px;
             font-size: 13px;
@@ -590,12 +613,15 @@ def _build_stylesheet(dark: bool) -> str:
         QPushButton#PrimaryBtn:hover {{
             background-color: {t['accent_hover']};
         }}
-        QPushButton#DangerBtn {{
-            background-color: {t['danger']};
-            border: none;
-            color: #ffffff;
-            padding: 9px 16px;
-            font-weight: 700;
+        QPushButton:focus, QPushButton#GhostBtn:focus, QTreeWidget:focus {{
+            border-color: {t['accent']};
+        }}
+        QPushButton#PrimaryBtn:focus {{
+            border-color: {t['text']};
+        }}
+        QPushButton#PrimaryBtn:disabled {{
+            background-color: {t['card_alt']};
+            color: {t['muted']};
         }}
         QPushButton#GhostBtn {{
             background-color: transparent;
@@ -678,6 +704,31 @@ def _resolve_icon_path() -> Path | None:
 
 
 if HAS_PYSIDE6:
+    class _ArchiveDrawing(QWidget):
+        """Draw a scalable archive symbol using the current theme."""
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.setFixedSize(124, 108)
+            self.dark = False
+
+        def paintEvent(self, event: QtGui.QPaintEvent) -> None:
+            theme = _DARK_THEME if self.dark else _LIGHT_THEME
+            painter = QtGui.QPainter(self)
+            painter.setRenderHint(QtGui.QPainter.Antialiasing)
+            painter.setPen(QtGui.QPen(QtGui.QColor(theme["border"]), 1.5))
+            painter.setBrush(QtGui.QColor(theme["drop_active"]))
+            painter.drawRoundedRect(QtCore.QRectF(16, 19, 83, 72), 14, 14)
+            painter.setBrush(QtGui.QColor(theme["surface"]))
+            painter.drawRoundedRect(QtCore.QRectF(30, 11, 82, 72), 12, 12)
+            painter.setPen(QtGui.QPen(QtGui.QColor(theme["accent"]), 2.5))
+            painter.drawLine(31, 32, 110, 32)
+            painter.drawLine(70, 34, 70, 58)
+            painter.drawLine(63, 52, 70, 59)
+            painter.drawLine(70, 59, 77, 52)
+            painter.drawLine(57, 67, 83, 67)
+
+
 
     class _WorkerSignals(QtCore.QObject):
         inspect_done = Signal(list, list, str)
@@ -685,7 +736,8 @@ if HAS_PYSIDE6:
         log_msg = Signal(str, str)
         status_msg = Signal(str)
         progress = Signal(float, str, str, str)
-        space_saved = Signal(int)
+        space_saved = Signal(object)
+        archive_started = Signal(str, str, int, int)
         extract_done = Signal(int, str, str, bool, list)
         test_done = Signal(bool, str, str, list, list)
 
@@ -787,8 +839,8 @@ if HAS_PYSIDE6:
         ) -> None:
             super().__init__()
             self.setWindowTitle(f"ZeroExtract v{__version__}")
-            self.resize(960, 680)
-            self.setMinimumSize(760, 540)
+            self.resize(1000, 690)
+            self.setMinimumSize(740, 560)
             self.setAcceptDrops(True)
 
             icon_p = _resolve_icon_path()
@@ -796,7 +848,12 @@ if HAS_PYSIDE6:
                 self.setWindowIcon(QIcon(str(icon_p)))
 
             # State
-            self.dark_mode = True
+            self.settings = QtCore.QSettings("ZeroExtract", "ZeroExtract")
+            self.theme_preference = self.settings.value("appearance", "system", type=str)
+            self.dark_mode = False
+            self.last_extract_here = False
+            self.run_destinations: dict[str, str] = {}
+            self.last_failed_archive = ""
             self.archive_queue: list[str] = []
             self.current_archive = ""
             self.password_value = ""
@@ -804,11 +861,11 @@ if HAS_PYSIDE6:
             self.current_folder = ""
             self.row_kind_map: list[tuple[str, str]] = []
             self.is_extracting = False
+            self.is_checking_archive = False
             self.dialog_open = False
             self.cancel_event = threading.Event()
-            self.peak_saved_bytes = 0
-            self.saved_lock = threading.Lock()
             self.last_output_dir = ""
+            self.active_destination = ""
 
             # Explorer IPC state
             self.explorer_queue = explorer_queue
@@ -820,7 +877,8 @@ if HAS_PYSIDE6:
             self.signals = _WorkerSignals()
             self._connect_signals()
             self._build_ui()
-            self._apply_theme()
+            self._refresh_theme()
+            QApplication.styleHints().colorSchemeChanged.connect(self._refresh_theme)
 
             if initial_archive and initial_archive.strip():
                 self.load_archives([initial_archive], append=False)
@@ -842,6 +900,7 @@ if HAS_PYSIDE6:
             self.signals.status_msg.connect(self._on_status_msg)
             self.signals.progress.connect(self._on_progress)
             self.signals.space_saved.connect(self._on_space_saved)
+            self.signals.archive_started.connect(self._on_archive_started)
             self.signals.extract_done.connect(self._on_extract_done)
             self.signals.test_done.connect(self._on_test_done)
 
@@ -856,23 +915,36 @@ if HAS_PYSIDE6:
             top_bar = QFrame()
             top_bar.setObjectName("TopBar")
             top_lay = QHBoxLayout(top_bar)
-            top_lay.setContentsMargins(18, 10, 18, 10)
+            top_lay.setContentsMargins(24, 12, 24, 12)
+            top_lay.setSpacing(10)
 
             title_lbl = QLabel("ZeroExtract")
             title_lbl.setObjectName("AppTitle")
-            ver_badge = QLabel(f"v{__version__}")
-            ver_badge.setObjectName("PillBadge")
+            mark = QLabel("Z")
+            mark.setObjectName("AppMark")
+            mark.setAlignment(Qt.AlignCenter)
+            mark.setFixedSize(30, 30)
+            top_lay.addWidget(mark)
             top_lay.addWidget(title_lbl)
-            top_lay.addWidget(ver_badge)
             top_lay.addStretch(1)
 
             self.top_free_badge = QLabel("Free Space: --")
             self.top_free_badge.setObjectName("PillBadge")
+            self.top_free_badge.hide()
             top_lay.addWidget(self.top_free_badge)
 
-            self.theme_btn = QPushButton("Light Mode")
+            self.theme_btn = QPushButton("Appearance")
             self.theme_btn.setObjectName("GhostBtn")
-            self.theme_btn.clicked.connect(self._toggle_theme)
+            appearance_menu = QtWidgets.QMenu(self.theme_btn)
+            self.theme_actions = QtGui.QActionGroup(appearance_menu)
+            self.theme_actions.setExclusive(True)
+            for key, name in (("system", "Use system theme"), ("light", "Light"), ("dark", "Dark")):
+                action = appearance_menu.addAction(name)
+                action.setCheckable(True)
+                action.setData(key)
+                self.theme_actions.addAction(action)
+            self.theme_actions.triggered.connect(lambda action: self._set_theme(action.data()))
+            self.theme_btn.setMenu(appearance_menu)
             top_lay.addWidget(self.theme_btn)
             root_layout.addWidget(top_bar)
 
@@ -882,6 +954,7 @@ if HAS_PYSIDE6:
             self.stack.addWidget(self._build_workspace_page())
             self.stack.addWidget(self._build_progress_page())
             root_layout.addWidget(self.stack, 1)
+            self.stack.currentChanged.connect(self._on_page_changed)
 
             # Collapsible Activity Log Drawer (hidden by default)
             self.log_drawer = QFrame()
@@ -899,11 +972,13 @@ if HAS_PYSIDE6:
             footer.setObjectName("FooterBar")
             foot_lay = QHBoxLayout(footer)
             foot_lay.setContentsMargins(18, 8, 18, 8)
-            self.footer_status = QLabel("Drop an archive (.zip, .rar, .7z) anywhere to start.")
+            self.footer_status = QLabel(f"Version {__version__}")
+            self.footer_status.setTextFormat(Qt.PlainText)
+            self.footer_status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             self.footer_status.setObjectName("MutedLabel")
             foot_lay.addWidget(self.footer_status, 1)
 
-            self.log_toggle_btn = QPushButton("Details / Log")
+            self.log_toggle_btn = QPushButton("Activity log")
             self.log_toggle_btn.setObjectName("GhostBtn")
             self.log_toggle_btn.setCheckable(True)
             self.log_toggle_btn.clicked.connect(self._toggle_log_drawer)
@@ -916,71 +991,84 @@ if HAS_PYSIDE6:
             open_act.triggered.connect(lambda: self.browse_open(False))
             self.addAction(open_act)
 
+        def _on_page_changed(self, index: int) -> None:
+            self.top_free_badge.setVisible(index == 1)
+
         def _build_hero_page(self) -> QWidget:
             page = QWidget()
-            lay = QVBoxLayout(page)
-            lay.setContentsMargins(36, 32, 36, 32)
-            lay.addStretch(1)
+            outer = QVBoxLayout(page)
+            outer.setContentsMargins(34, 26, 34, 26)
+            outer.addStretch(1)
+
+            main = QHBoxLayout()
+            main.setSpacing(34)
+            intro = QVBoxLayout()
+            intro.setSpacing(14)
+            intro.setAlignment(Qt.AlignVCenter)
+            title = QLabel("Unpack large archives with less free space")
+            title.setObjectName("HeroTitle")
+            title.setWordWrap(True)
+            intro.addWidget(title)
+
+            description = QLabel("ZeroExtract reclaims space from the original archive as it writes your files.")
+            description.setObjectName("HeroSubtitle")
+            description.setWordWrap(True)
+            intro.addWidget(description)
+            notice = QLabel("The original archive shrinks during extraction. Keep a backup if you need it.")
+            notice.setObjectName("MutedLabel")
+            notice.setWordWrap(True)
+            intro.addWidget(notice)
+            main.addLayout(intro, 1)
 
             self.drop_zone = QFrame()
             self.drop_zone.setObjectName("DropZone")
-            self.drop_zone.setMinimumHeight(340)
             dz_lay = QVBoxLayout(self.drop_zone)
             dz_lay.setAlignment(Qt.AlignCenter)
             dz_lay.setSpacing(12)
-            dz_lay.setContentsMargins(32, 32, 32, 32)
+            dz_lay.setContentsMargins(24, 28, 24, 28)
 
-            icon_badge = QLabel("ZIP  •  RAR  •  7Z")
-            icon_badge.setObjectName("VolumeBadge")
-            icon_badge.setAlignment(Qt.AlignCenter)
-            dz_lay.addWidget(icon_badge, 0, Qt.AlignCenter)
+            self.archive_drawing = _ArchiveDrawing()
+            dz_lay.addWidget(self.archive_drawing, 0, Qt.AlignHCenter)
 
-            hero_title = QLabel("Drop your .zip, .rar, or .7z here")
-            hero_title.setObjectName("HeroTitle")
-            hero_title.setAlignment(Qt.AlignCenter)
-            dz_lay.addWidget(hero_title)
+            drop_title = QLabel("Drop an archive here")
+            drop_title.setObjectName("SectionTitle")
+            drop_title.setAlignment(Qt.AlignCenter)
+            dz_lay.addWidget(drop_title)
 
-            hero_sub = QLabel(
-                "Extract huge games and archives without needing 2x free disk space.\n"
-                "Drag & drop a file or multi-part archive onto this window, or choose one below."
-            )
-            hero_sub.setObjectName("HeroSubtitle")
-            hero_sub.setAlignment(Qt.AlignCenter)
-            dz_lay.addWidget(hero_sub)
-
-            btn_row = QHBoxLayout()
-            btn_row.setSpacing(10)
-            choose_btn = QPushButton("Choose Archive")
+            choose_btn = QPushButton("Open archive")
             choose_btn.setObjectName("PrimaryBtn")
-            choose_btn.setMinimumWidth(170)
+            choose_btn.setMinimumWidth(148)
+            choose_btn.setToolTip("Open archive (Ctrl+O)")
             choose_btn.clicked.connect(lambda: self.browse_open(False))
-            btn_row.addWidget(choose_btn)
-            dz_lay.addLayout(btn_row)
+            dz_lay.addWidget(choose_btn, 0, Qt.AlignHCenter)
 
-            hint = QLabel("Supports multi-part archives (.part01.rar, .z01, .7z.001) • In-place space recovery")
+            hint = QLabel("ZIP, ZIP64, RAR, 7z and split archives")
             hint.setObjectName("MutedLabel")
             hint.setAlignment(Qt.AlignCenter)
+            hint.setWordWrap(True)
             dz_lay.addWidget(hint)
-
-            lay.addWidget(self.drop_zone)
-            lay.addStretch(1)
+            main.addWidget(self.drop_zone, 1)
+            outer.addLayout(main)
+            outer.addStretch(1)
             return page
 
         def _build_workspace_page(self) -> QWidget:
             page = QWidget()
             lay = QVBoxLayout(page)
-            lay.setContentsMargins(18, 14, 18, 10)
-            lay.setSpacing(10)
+            lay.setContentsMargins(24, 18, 24, 16)
+            lay.setSpacing(12)
 
             # Archive Header Card
             hdr_card = QFrame()
             hdr_card.setObjectName("Card")
             hdr_lay = QVBoxLayout(hdr_card)
-            hdr_lay.setContentsMargins(14, 12, 14, 12)
-            hdr_lay.setSpacing(8)
+            hdr_lay.setContentsMargins(14, 10, 14, 10)
+            hdr_lay.setSpacing(6)
 
             top_row = QHBoxLayout()
-            self.arch_name_lbl = QLabel("archive.zip")
+            self.arch_name_lbl = QLabel()
+            self.arch_name_lbl.setTextFormat(Qt.PlainText)
+            self.arch_name_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             self.arch_name_lbl.setObjectName("SectionTitle")
             top_row.addWidget(self.arch_name_lbl, 1)
 
@@ -994,12 +1082,12 @@ if HAS_PYSIDE6:
             self.queue_badge.setVisible(False)
             top_row.addWidget(self.queue_badge)
 
-            add_btn = QPushButton("Add More")
+            add_btn = QPushButton("Add archives")
             add_btn.setObjectName("GhostBtn")
             add_btn.clicked.connect(lambda: self.browse_open(True))
             top_row.addWidget(add_btn)
 
-            clear_btn = QPushButton("Change File")
+            clear_btn = QPushButton("Start over")
             clear_btn.setObjectName("GhostBtn")
             clear_btn.clicked.connect(self.clear_loaded)
             top_row.addWidget(clear_btn)
@@ -1011,28 +1099,31 @@ if HAS_PYSIDE6:
 
             # Destination row
             dest_row = QHBoxLayout()
-            dest_row.addWidget(QLabel("Extract to:"))
+            destination_label = QLabel("Destination")
+            hdr_lay.addWidget(destination_label)
             self.dest_edit = QLineEdit()
+            self.dest_edit.setAccessibleName("Destination folder")
+            self.dest_edit.textChanged.connect(self.dest_edit.setToolTip)
             self.dest_edit.textChanged.connect(self.update_free_space)
             dest_row.addWidget(self.dest_edit, 1)
 
-            browse_dest_btn = QPushButton("Browse...")
+            browse_dest_btn = QPushButton("Browse")
             browse_dest_btn.clicked.connect(self._browse_dest)
             dest_row.addWidget(browse_dest_btn)
 
-            extract_here_btn = QPushButton("Extract Here")
+            extract_here_btn = QPushButton("Extract beside archive")
             extract_here_btn.clicked.connect(self.extract_here)
             dest_row.addWidget(extract_here_btn)
             hdr_lay.addLayout(dest_row)
 
             # Unmistakable In-Place Warning Banner
-            warn_banner = QFrame()
+            warn_banner = self.source_warning = QFrame()
             warn_banner.setObjectName("WarningBanner")
             w_lay = QHBoxLayout(warn_banner)
             w_lay.setContentsMargins(10, 7, 10, 7)
             warn_lbl = QLabel(
-                "In-place extraction: ZeroExtract frees space as files extract — original archive parts "
-                "will shrink or be removed when finished. Keep a backup if you still need the archive."
+                "The original archive will shrink as files are extracted. Completed parts may be deleted. "
+                "Keep a backup if you need the original."
             )
             warn_lbl.setWordWrap(True)
             w_lay.addWidget(warn_lbl)
@@ -1040,14 +1131,21 @@ if HAS_PYSIDE6:
 
             # Primary actions + Advanced toggle
             act_row = QHBoxLayout()
-            self.extract_btn = QPushButton("Extract Now")
+            self.extract_btn = QPushButton("Extract files")
             self.extract_btn.setObjectName("PrimaryBtn")
             self.extract_btn.clicked.connect(lambda: self.start_extraction())
             act_row.addWidget(self.extract_btn)
 
-            self.test_btn = QPushButton("Check Archive")
+            self.test_btn = QPushButton("Check archive")
+            self.test_btn.setToolTip("Check archive integrity without extracting files.")
             self.test_btn.clicked.connect(self.test_archive)
             act_row.addWidget(self.test_btn)
+
+            self.locate_parts_btn = QPushButton("Locate parts")
+            self.locate_parts_btn.setToolTip("Find split archive parts in another folder on this drive.")
+            self.locate_parts_btn.clicked.connect(self._locate_archive_parts)
+            self.locate_parts_btn.hide()
+            act_row.addWidget(self.locate_parts_btn)
 
             self.pwd_btn = QPushButton("Password")
             self.pwd_btn.clicked.connect(self.set_password_dialog)
@@ -1065,9 +1163,10 @@ if HAS_PYSIDE6:
             # Collapsible Advanced Drawer (Plain-English labels)
             self.adv_drawer = QFrame()
             self.adv_drawer.setVisible(False)
-            adv_lay = QHBoxLayout(self.adv_drawer)
+            adv_lay = QtWidgets.QGridLayout(self.adv_drawer)
             adv_lay.setContentsMargins(4, 6, 4, 2)
-            adv_lay.setSpacing(18)
+            adv_lay.setHorizontalSpacing(16)
+            adv_lay.setVerticalSpacing(8)
 
             self.chk_verify = QCheckBox("Verify files before extracting (Recommended)")
             self.chk_verify.setChecked(True)
@@ -1081,22 +1180,26 @@ if HAS_PYSIDE6:
             self.chk_recover.setChecked(False)
             self.chk_recover.setToolTip("Scans local headers if a ZIP file's central directory is missing.")
 
-            adv_lay.addWidget(self.chk_verify)
-            adv_lay.addWidget(self.chk_dry)
-            adv_lay.addWidget(self.chk_recover)
-            adv_lay.addStretch(1)
+            adv_lay.addWidget(self.chk_verify, 0, 0)
+            adv_lay.addWidget(self.chk_dry, 0, 1)
+            adv_lay.addWidget(self.chk_recover, 1, 0)
+            adv_lay.setColumnStretch(2, 1)
+            self.chk_dry.toggled.connect(self._on_dry_run_changed)
             hdr_lay.addWidget(self.adv_drawer)
 
             lay.addWidget(hdr_card)
 
             # Archive Contents Browser
             browser_bar = QHBoxLayout()
-            self.inside_lbl = QLabel("Inside: /")
+            self.inside_lbl = QLabel("Archive contents")
+            self.inside_lbl.setTextFormat(Qt.PlainText)
+            self.inside_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             self.inside_lbl.setObjectName("MutedLabel")
-            browser_bar.addWidget(self.inside_lbl)
-            browser_bar.addStretch(1)
+            browser_bar.addWidget(self.inside_lbl, 1)
             self.search_edit = QLineEdit()
-            self.search_edit.setPlaceholderText("Filter files inside archive...")
+            self.search_edit.setPlaceholderText("Find files")
+            self.search_edit.setMinimumWidth(136)
+            self.search_edit.setAccessibleName("Filter archive contents")
             self.search_edit.setMaximumWidth(260)
             self.search_edit.textChanged.connect(self._refresh_tree)
             browser_bar.addWidget(self.search_edit)
@@ -1111,7 +1214,9 @@ if HAS_PYSIDE6:
             header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
             header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
             header.setSectionResizeMode(3, QHeaderView.ResizeToContents)
-            self.tree.itemDoubleClicked.connect(self._on_tree_double_click)
+            self.tree.setAccessibleName("Archive contents")
+            self.tree.setMinimumHeight(88)
+            self.tree.itemActivated.connect(self._on_tree_double_click)
             lay.addWidget(self.tree, 1)
 
             return page
@@ -1119,51 +1224,76 @@ if HAS_PYSIDE6:
         def _build_progress_page(self) -> QWidget:
             page = QWidget()
             lay = QVBoxLayout(page)
-            lay.setContentsMargins(28, 24, 28, 24)
-            lay.setSpacing(16)
+            lay.setContentsMargins(24, 18, 24, 16)
+            lay.setSpacing(12)
 
-            self.prog_header_lbl = QLabel("Extracting...")
+            self.prog_header_lbl = QLabel("Extracting files")
             self.prog_header_lbl.setObjectName("HeroTitle")
+            self.prog_header_lbl.setTextFormat(Qt.PlainText)
+            self.prog_header_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            self.prog_header_lbl.setWordWrap(True)
             lay.addWidget(self.prog_header_lbl)
 
             self.prog_vol_badge = QLabel("")
             self.prog_vol_badge.setObjectName("VolumeBadge")
+            progress_context = QHBoxLayout()
+            self.run_archive_label = QLabel()
+            self.run_archive_label.setTextFormat(Qt.PlainText)
+            self.run_archive_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            self.run_archive_label.setObjectName("MutedLabel")
+            progress_context.addWidget(self.run_archive_label, 1)
             self.prog_vol_badge.setVisible(False)
-            lay.addWidget(self.prog_vol_badge, 0, Qt.AlignLeft)
+            progress_context.addWidget(self.prog_vol_badge)
+            lay.addLayout(progress_context)
 
-            # Gamer-Friendly Live Metric Cards
-            metrics_row = QHBoxLayout()
-            metrics_row.setSpacing(12)
-            self.m_progress = self._make_metric_card("Progress", "0.0%", "MetricValueAccent")
-            self.m_free = self._make_metric_card("Free Space", "--", "MetricValue")
-            self.m_saved = self._make_metric_card("Space Saved", "0 B", "MetricValueSuccess")
-            self.m_speed = self._make_metric_card("Speed", "0.00 B/s", "MetricValue")
-            self.m_eta = self._make_metric_card("ETA", "--:--", "MetricValue")
-            for card, _lbl in (self.m_progress, self.m_free, self.m_saved, self.m_speed, self.m_eta):
-                metrics_row.addWidget(card, 1)
-            lay.addLayout(metrics_row)
+            progress_panel = QFrame()
+            progress_panel.setObjectName("Card")
+            panel = QVBoxLayout(progress_panel)
+            panel.setContentsMargins(18, 14, 18, 16)
+            panel.setSpacing(10)
 
-            # Progress Bar + Current File
-            prog_card = QFrame()
-            prog_card.setObjectName("Card")
-            pc_lay = QVBoxLayout(prog_card)
-            pc_lay.setContentsMargins(16, 14, 16, 14)
-            pc_lay.setSpacing(8)
+            progress_header = QHBoxLayout()
+            self.current_file_lbl = QLabel("Preparing your archive")
+            self.current_file_lbl.setObjectName("MutedLabel")
+            self.current_file_lbl.setTextFormat(Qt.PlainText)
+            self.current_file_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            progress_header.addWidget(self.current_file_lbl, 1)
+            self.progress_percent = QLabel("0.0%")
+            self.progress_percent.setObjectName("MetricValueAccent")
+            progress_header.addWidget(self.progress_percent)
+            panel.addLayout(progress_header)
+
             self.progress_bar = QProgressBar()
             self.progress_bar.setRange(0, 100)
             self.progress_bar.setValue(0)
-            pc_lay.addWidget(self.progress_bar)
+            self.progress_bar.setTextVisible(False)
+            self.progress_bar.setAccessibleName("Extraction progress")
+            panel.addWidget(self.progress_bar)
 
-            self.current_file_lbl = QLabel("Preparing...")
-            self.current_file_lbl.setObjectName("MutedLabel")
-            pc_lay.addWidget(self.current_file_lbl)
-            lay.addWidget(prog_card)
+            storage_row = QHBoxLayout()
+            storage_row.setSpacing(10)
+            self.m_free = self._make_metric_card("Free on destination drive", "--", "MetricValue")
+            self.m_saved = self._make_metric_card("Archive space reclaimed", "0 B", "MetricValueAccent")
+            self.m_saved[0].setToolTip("Measured reduction in the disk usage of the source archive parts.")
+            for card, _label in (self.m_free, self.m_saved):
+                storage_row.addWidget(card, 1)
+            panel.addLayout(storage_row)
 
-            # Action / Outcome Cards
-            self.pause_btn = QPushButton("Pause Safely")
-            self.pause_btn.setObjectName("DangerBtn")
+            self.progress_details = QWidget()
+            details = QHBoxLayout(self.progress_details)
+            details.setContentsMargins(0, 0, 0, 0)
+            self.speed_label = QLabel()
+            self.eta_label = QLabel()
+            for label in (self.speed_label, self.eta_label):
+                label.setObjectName("MutedLabel")
+                details.addWidget(label)
+            details.addStretch(1)
+
+            self.pause_btn = QPushButton("Pause and resume later")
             self.pause_btn.clicked.connect(self.on_cancel_clicked)
-            lay.addWidget(self.pause_btn, 0, Qt.AlignLeft)
+            details.addWidget(self.pause_btn)
+            panel.addWidget(self.progress_details)
+            lay.addWidget(progress_panel)
 
             self.outcome_card = QFrame()
             self.outcome_card.setObjectName("OutcomeCard")
@@ -1178,29 +1308,30 @@ if HAS_PYSIDE6:
 
             self.outcome_body = QLabel("")
             self.outcome_body.setWordWrap(True)
+            self.outcome_body.setTextFormat(Qt.PlainText)
             oc_lay.addWidget(self.outcome_body)
 
             oc_btns = QHBoxLayout()
-            self.open_folder_btn = QPushButton("Open Output Folder")
+            self.open_folder_btn = QPushButton("Open output folder")
             self.open_folder_btn.setObjectName("PrimaryBtn")
             self.open_folder_btn.clicked.connect(self._open_last_output)
             oc_btns.addWidget(self.open_folder_btn)
 
-            self.resume_btn = QPushButton("Resume Extraction")
+            self.resume_btn = QPushButton("Resume extraction")
             self.resume_btn.setObjectName("PrimaryBtn")
-            self.resume_btn.clicked.connect(lambda: self.start_extraction())
+            self.resume_btn.clicked.connect(self._resume_extraction)
             oc_btns.addWidget(self.resume_btn)
 
-            self.view_log_err_btn = QPushButton("View Details / Log")
+            self.view_log_err_btn = QPushButton("View activity log")
             self.view_log_err_btn.clicked.connect(self._show_log_drawer)
             oc_btns.addWidget(self.view_log_err_btn)
 
-            self.back_btn = QPushButton("Back to Archive")
-            self.back_btn.clicked.connect(lambda: self.stack.setCurrentIndex(1))
+            self.back_btn = QPushButton("Back to archive")
+            self.back_btn.clicked.connect(self._back_to_archive)
             oc_btns.addWidget(self.back_btn)
 
-            self.another_btn = QPushButton("Extract Another")
-            self.another_btn.clicked.connect(self.clear_loaded)
+            self.another_btn = QPushButton("Open another archive")
+            self.another_btn.clicked.connect(self._open_another_archive)
             oc_btns.addWidget(self.another_btn)
             oc_btns.addStretch(1)
 
@@ -1224,13 +1355,23 @@ if HAS_PYSIDE6:
             return card, v_lbl
 
         # --- Theme & Toggles ---
-        def _apply_theme(self) -> None:
+        def _refresh_theme(self) -> None:
+            dark_system = QApplication.styleHints().colorScheme() == Qt.ColorScheme.Dark
+            self.dark_mode = self.theme_preference == "dark" or (self.theme_preference == "system" and dark_system)
             self.setStyleSheet(_build_stylesheet(self.dark_mode))
-            self.theme_btn.setText("Light Mode" if self.dark_mode else "Dark Mode")
+            self.archive_drawing.dark = self.dark_mode
+            self.archive_drawing.update()
+            for action in self.theme_actions.actions():
+                action.setChecked(action.data() == self.theme_preference)
 
-        def _toggle_theme(self) -> None:
-            self.dark_mode = not self.dark_mode
-            self._apply_theme()
+        def _set_theme(self, preference: str) -> None:
+            self.theme_preference = preference
+            self.settings.setValue("appearance", preference)
+            self._refresh_theme()
+
+        def _on_dry_run_changed(self, dry_run: bool) -> None:
+            self.extract_btn.setText("Run test" if dry_run else "Extract files")
+            self.source_warning.setVisible(not dry_run)
 
         def _toggle_advanced(self) -> None:
             vis = self.adv_btn.isChecked()
@@ -1275,7 +1416,9 @@ if HAS_PYSIDE6:
             return raw.strip().strip('"').strip("'")
 
         def update_free_space(self) -> None:
-            target = self.dest_edit.text().strip() or self.current_archive
+            target = (
+                self.active_destination if self.stack.currentIndex() == 2 else self.dest_edit.text().strip()
+            ) or self.current_archive
             if not target:
                 self.top_free_badge.setText("Free Space: --")
                 self.m_free[1].setText("--")
@@ -1309,32 +1452,36 @@ if HAS_PYSIDE6:
 
             primary = self.archive_queue[0]
             self.current_archive = primary
+            self.locate_parts_btn.setVisible(_split_part_family(Path(primary)) is not None)
             self.arch_name_lbl.setText(Path(primary).name)
+            self.arch_name_lbl.setToolTip(primary)
 
             if len(self.archive_queue) > 1:
                 self.queue_badge.setText(f"{len(self.archive_queue)} archives queued")
+                self.queue_badge.setToolTip("\n".join(Path(path).name for path in self.archive_queue))
                 self.queue_badge.setVisible(True)
             else:
                 self.queue_badge.setVisible(False)
 
             if not self.dest_edit.text().strip() or not append:
-                default_out = str(default_output_dir(primary))
-                try:
-                    p_prim = Path(primary)
-                    sj = (p_prim if p_prim.name.endswith(rar_store.SUFFIX) else rar_store.sidecar(p_prim)).resolve()
-                    zj = (p_prim if p_prim.name.endswith(ZIP_JOURNAL_SUFFIX) else zip_journal_sidecar(p_prim)).resolve()
-                    if sj.exists():
-                        default_out = str(rar_store.load_manifest(sj)["root"])
-                    elif zj.exists():
-                        default_out = str(rar_store.load_manifest(zj)["root"])
-                except Exception:
-                    pass
-                self.dest_edit.setText(default_out)
+                self.dest_edit.setText(str(_archive_output_dir(primary)))
+                self.dest_edit.setCursorPosition(0)
 
             self.stack.setCurrentIndex(1)
             self.update_free_space()
             if preview:
                 self._inspect_in_background(primary)
+            else:
+                self._reset_archive_preview()
+
+        def _reset_archive_preview(self) -> None:
+            self.current_items = []
+            self.current_folder = ""
+            self.search_edit.clear()
+            self._refresh_tree()
+            self.summary_lbl.setText("Archive contents have not been read.")
+            self.volume_badge.hide()
+            self.prog_vol_badge.hide()
 
         def _inspect_in_background(self, arch_path_str: str) -> None:
             self.footer_status.setText(f"Reading '{Path(arch_path_str).name}'...")
@@ -1351,6 +1498,8 @@ if HAS_PYSIDE6:
             threading.Thread(target=_worker, daemon=True).start()
 
         def _on_inspect_done(self, items: list, volumes: list, arch_path_str: str) -> None:
+            if arch_path_str != self.current_archive:
+                return
             self.current_items = items
             self.current_folder = ""
             self.search_edit.setText("")
@@ -1359,8 +1508,9 @@ if HAS_PYSIDE6:
             file_cnt = sum(1 for i in items if not i.is_dir)
 
             if len(volumes) > 1:
-                badge = f"{len(volumes)}-part archive — old parts will auto-clean as they finish"
+                badge = f"{len(volumes)} parts"
                 self.volume_badge.setText(badge)
+                self.volume_badge.setToolTip("Completed parts may be deleted during extraction.")
                 self.volume_badge.setVisible(True)
                 self.prog_vol_badge.setText(badge)
                 self.prog_vol_badge.setVisible(True)
@@ -1371,15 +1521,22 @@ if HAS_PYSIDE6:
             self.summary_lbl.setText(
                 f"{file_cnt} files  •  {_format_bytes_human(total_sz)} unpacked  •  {_format_bytes_human(total_pk)} packed"
             )
-            self.footer_status.setText(f"Ready — {Path(arch_path_str).name}")
+            if self.stack.currentIndex() == 1 and not self.is_checking_archive:
+                self.footer_status.setText("Ready to extract")
             self._refresh_tree()
 
         def _on_inspect_err(self, err: str, arch_path_str: str) -> None:
+            if arch_path_str != self.current_archive:
+                return
             self.current_items = []
             self.current_folder = ""
             self.volume_badge.setVisible(False)
-            self.summary_lbl.setText("Preview unavailable — you can still extract or enable 'Fix damaged ZIP' in Advanced.")
-            self.footer_status.setText(f"Ready — {Path(arch_path_str).name}")
+            if err.startswith(("Missing initial volume", "Gap detected in split volumes", "Missing final split volume")):
+                self.summary_lbl.setText("Archive parts are missing. Use Locate parts to find them on this drive.")
+            else:
+                self.summary_lbl.setText("Preview unavailable. Open the activity log for details.")
+            if self.stack.currentIndex() == 1 and not self.is_checking_archive:
+                self.footer_status.setText("Archive preview unavailable")
             self._append_log("INFO", f"Preview skipped for {Path(arch_path_str).name}: {err}")
             self._refresh_tree()
 
@@ -1388,12 +1545,15 @@ if HAS_PYSIDE6:
             self.row_kind_map.clear()
             rows = _build_folder_view(self.current_items, self.current_folder, self.search_edit.text())
             for kind, disp_name, sz_str, pk_str, type_str, _is_dir in rows:
-                prefix = "⬆ " if kind == "up" else ("📁 " if kind == "dir" else "📄 ")
-                item = QTreeWidgetItem([f"{prefix}{disp_name}", sz_str, pk_str, type_str])
+                icon_kind = {"up": QtWidgets.QStyle.SP_ArrowUp, "dir": QtWidgets.QStyle.SP_DirIcon,
+                             "file": QtWidgets.QStyle.SP_FileIcon}[kind]
+                item = QTreeWidgetItem([disp_name, sz_str, pk_str, type_str])
+                item.setIcon(0, self.style().standardIcon(icon_kind))
                 self.tree.addTopLevelItem(item)
                 self.row_kind_map.append((kind, disp_name))
             loc = f"/{self.current_folder}" if self.current_folder else "/"
-            self.inside_lbl.setText(f"Inside: {loc}")
+            self.inside_lbl.setText(f"Archive contents  /  {self.current_folder}" if self.current_folder else "Archive contents")
+            self.inside_lbl.setToolTip(loc)
 
         def _on_tree_double_click(self, item: QTreeWidgetItem, _col: int) -> None:
             idx = self.tree.indexOfTopLevelItem(item)
@@ -1420,6 +1580,11 @@ if HAS_PYSIDE6:
             chosen = QFileDialog.getExistingDirectory(self, "Select Destination Folder", self.dest_edit.text())
             if chosen:
                 self.dest_edit.setText(chosen)
+                self.dest_edit.setCursorPosition(0)
+
+        def _open_another_archive(self) -> None:
+            self.clear_loaded()
+            self.browse_open()
 
         def clear_loaded(self) -> None:
             if self.is_extracting:
@@ -1435,7 +1600,7 @@ if HAS_PYSIDE6:
             self.queue_badge.setVisible(False)
             self.tree.clear()
             self.stack.setCurrentIndex(0)
-            self.footer_status.setText("Drop an archive (.zip, .rar, .7z) anywhere to start.")
+            self.footer_status.setText(f"Version {__version__}")
             self.update_free_space()
 
         def set_password_dialog(self) -> None:
@@ -1483,9 +1648,70 @@ if HAS_PYSIDE6:
             parent_dir = str(Path(target).resolve().parent)
             self.start_extraction(dest_override=parent_dir, extract_here=True)
 
-        def test_archive(self) -> None:
-            if self.is_extracting or not self.current_archive:
+        def _locate_archive_parts(self) -> None:
+            if self.is_extracting or self.is_checking_archive or self.dialog_open or not self.current_archive:
                 return
+            archive = Path(self.current_archive).resolve()
+            self.dialog_open = True
+            moved = []
+            try:
+                files, _ = QFileDialog.getOpenFileNames(
+                    self, "Locate archive parts", str(archive.parent), "All files (*)",
+                )
+                if not files:
+                    return
+                moves = _plan_part_moves(archive, files)
+                if not moves:
+                    QMessageBox.information(self, "Parts already together", "The selected parts are already beside the archive.")
+                    return
+
+                review = QMessageBox(self)
+                review.setWindowTitle("Move archive parts")
+                review.setTextFormat(Qt.PlainText)
+                review.setText(f"Move {len(moves)} selected archive part(s) beside {archive.name}?")
+                review.setInformativeText(
+                    f"The files will move from their current folders to {archive.parent}. "
+                    "ZeroExtract will check the archive after the move."
+                )
+                review.setDetailedText("\n\n".join(f"{src} → {dst}" for src, dst in moves))
+                cancel = review.addButton(QMessageBox.Cancel)
+                move_btn = review.addButton("Move and check", QMessageBox.AcceptRole)
+                review.setDefaultButton(cancel)
+                review.setEscapeButton(cancel)
+                review.exec()
+                if review.clickedButton() is not move_btn:
+                    return
+
+                for source, destination in _plan_part_moves(archive, files):
+                    _move_archive_part(source, destination)
+                    moved.append((source, destination))
+            except (OSError, ValueError) as exc:
+                remaining = []
+                for source, destination in reversed(moved):
+                    try:
+                        _move_archive_part(destination, source)
+                    except OSError:
+                        remaining.append(str(destination))
+                details = str(exc)
+                if remaining:
+                    details += "\n\nThese parts remain beside the archive:\n" + "\n".join(remaining)
+                QMessageBox.warning(self, "Could not move archive parts", details)
+                return
+            finally:
+                self.dialog_open = False
+
+            # Refresh the queue so selected volumes collapse to one archive.
+            self.load_archives(self.archive_queue or [str(archive)], append=True)
+            self.chk_verify.setChecked(True)
+            self.test_archive()
+
+        def test_archive(self) -> None:
+            if self.is_extracting or self.is_checking_archive or not self.current_archive:
+                return
+            self.is_checking_archive = True
+            self.test_btn.setEnabled(False)
+            self.extract_btn.setEnabled(False)
+            self.locate_parts_btn.setEnabled(False)
             arch_p = self.current_archive
             out_p = self.dest_edit.text().strip() or None
             pwd_val = self.password_value or None
@@ -1493,14 +1719,18 @@ if HAS_PYSIDE6:
             self.footer_status.setText(f"Checking '{Path(arch_p).name}'...")
 
             def _worker() -> None:
-                report = run_gui_preflight(
-                    arch_p,
-                    output_dir=out_p,
-                    password=pwd_val,
-                    no_verify=False,
-                    recover=use_recover,
-                    check_output_collisions=False,
-                )
+                try:
+                    report = run_gui_preflight(
+                        arch_p,
+                        output_dir=out_p,
+                        password=pwd_val,
+                        no_verify=False,
+                        recover=use_recover,
+                        check_output_collisions=False,
+                    )
+                except (OSError, ValueError) as exc:
+                    self.signals.test_done.emit(False, arch_p, "Archive check failed.", [], [str(exc)])
+                    return
                 self.signals.test_done.emit(
                     report.ok,
                     arch_p,
@@ -1512,6 +1742,12 @@ if HAS_PYSIDE6:
             threading.Thread(target=_worker, daemon=True).start()
 
         def _on_test_done(self, ok: bool, arch_p: str, summary: str, warnings: list, errors: list) -> None:
+            self.is_checking_archive = False
+            self.test_btn.setEnabled(True)
+            self.extract_btn.setEnabled(True)
+            self.locate_parts_btn.setEnabled(True)
+            if self.current_archive != arch_p:
+                return
             for w in warnings:
                 self._append_log("INFO", w)
             self._append_log("INFO", summary)
@@ -1525,8 +1761,65 @@ if HAS_PYSIDE6:
                 self._append_log("ERROR", err_text)
                 QMessageBox.warning(self, "Archive Check Failed", f"{_friendly_error_message(err_text)}\n\nDetails:\n{err_text}")
 
-        def start_extraction(self, dest_override: str | None = None, extract_here: bool = False) -> None:
-            if self.is_extracting:
+        def _confirm_extraction(
+            self, targets: list[str], destination: str, extract_here: bool, job_folders: list[str] | None = None,
+        ) -> bool:
+            destinations = (
+                list(dict.fromkeys(str(Path(path).resolve().parent) for path in targets))
+                if extract_here else list(dict.fromkeys(job_folders or [destination]))
+            )
+            first_extraction = not self.settings.value("confirmed_in_place", False, type=bool)
+            existing_destination = extract_here or any(Path(folder).is_dir() for folder in destinations)
+            if not (first_extraction or existing_destination or self.active_explorer_req is not None):
+                return True
+
+            dialog = QMessageBox(self)
+            dialog.setWindowTitle("Review extraction")
+            dialog.setIcon(QMessageBox.Warning)
+            dialog.setTextFormat(Qt.PlainText)
+            dialog.setText("Extract into an existing folder?" if existing_destination else "Extract files and reclaim space?")
+            archive = Path(targets[0]).name if len(targets) == 1 else f"{len(targets)} archives"
+            folder = destinations[0] if len(destinations) == 1 else f"{len(destinations)} folders beside the archives"
+            description = (
+                f"Archive: {archive}\nDestination: {folder}\n\n"
+                "The original archive will shrink as files are extracted. Completed parts may be deleted. "
+                "Keep a backup if you need the original."
+            )
+            if existing_destination:
+                description += "\n\nIf a file already exists at a destination path, extraction stops."
+            dialog.setInformativeText(description)
+            if len(targets) > 1:
+                dialog.setDetailedText("\n".join(targets) + "\n\n" + "\n".join(destinations))
+            cancel = dialog.addButton(QMessageBox.Cancel)
+            extract = dialog.addButton("Extract files", QMessageBox.AcceptRole)
+            dialog.setDefaultButton(cancel)
+            dialog.setEscapeButton(cancel)
+            self.dialog_open = True
+            try:
+                dialog.exec()
+            finally:
+                self.dialog_open = False
+            accepted = dialog.clickedButton() is extract
+            if accepted and first_extraction:
+                self.settings.setValue("confirmed_in_place", True)
+            return accepted
+
+        def _back_to_archive(self) -> None:
+            if not self.last_failed_archive:
+                self.stack.setCurrentIndex(1)
+                return
+            targets = list(self.run_destinations)
+            remaining = targets[targets.index(self.last_failed_archive):]
+            self.load_archives(remaining, append=False)
+            self.dest_edit.setText(self.run_destinations[self.last_failed_archive])
+
+        def _resume_extraction(self) -> None:
+            self.start_extraction(extract_here=self.last_extract_here, resume=True)
+
+        def start_extraction(
+            self, dest_override: str | None = None, extract_here: bool = False, *, resume: bool = False,
+        ) -> None:
+            if self.is_extracting or self.is_checking_archive or self.dialog_open:
                 return
             targets = list(self.archive_queue) if self.archive_queue else ([self.current_archive] if self.current_archive else [])
             targets = [t for t in targets if t]
@@ -1538,12 +1831,23 @@ if HAS_PYSIDE6:
                     QMessageBox.critical(self, "File Not Found", f"Archive file does not exist:\n{t}")
                     return
 
+            default_destination = _archive_output_dir(targets[0]).resolve()
+            requested = dest_override or self.dest_edit.text().strip() or str(default_destination)
             if extract_here:
-                self.dest_edit.setText(str(Path(targets[0]).resolve().parent))
-            elif dest_override is not None:
-                self.dest_edit.setText(dest_override)
-            elif not self.dest_edit.text().strip():
-                self.dest_edit.setText(str(default_output_dir(targets[0])))
+                destinations = {path: str(Path(path).resolve().parent) for path in targets}
+            elif resume:
+                destinations = {path: self.run_destinations.get(path, requested) for path in targets}
+            elif not dest_override and Path(requested).resolve() == default_destination:
+                destinations = {path: str(_archive_output_dir(path).resolve()) for path in targets}
+            else:
+                destinations = dict.fromkeys(targets, requested)
+            destination = destinations[targets[0]]
+            is_dry = self.chk_dry.isChecked()
+            if not is_dry and not resume and not self._confirm_extraction(
+                targets, destination, extract_here, list(destinations.values()),
+            ):
+                return
+            self.dest_edit.setText(destination)
             self.update_free_space()
 
             if not self.password_value and self.chk_verify.isChecked():
@@ -1567,51 +1871,47 @@ if HAS_PYSIDE6:
                     self.password_value = pwd
 
             self.cancel_event.clear()
-            self.peak_saved_bytes = 0
             self.is_extracting = True
-            self.last_output_dir = self.dest_edit.text().strip()
+            self.run_destinations = destinations
+            self.last_failed_archive = ""
+            self.last_output_dir = destination
+            self.last_extract_here = extract_here
+            self.active_destination = destination
 
-            # Switch to live extraction view
-            self.prog_header_lbl.setText(
-                f"Testing {Path(targets[0]).name}..." if self.chk_dry.isChecked() else f"Extracting {Path(targets[0]).name}"
-            )
-            self.m_progress[1].setText("0.0%")
-            self.m_saved[1].setText("0 B")
-            self.m_speed[1].setText("0.00 B/s")
-            self.m_eta[1].setText("--:--")
+            self.prog_header_lbl.setText("Testing archive" if is_dry else "Extracting files")
+            self.progress_percent.setText("0.0%")
+            self.m_saved[1].setText("—" if is_dry else "0 B")
+            self.speed_label.setText("Speed: —")
+            self.eta_label.setText("Time remaining: —")
             self.progress_bar.setValue(0)
-            self.current_file_lbl.setText("Checking archive and preparing space...")
-            self.pause_btn.setVisible(True)
+            self.run_archive_label.setText(Path(targets[0]).name)
+            self.current_file_lbl.setText("Checking archive and available space")
+            self.progress_details.show()
             self.pause_btn.setEnabled(True)
+            self.footer_status.setText("Testing archive…" if is_dry else "Preparing extraction…")
             self.outcome_card.setVisible(False)
             self.stack.setCurrentIndex(2)
+            self.update_free_space()
 
             threading.Thread(
                 target=self._extraction_worker,
-                args=(targets, extract_here),
+                args=(destinations, extract_here, self.password_value or None,
+                      is_dry, not self.chk_verify.isChecked(), self.chk_recover.isChecked()),
                 daemon=True,
             ).start()
 
-        def _extraction_worker(self, targets: list[str], use_extract_here: bool) -> None:
+        def _extraction_worker(
+            self, destinations: dict[str, str], use_extract_here: bool, pwd_val: str | None,
+            is_dry: bool, no_ver: bool, use_recover: bool,
+        ) -> None:
             from zeroextract.cli.main import extract_single_archive
 
-            out_p = self.dest_edit.text().strip()
-            pwd_val = self.password_value or None
-            is_dry = self.chk_dry.isChecked()
-            no_ver = not self.chk_verify.isChecked()
-            use_recover = self.chk_recover.isChecked()
             signals = self.signals
-            saved_lock = self.saved_lock
             dry_summaries: list[str] = []
             error_messages: list[str] = []
 
-            def record_space_saved(delta: int) -> None:
-                if delta <= 0:
-                    return
-                with saved_lock:
-                    self.peak_saved_bytes += delta
-                    total_saved = self.peak_saved_bytes
-                signals.space_saved.emit(total_saved)
+            reclaimed = 0
+            measurement_available = True
 
             class GuiUI(TerminalUI):
                 def render_info(self, msg: str) -> None:
@@ -1635,26 +1935,45 @@ if HAS_PYSIDE6:
                     force: bool = False,
                 ) -> None:
                     pct = (current_bytes / total_bytes * 100.0) if total_bytes > 0 else 100.0
-                    spd_str = self.format_throughput(speed)
-                    eta_str = self.format_eta(eta)
+                    spd_str, eta_str = self.progress_metrics(current_bytes, total_bytes, speed, eta)
                     member_note = f"Extracting: {Path(current_member).name}" if current_member else ""
                     signals.progress.emit(pct, spd_str, eta_str, member_note)
 
-            gui_ui = GuiUI(quiet=False)
             final_code = 0
-            last_arch = targets[-1]
+            last_arch = next(iter(destinations))
+            last_destination = destinations[last_arch]
 
             try:
-                for idx, arch_p in enumerate(targets):
+                for idx, (arch_p, destination) in enumerate(destinations.items()):
+                    last_arch, last_destination = arch_p, destination
                     if self.cancel_event.is_set():
                         final_code = 130
                         break
-                    last_arch = arch_p
-                    if len(targets) > 1:
-                        signals.log_msg.emit("INFO", f"Processing archive {idx + 1}/{len(targets)}: {Path(arch_p).name}")
+                    gui_ui = GuiUI(quiet=False)
+                    signals.archive_started.emit(arch_p, destination, idx + 1, len(destinations))
+                    if len(destinations) > 1:
+                        signals.log_msg.emit("INFO", f"Processing archive {idx + 1}/{len(destinations)}: {Path(arch_p).name}")
+                    read_usage = _archive_disk_usage_reader(arch_p) if not is_dry else lambda: None
+                    before = read_usage()
+                    sampled_at = time.monotonic()
+
+                    def sample_reclaimed(force: bool = False) -> int | None:
+                        nonlocal sampled_at
+                        now = time.monotonic()
+                        if not force and now - sampled_at < 0.3:
+                            return None
+                        sampled_at = now
+                        current = read_usage()
+                        if before is None or current is None:
+                            signals.space_saved.emit(None)
+                            return None
+                        change = max(0, before - current)
+                        signals.space_saved.emit(reclaimed + change if measurement_available else None)
+                        return change
+
                     code = extract_single_archive(
                         archive_path_str=arch_p,
-                        output_dir_str=None if use_extract_here else (out_p or None),
+                        output_dir_str=None if use_extract_here else destination,
                         dry_run=is_dry,
                         no_verify=no_ver,
                         chunk_size=1048576,
@@ -1662,10 +1981,16 @@ if HAS_PYSIDE6:
                         ui=gui_ui,
                         password=pwd_val,
                         cancel_event=self.cancel_event,
-                        on_space_saved=record_space_saved,
+                        on_space_saved=None if is_dry else lambda _delta: sample_reclaimed(),
                         recover=use_recover,
                         extract_here=use_extract_here,
                     )
+                    if not is_dry:
+                        change = sample_reclaimed(force=True)
+                        if change is None:
+                            measurement_available = False
+                        else:
+                            reclaimed += change
                     if code != 0:
                         final_code = code
                         break
@@ -1674,34 +1999,51 @@ if HAS_PYSIDE6:
                 error_messages.append(str(exc))
                 signals.log_msg.emit("ERROR", str(exc))
 
-            detail_list = dry_summaries if is_dry else error_messages
-            signals.extract_done.emit(final_code, last_arch, out_p, is_dry, detail_list)
+            detail_list = dry_summaries if is_dry and final_code == 0 else error_messages
+            signals.extract_done.emit(final_code, last_arch, last_destination, is_dry, detail_list)
 
         def on_cancel_clicked(self) -> None:
             if not self.is_extracting:
                 return
             self.cancel_event.set()
             self.pause_btn.setEnabled(False)
-            self.footer_status.setText("Pausing safely (saving resume state)...")
+            self.footer_status.setText("Pausing and saving your place…")
 
         # --- Signal Slots ---
         def _append_log(self, level: str, message: str) -> None:
             self.log_view.appendPlainText(f"[{level}] {message}")
 
         def _on_status_msg(self, msg: str) -> None:
-            self.footer_status.setText(msg)
+            if not self.cancel_event.is_set():
+                self.footer_status.setText(msg)
+
+        def _on_archive_started(self, archive: str, destination: str, index: int, total: int) -> None:
+            name = Path(archive).name
+            self.run_archive_label.setText(f"{index} of {total}   {name}" if total > 1 else name)
+            self.run_archive_label.setToolTip(archive)
+            if index > 1:
+                self.prog_vol_badge.hide()
+            self.active_destination = destination
+            self.current_file_lbl.setText("Checking archive and available space")
+            self.progress_bar.setValue(0)
+            self.progress_percent.setText("0.0%")
+            self.speed_label.setText("Speed: —")
+            self.eta_label.setText("Time remaining: —")
+            self.update_free_space()
 
         def _on_progress(self, pct: float, spd_str: str, eta_str: str, member_note: str) -> None:
             val = max(0, min(100, int(round(pct))))
             self.progress_bar.setValue(val)
-            self.m_progress[1].setText(f"{pct:.1f}%")
-            self.m_speed[1].setText(spd_str)
-            self.m_eta[1].setText(eta_str)
+            self.progress_percent.setText(f"{pct:.1f}%")
+            self.speed_label.setText(f"Speed: {spd_str}")
+            self.eta_label.setText(f"Time remaining: {eta_str}")
             if member_note:
                 self.current_file_lbl.setText(member_note)
+                if not self.cancel_event.is_set() and "preflight" in self.footer_status.text().lower():
+                    self.footer_status.setText("Extracting files")
 
-        def _on_space_saved(self, total_saved: int) -> None:
-            self.m_saved[1].setText(_format_bytes_human(total_saved))
+        def _on_space_saved(self, total_saved: int | None) -> None:
+            self.m_saved[1].setText(_format_bytes_human(total_saved) if total_saved is not None else "—")
             self.update_free_space()
 
         def _on_extract_done(
@@ -1717,7 +2059,10 @@ if HAS_PYSIDE6:
                 self.active_explorer_req = None
             self.is_extracting = False
             self.cancel_event.clear()
-            self.pause_btn.setVisible(False)
+            self.progress_details.hide()
+            self.current_file_lbl.clear()
+            self.last_output_dir = out_p
+            self.active_destination = out_p
             self.update_free_space()
 
             self.outcome_card.setVisible(True)
@@ -1729,41 +2074,42 @@ if HAS_PYSIDE6:
 
             if final_code == 0:
                 self.progress_bar.setValue(100)
-                self.m_progress[1].setText("100.0%")
-                self.m_eta[1].setText("00:00")
+                self.progress_percent.setText("100.0%")
                 if is_dry:
-                    self.prog_header_lbl.setText("Test Complete — No Files Changed")
-                    self.outcome_title.setText("Simulation Passed")
+                    self.prog_header_lbl.setText("Test complete")
+                    self.outcome_title.setText("No files changed")
                     summary = "\n".join(details) if details else "Archive verified. Zero files written or modified."
                     self.outcome_body.setText(summary)
                     self.back_btn.setVisible(True)
                     self.footer_status.setText("Dry-run test passed.")
                 else:
-                    saved_str = _format_bytes_human(self.peak_saved_bytes)
-                    self.prog_header_lbl.setText("Extraction Complete!")
-                    self.outcome_title.setText("All Files Extracted")
-                    self.outcome_body.setText(
-                        f"Saved {saved_str} of extra disk space while extracting.\n"
-                        f"Output folder: {out_p}"
-                    )
+                    self.prog_header_lbl.setText("Extraction complete")
+                    self.outcome_title.setText("Your files are ready")
+                    multiple_folders = len(set(self.run_destinations.values())) > 1
+                    label = "Last output folder" if multiple_folders else "Output folder"
+                    self.outcome_body.setText(f"{label}: {out_p}")
                     self.open_folder_btn.setVisible(True)
-                    self.footer_status.setText(f"Extraction complete -> {out_p}")
+                    self.footer_status.setText("Extraction complete")
             elif final_code == 130:
+                if last_arch in self.archive_queue:
+                    remaining_index = self.archive_queue.index(last_arch)
+                    self.archive_queue = self.archive_queue[remaining_index:]
                 pause_msg = _build_pause_status_text(last_arch)
-                self.prog_header_lbl.setText("Extraction Paused Safely")
-                self.outcome_title.setText("Paused — Keep Your Resume File")
+                self.prog_header_lbl.setText("Extraction paused")
+                self.outcome_title.setText("Resume when you are ready")
                 self.outcome_body.setText(pause_msg)
                 self.resume_btn.setVisible(True)
-                self.footer_status.setText(pause_msg)
+                self.footer_status.setText("Extraction paused")
             else:
+                self.last_failed_archive = last_arch if last_arch in self.run_destinations else ""
                 raw_err = details[-1] if details else "Extraction failed."
                 friendly = _friendly_error_message(raw_err)
-                self.prog_header_lbl.setText("Extraction Stopped")
-                self.outcome_title.setText("Could Not Finish Extraction")
+                self.prog_header_lbl.setText("Extraction stopped")
+                self.outcome_title.setText("Review the problem below")
                 self.outcome_body.setText(friendly)
                 self.view_log_err_btn.setVisible(True)
                 self.back_btn.setVisible(True)
-                self.footer_status.setText("Extraction halted with errors.")
+                self.footer_status.setText("Extraction stopped")
 
         def _open_last_output(self) -> None:
             target = self.last_output_dir or self.dest_edit.text().strip()
@@ -1838,7 +2184,7 @@ if HAS_PYSIDE6:
                     if self._should_enqueue(key, req_ts):
                         self._pending_explorer.append((action, resolved))
 
-            if self._pending_explorer and not self.is_extracting and not self.dialog_open:
+            if self._pending_explorer and not (self.is_extracting or self.is_checking_archive or self.dialog_open):
                 action, path = self._pending_explorer.pop(0)
                 key = _explorer_set_key(action, path)
                 immediate_run = action in ("here", "folder", "test")
@@ -1859,11 +2205,13 @@ if HAS_PYSIDE6:
                     self.extract_here()
                     if not self.is_extracting:
                         self.active_explorer_req = None
+                        self._inspect_in_background(path)
                 elif action in ("folder", "test"):
                     self.active_explorer_req = key
                     self.start_extraction()
                     if not self.is_extracting:
                         self.active_explorer_req = None
+                        self._inspect_in_background(path)
 
 
 def launch_gui(

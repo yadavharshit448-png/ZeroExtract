@@ -11,21 +11,17 @@ import sys
 import tempfile
 import threading
 import time
-from typing import Callable, Iterator, Sequence
+from typing import TYPE_CHECKING, Callable, Iterator, Sequence
 
 from zeroextract import __version__
+from zeroextract.app.preflight import PreflightReport, run_preflight
 from zeroextract.cli.ui import TerminalUI
 from zeroextract.cli.windows_setup import normalize_windows_path
-from zeroextract.formats.multi_volume import (
-    MultiVolumeStreamer,
-    deduplicate_archive_inputs,
-)
-from zeroextract.formats import rar_store
-from zeroextract.formats.rar_sparse import RarSparseExtractor
-from zeroextract.formats.sevenz_sparse import SevenZSparseExtractor
-from zeroextract.formats.zip_reverse import ZipEntry, ZipReverseExtractor
+from zeroextract.safety.exceptions import JournalError
 from zeroextract.safety.journal import TransactionJournal
-from zeroextract.safety.preverify import PreflightReport, run_preflight
+
+if TYPE_CHECKING:
+    from zeroextract.formats.zip_reverse import ZipEntry
 
 
 def create_parser() -> argparse.ArgumentParser:
@@ -280,6 +276,12 @@ def _execute_from_preflight(
     cancel_event: threading.Event | None,
     on_space_saved: Callable[[int], None] | None,
 ) -> int:
+    from zeroextract.formats import rar_store
+    from zeroextract.formats.multi_volume import MultiVolumeStreamer
+    from zeroextract.formats.rar_sparse import RarSparseExtractor
+    from zeroextract.formats.sevenz_sparse import SevenZSparseExtractor
+    from zeroextract.formats.zip_reverse import ZipEntry, ZipReverseExtractor
+
     archive_path = Path(report.archive_path)
     out_dir = Path(report.output_dir)
 
@@ -308,7 +310,7 @@ def _execute_from_preflight(
         except (InterruptedError, KeyboardInterrupt):
             ui.render_info(
                 f"Extraction paused/cancelled by user. '{archive_path.name}' may have been modified in-place; "
-                f"Keep '{store_journal}' to resume."
+                f"keep extracted files in '{out_dir}', remaining archive parts, and '{store_journal}' together to resume."
             )
             return 130
         except Exception as exc:
@@ -336,10 +338,14 @@ def _execute_from_preflight(
             ui.render_info(f"Extraction complete for '{archive_path.name}'.")
             return 0
         except (InterruptedError, KeyboardInterrupt):
-            j_note = f"Keep '{report.journal_path}' to resume." if report.journal_path else ""
+            j_note = (
+                f"keep extracted files in '{out_dir}', remaining archive parts, and '{report.journal_path}' together to resume."
+                if report.journal_path
+                else "keep extracted files and remaining archive parts together."
+            )
             ui.render_info(
                 f"Extraction paused/cancelled by user. '{archive_path.name}' may have been modified in-place; "
-                f"{j_note}".strip()
+                f"{j_note}"
             )
             return 130
         except Exception as exc:
@@ -354,8 +360,8 @@ def _execute_from_preflight(
     journal = TransactionJournal(archive_path, journal_path=str(journal_file))
     try:
         journal_state = journal.load_or_create()
-    except OSError as exc:
-        ui.render_error(f"Cannot create resume journal '{journal_file}': {exc}")
+    except (OSError, JournalError, ValueError) as exc:
+        ui.render_error(f"Cannot load or create resume journal '{journal_file}': {exc}")
         return 1
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -386,7 +392,10 @@ def _execute_from_preflight(
                 password=password,
                 on_space_saved=on_space_saved,
                 cancel_event=cancel_event,
-                on_member_extracted=lambda member: journal.mark_completed(member, 0, 0),
+                completed_members=journal.completed_members,
+                on_member_committed=lambda member, sz, crc: journal.mark_completed(
+                    member, sz, crc, flush=True
+                ),
                 on_volume_done=lambda path, idx: journal.mark_volume_unlinked(Path(path).name),
             )
             ui.render_info(
@@ -412,7 +421,10 @@ def _execute_from_preflight(
                 password=password,
                 on_space_saved=on_space_saved,
                 cancel_event=cancel_event,
-                on_member_extracted=lambda member: journal.mark_completed(member, 0, 0),
+                completed_members=journal.completed_members,
+                on_member_committed=lambda member, sz, crc: journal.mark_completed(
+                    member, sz, crc, flush=True
+                ),
             )
             ui.render_info(
                 f"Successfully extracted {extracted_count} files from '{archive_path.name}' into '{out_dir}'."
@@ -422,7 +434,6 @@ def _execute_from_preflight(
 
         # Single-file ZIP / ZIP64 reverse extraction
         saved_entries = journal_state.get("planned_entries") or report.entries_preview
-        completed_set = journal.completed_member_names
         if saved_entries:
             planned_zip_entries = [
                 ZipEntry(
@@ -473,8 +484,16 @@ def _execute_from_preflight(
                 for e in scanned
             ])
 
-        ui.render_info(f"Extracting '{archive_path.name}' via reverse tail-truncation + sparse hole-punching...")
-        total_uncomp = sum(e.uncompressed_size for e in scanned if e.filename not in completed_set)
+        completed_map = TransactionJournal.resolve_completed_entries(
+            journal.completed_members,
+            scanned,
+        )
+        ui.render_info(f"Extracting '{archive_path.name}' via reverse tail-truncation...")
+        total_uncomp = sum(
+            e.uncompressed_size
+            for e in scanned
+            if TransactionJournal.entry_record_id(e.filename, e.local_header_offset) not in completed_map
+        )
         start_time = time.monotonic()
         completed_bytes = 0
 
@@ -495,11 +514,18 @@ def _execute_from_preflight(
 
         extractor.extract(
             output_dir=str(out_dir),
-            on_member_extracted=lambda member: journal.mark_completed(member, 0, 0, flush=True),
+            on_entry_extracted=lambda e: journal.mark_completed(
+                e.filename,
+                e.uncompressed_size,
+                e.crc32,
+                flush=True,
+                record_id=TransactionJournal.entry_record_id(e.filename, e.local_header_offset),
+                local_header_offset=e.local_header_offset,
+            ),
             on_bytes_progress=zip_bytes_progress,
             cancel_event=cancel_event,
             on_space_saved=on_space_saved,
-            completed_members=completed_set if completed_set else None,
+            completed_members=journal.completed_members if journal.completed_members else None,
         )
         if total_uncomp > 0:
             elapsed = max(0.001, time.monotonic() - start_time)
@@ -528,7 +554,7 @@ def _execute_from_preflight(
         )
         ui.render_info(
             f"Extraction paused/cancelled by user. {in_place_note}"
-            f"Keep '{journal_file}' to resume."
+            f"keep extracted files in '{out_dir}', remaining archive parts, and '{journal_file}' together to resume."
         )
         return 130
     except Exception as exc:
@@ -559,6 +585,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if getattr(args, "gui", False):
         from zeroextract.cli.gui import launch_gui
+        from zeroextract.formats.multi_volume import deduplicate_archive_inputs
+
         gui_targets = (
             deduplicate_archive_inputs([_normalize_path(a) for a in args.archive])
             if args.archive
@@ -582,6 +610,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.chunk_size <= 0:
         sys.stderr.write(f"zeroextract: error: --chunk-size must be positive: {args.chunk_size}\n")
         return 2
+
+    from zeroextract.formats.multi_volume import deduplicate_archive_inputs
 
     ui = TerminalUI(stream=sys.stdout, quiet=args.quiet, verbose=args.verbose)
 

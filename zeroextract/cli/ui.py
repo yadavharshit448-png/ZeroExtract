@@ -24,6 +24,8 @@ class TerminalUI:
         self.quiet = quiet
         self.verbose = verbose
         self._last_render_time = 0.0
+        self._progress_sample: tuple[float, int] | None = None
+        self._sampled_speed = 0.0
         self._is_tty = hasattr(self.stream, "isatty") and self.stream.isatty()
 
         # Check for unicode block character support
@@ -66,6 +68,29 @@ class TerminalUI:
         s = secs % 60
         return f"{mins:02d}:{s:02d}"
 
+    def progress_metrics(
+        self, current_bytes: int, total_bytes: int, speed: float = 0.0, eta: float = 0.0,
+    ) -> tuple[str, str]:
+        """Estimate missing rates from changes in reported bytes."""
+        now = time.monotonic()
+        sample = self._progress_sample
+        if sample is None or current_bytes < sample[1]:
+            self._progress_sample = (now, current_bytes)
+            self._sampled_speed = 0.0
+        elif now - sample[0] >= 0.25 and current_bytes > sample[1]:
+            rate = (current_bytes - sample[1]) / (now - sample[0])
+            self._sampled_speed = (self._sampled_speed + rate) / 2 if self._sampled_speed else rate
+            self._progress_sample = (now, current_bytes)
+
+        rate = speed if math.isfinite(speed) and speed > 0 else self._sampled_speed
+        remaining = max(0, total_bytes - current_bytes)
+        if remaining == 0:
+            eta = 0.0
+        elif not math.isfinite(eta) or eta <= 0:
+            eta = math.ceil(remaining / rate) if rate > 0 else -1
+
+        return self.format_throughput(rate) if rate > 0 else "—", self.format_eta(eta)
+
     def render_error(self, msg: str) -> None:
         """Renders an error message to the output stream."""
         err_msg = f"[ERROR] {msg}\n"
@@ -107,8 +132,7 @@ class TerminalUI:
         ratio = max(0.0, min(1.0, ratio))
         pct = ratio * 100.0
 
-        speed_str = self.format_throughput(speed)
-        eta_str = self.format_eta(eta)
+        speed_str, eta_str = self.progress_metrics(current_bytes, total_bytes, speed, eta)
 
         cols = 80
         try:
