@@ -11,6 +11,7 @@ import ctypes.util
 import errno
 import os
 import sys
+import tempfile
 from contextlib import contextmanager
 from ctypes import wintypes
 from typing import Any, Generator, Sequence
@@ -184,11 +185,35 @@ def get_volume_root(path: str | os.PathLike) -> str:
 
 
 class SparsePuncher:
-    """Manages Windows NTFS/ReFS and Linux fallocate sparse file operations."""
+    """Manages sparse file operations on Windows, Linux, and macOS."""
 
     def __init__(self, kernel32_dll: Any = None, libc_cdll: Any = None) -> None:
         self._k32 = kernel32_dll or _kernel32
         self._libc = libc_cdll or _libc
+
+    def _supports_posix_punch(self) -> bool:
+        if sys.platform == "darwin":
+            return hasattr(os, "SEEK_DATA") and hasattr(os, "SEEK_HOLE")
+        return self._libc is not None and hasattr(self._libc, "fallocate")
+
+    def _probe_macos_volume(self, path: str | os.PathLike) -> bool:
+        directory = os.path.realpath(path)
+        if not os.path.isdir(directory):
+            directory = os.path.dirname(directory)
+        block = 65536
+        try:
+            with tempfile.TemporaryFile(dir=directory) as probe:
+                probe.write(b"X" * (block * 3))
+                probe.flush()
+                fd = probe.fileno()
+                os.fsync(fd)
+                before = os.fstat(fd).st_blocks
+                self.punch_hole(fd, block, block)
+                os.fsync(fd)
+                return (os.fstat(fd).st_blocks < before
+                        and not self.get_allocated_ranges(fd, block, block))
+        except (OSError, SparseError):
+            return False
 
     def is_sparse_supported(self, path: str | os.PathLike) -> bool:
         """Queries volume filesystem flags to check if sparse files are supported.
@@ -200,7 +225,9 @@ class SparsePuncher:
             True if volume supports sparse files, False otherwise.
         """
         if self._k32 is None:
-            return bool(self._libc is not None and hasattr(self._libc, "fallocate"))
+            if not self._supports_posix_punch():
+                return False
+            return sys.platform != "darwin" or self._probe_macos_volume(path)
 
         root = get_volume_root(path)
         vol_name = ctypes.create_unicode_buffer(261)
@@ -240,9 +267,9 @@ class SparsePuncher:
             SparseError: If setting sparse attribute fails.
         """
         if self._k32 is None:
-            if self._libc is not None and hasattr(self._libc, "fallocate"):
+            if self._supports_posix_punch():
                 return True
-            raise SparseError("Sparse files are only supported on Windows or Linux.")
+            raise SparseError("Sparse files are unavailable on this platform.")
 
         with self._resolve_handle(file_path_or_handle, access=GENERIC_READ | GENERIC_WRITE) as h:
             bytes_returned = wintypes.DWORD(0)
@@ -292,8 +319,8 @@ class SparsePuncher:
         if length == 0:
             return 0
 
-        if self._k32 is None and not (self._libc is not None and hasattr(self._libc, "fallocate")):
-            raise SparseError("Sparse hole punching is only supported on Windows or Linux.")
+        if self._k32 is None and not self._supports_posix_punch():
+            raise SparseError("Sparse hole punching is unavailable on this platform.")
 
         # Compute cluster-aligned deallocation range
         # Start offset aligns UP to ensure no preceding bytes are destroyed.
@@ -310,6 +337,15 @@ class SparsePuncher:
             return 0
 
         if self._k32 is None:
+            if sys.platform == "darwin":
+                from zeroextract.fs._macos import punch_hole
+
+                with self._resolve_fd(file_path_or_handle, os.O_RDWR) as fd:
+                    try:
+                        punch_hole(fd, aligned_start, aligned_end - aligned_start)
+                    except OSError as exc:
+                        raise SparseError(f"F_PUNCHHOLE failed: {exc}", win_error=exc.errno) from exc
+                return aligned_end - aligned_start
             return self._punch_hole_linux(file_path_or_handle, aligned_start, aligned_end - aligned_start)
 
         with self._resolve_handle(file_path_or_handle, access=GENERIC_READ | GENERIC_WRITE) as h:
@@ -367,9 +403,9 @@ class SparsePuncher:
             List of (offset, length) tuples of allocated physical byte ranges.
         """
         if self._k32 is None:
-            if sys.platform.startswith("linux") and hasattr(os, "SEEK_DATA") and hasattr(os, "SEEK_HOLE"):
-                return self._get_allocated_ranges_linux(file_path_or_handle, query_offset, query_length)
-            raise SparseError("Allocated range query is only supported on Windows or Linux.")
+            if hasattr(os, "SEEK_DATA") and hasattr(os, "SEEK_HOLE"):
+                return self._get_allocated_ranges_posix(file_path_or_handle, query_offset, query_length)
+            raise SparseError("Allocated range queries are unavailable on this platform.")
 
         with self._resolve_handle(file_path_or_handle, access=GENERIC_READ) as h:
             if query_length is None:
@@ -520,13 +556,13 @@ class SparsePuncher:
                 )
         return length
 
-    def _get_allocated_ranges_linux(
+    def _get_allocated_ranges_posix(
         self,
         file_path_or_handle: Any,
         query_offset: int = 0,
         query_length: int | None = None,
     ) -> list[tuple[int, int]]:
-        """Queries allocated data ranges on Linux using lseek(SEEK_DATA / SEEK_HOLE)."""
+        """Queries allocated data ranges using lseek(SEEK_DATA / SEEK_HOLE)."""
         with self._resolve_fd(file_path_or_handle, os.O_RDONLY) as fd:
             file_size = os.fstat(fd).st_size
             end_limit = file_size if query_length is None else min(file_size, query_offset + query_length)
@@ -555,8 +591,9 @@ class SparsePuncher:
                         raise SparseError(f"lseek(SEEK_HOLE) failed: {exc}") from exc
 
                 region_end = min(hole_start, end_limit)
-                if region_end > data_start:
-                    ranges.append((data_start, region_end - data_start))
+                if region_end <= data_start:
+                    raise SparseError("Filesystem returned an invalid allocated range.")
+                ranges.append((data_start, region_end - data_start))
                 pos = region_end
 
             return ranges

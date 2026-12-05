@@ -18,7 +18,7 @@ import zlib
 from zeroextract.formats.zip_reverse import PathTraversalError, _sanitize_path
 from zeroextract.fs.headroom import HeadroomMonitor, LowHeadroomError
 from zeroextract.fs.sparse import SparseError, SparsePuncher
-from zeroextract.safety.journal import durable_replace
+from zeroextract.safety.journal import durable_replace, sync_file
 
 logger = logging.getLogger(__name__)
 
@@ -208,7 +208,7 @@ class ChunkedSparseExtractor:
                         last_punched_end = aligned_end
 
                 dest_file.flush()
-                os.fsync(dest_file.fileno())
+                sync_file(dest_file.fileno())
 
             # Integrity checks
             if expected_crc32 is not None and running_crc32 != expected_crc32:

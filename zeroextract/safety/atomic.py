@@ -15,7 +15,7 @@ from typing import Iterable
 import zlib
 
 from zeroextract.safety.exceptions import ChecksumError
-from zeroextract.safety.journal import durable_replace
+from zeroextract.safety.journal import durable_replace, sync_file
 
 
 class AtomicWriter:
@@ -77,7 +77,7 @@ class AtomicWriter:
                         total_bytes += len(chunk)
                         computed_crc = zlib.crc32(chunk, computed_crc)
                 f.flush()
-                os.fsync(f.fileno())
+                sync_file(f.fileno())
 
             computed_crc &= 0xFFFFFFFF
 

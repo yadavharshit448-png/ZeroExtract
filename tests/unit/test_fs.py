@@ -41,6 +41,22 @@ from zeroextract.fs import (
 class TestSparsePuncher:
     """Tests for Windows NTFS sparse file hole puncher."""
 
+    @pytest.mark.skipif(sys.platform != "darwin", reason="Requires macOS APFS")
+    def test_macos_reclaims_physical_blocks(self, tmp_path) -> None:
+        puncher = SparsePuncher()
+        target = tmp_path / "archive.bin"
+        block = 65536
+        target.write_bytes(b"A" * block + b"B" * block + b"C" * block)
+        assert puncher.is_sparse_supported(target)
+        assert puncher.mark_as_sparse(target)
+        before = target.stat().st_blocks
+
+        # Unaligned bounds must preserve the neighboring blocks.
+        assert puncher.punch_hole(target, 1, block * 3 - 2) == block
+        assert target.stat().st_blocks < before
+        assert puncher.get_allocated_ranges(target, block, block) == []
+        assert target.read_bytes() == b"A" * block + bytes(block) + b"C" * block
+
     def test_cluster_alignment_calculations(self) -> None:
         """Verifies inward cluster-boundary alignment math."""
         puncher = SparsePuncher()

@@ -642,6 +642,19 @@ class TestRarSupport:
 class TestDirectZipContractAndExternalRecovery:
     """Tests for direct ZIP journal-collision API (Q1), staging ownership & killed subprocess restart (R4, N2)."""
 
+    @pytest.mark.skipif(sys.platform != "darwin", reason="Requires macOS path semantics")
+    @pytest.mark.parametrize("names", [("Readme.txt", "README.txt"), ("caf\u00e9.txt", "cafe\u0301.txt"),
+                                      ("Files", "files/nested.txt")])
+    def test_macos_rejects_aliases_before_mutating_archive(self, tmp_path, names) -> None:
+        archive = tmp_path / "data.zip"
+        create_simple_zip(archive, {name: b"contents" for name in names})
+        original = archive.read_bytes()
+        out = tmp_path / "out"
+        with pytest.raises(FileExistsError, match="[Cc]ollis?i?on|collides"):
+            ZipReverseExtractor(archive).extract_all(out)
+        assert archive.read_bytes() == original
+        assert not out.exists() or not list(out.iterdir())
+
     def test_direct_zip_extract_all_checks_journal_path_collision_before_mutation(self, tmp_path: Path) -> None:
         import hashlib
 

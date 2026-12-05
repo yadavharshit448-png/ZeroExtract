@@ -22,7 +22,8 @@ from zeroextract.fs.headroom import HeadroomMonitor
 from zeroextract.fs.sparse import SparseError, SparsePuncher, get_volume_root
 from zeroextract.fs.volume_cleaner import VolumeCleaner
 from zeroextract.safety.exceptions import CorruptionError
-from zeroextract.safety.journal import durable_replace, sync_parent
+from zeroextract.safety.journal import durable_replace, sync_parent, sync_file
+from zeroextract.safety.paths import collision_key
 
 SIGNATURE = b"Rar!\x1a\x07\x00"
 BATCH = 16 * 1024 * 1024
@@ -70,11 +71,6 @@ class HeadroomEstimate(int):
         obj.filesystem_budgets = list(filesystem_budgets or [])
         return obj
 
-
-def _norm_path_key(path: Path) -> str:
-    resolved = path.resolve() if path.exists() else path.absolute()
-    text = str(resolved)
-    return os.path.normcase(text) if os.name == "nt" else text
 
 
 def _existing_ancestor(path: Path) -> Path:
@@ -364,8 +360,8 @@ def _validate_root_and_protected(volumes: list[Path], root: Path, journal: Path)
             raise FileExistsError(f"Output destination is not a directory: {root}")
     if journal.is_symlink() or cursor_path(journal).is_symlink():
         raise CorruptionError("Recovery metadata path cannot be a symlink")
-    protected_keys = {_norm_path_key(p) for p in [*volumes, journal, cursor_path(journal)]}
-    if _norm_path_key(root) in protected_keys:
+    protected_keys = {collision_key(p) for p in [*volumes, journal, cursor_path(journal)]}
+    if collision_key(root) in protected_keys:
         raise FileExistsError(f"Output destination aliases protected archive/journal path: {root}")
     for p in volumes:
         if p.exists() and not p.is_file():
@@ -389,7 +385,7 @@ def plan(volumes, root, journal, *, batch_size: int | None = None):
 
     effective_batch = BATCH if batch_size is None else max(1, int(batch_size))
     members = []
-    seen = {_norm_path_key(path) for path in [*volumes, journal, cursor_path(journal)]}
+    seen = {collision_key(path) for path in [*volumes, journal, cursor_path(journal)]}
     active = None
     running = 0
     for index, volume in enumerate(volumes):
@@ -407,7 +403,7 @@ def plan(volumes, root, journal, *, batch_size: int | None = None):
                 if active is None:
                     stage = staging(dest)
                     for path in (dest, stage):
-                        key = _norm_path_key(path)
+                        key = collision_key(path)
                         if key in seen or path.exists() and not (
                             path == dest and flags & 0xe0 == 0xe0 and dest.is_dir()
                         ):
@@ -470,7 +466,7 @@ def save_cursor(file, count):
     file.seek((count % 2) * 40)
     file.write(raw + hashlib.sha256(raw).digest())
     file.flush()
-    os.fsync(file.fileno())
+    sync_file(file.fileno())
 
 
 def read_cursor(file):
@@ -495,7 +491,7 @@ def manifest_key():
             with os.fdopen(fd, "wb") as f:
                 f.write(secrets.token_bytes(32))
                 f.flush()
-                os.fsync(f.fileno())
+                sync_file(f.fileno())
             try:
                 os.link(tmp, path)
                 sync_parent(path)
@@ -536,7 +532,7 @@ def stage_manifest(journal, state):
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump({"state": state, "mac": signature(journal, state)}, fh, separators=(",", ":"))
             fh.flush()
-            os.fsync(fh.fileno())
+            sync_file(fh.fileno())
         durable_replace(temp, journal)
     except Exception:
         if temp.exists():
@@ -1156,7 +1152,7 @@ def run_store(
                 new_path = Path(new_name)
                 try:
                     with os.fdopen(fd, "wb") as new_file:
-                        os.fsync(new_file.fileno())
+                        sync_file(new_file.fileno())
                     durable_replace(new_path, temp)
                 except Exception:
                     if new_path.exists():
@@ -1185,7 +1181,7 @@ def run_store(
                         if out.write(data) != count:
                             raise OSError("Short output write")
                         out.flush()
-                        os.fsync(out.fileno())
+                        sync_file(out.fileno())
                     out.seek(output_offset)
                     if hashlib.sha256(out.read(count)).hexdigest() != digest:
                         raise CorruptionError(f"Output differs from checkpoint: {path} at {output_offset}")
@@ -1211,7 +1207,7 @@ def run_store(
                 if not published:
                     out.truncate(member["size"])
                     out.flush()
-                    os.fsync(out.fileno())
+                    sync_file(out.fileno())
                 out.seek(0)
                 crc = 0
                 while data := out.read(1024 * 1024):

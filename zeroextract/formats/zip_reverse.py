@@ -20,7 +20,8 @@ import zlib
 
 from zeroextract.fs.sparse import SparseError, SparsePuncher
 from zeroextract.fs.truncator import ReverseTruncator, TruncateError
-from zeroextract.safety.journal import TransactionJournal, durable_replace, sync_parent
+from zeroextract.safety.journal import TransactionJournal, durable_replace, sync_parent, sync_file
+from zeroextract.safety.paths import collision_key
 
 logger = logging.getLogger(__name__)
 
@@ -116,11 +117,6 @@ def _sanitize_path(filename: str, output_dir: Path) -> Path:
     return target
 
 
-def _norm_path_key(path: Path) -> str:
-    """Returns a case-normalized path key for collision detection."""
-    text = str(path.resolve() if path.exists() else path.absolute())
-    return os.path.normcase(text) if os.name == "nt" else text
-
 
 def verify_extracted_output(
     target: Path,
@@ -181,29 +177,29 @@ def validate_zip_output_collisions(
     """Rejects duplicate destination targets, staging collisions, and parent-file conflicts."""
     seen_paths: set[str] = set()
     if archive_path is not None:
-        seen_paths.add(_norm_path_key(Path(archive_path)))
+        seen_paths.add(collision_key(Path(archive_path)))
     if journal_path is not None:
-        seen_paths.add(_norm_path_key(Path(journal_path)))
+        seen_paths.add(collision_key(Path(journal_path)))
 
-    file_dests: set[Path] = set()
+    file_dests: set[str] = set()
     resolved_dests: list[Path] = []
     for entry in entries:
         dest = _sanitize_path(entry.filename, out_root)
-        dkey = _norm_path_key(dest)
+        dkey = collision_key(dest)
         if dkey in seen_paths:
             raise FileExistsError(f"Output collision: {dest}")
         seen_paths.add(dkey)
         resolved_dests.append(dest)
         if not entry.is_dir:
-            file_dests.add(dest)
+            file_dests.add(dkey)
             stage = dest.with_name(dest.name + ".unpack_part")
-            skey = _norm_path_key(stage)
+            skey = collision_key(stage)
             if skey in seen_paths:
                 raise FileExistsError(f"Output collision: {stage}")
             seen_paths.add(skey)
 
     for entry, dest in zip(entries, resolved_dests):
-        if any(parent in file_dests for parent in dest.parents):
+        if any(collision_key(parent) in file_dests for parent in dest.parents):
             raise FileExistsError(f"Output path collides with parent file: {entry.filename}")
 
 
@@ -850,7 +846,7 @@ class ZipReverseExtractor:
                             on_bytes_progress(len(trailing), entry.filename)
 
                 out_f.flush()
-                os.fsync(out_f.fileno())
+                sync_file(out_f.fileno())
 
             # Verification: CRC32 check
             if entry.crc32 != 0 or bytes_written > 0:
@@ -921,7 +917,7 @@ class ZipReverseExtractor:
                     if on_bytes_progress is not None:
                         on_bytes_progress(len(chunk), entry.filename)
                 dst.flush()
-                os.fsync(dst.fileno())
+                sync_file(dst.fileno())
         durable_replace(temp_target, target)
         return str(target)
 

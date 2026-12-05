@@ -19,6 +19,16 @@ from typing import Any, Sequence
 from zeroextract.safety.exceptions import JournalError
 
 
+def sync_file(fd: int) -> None:
+    """Flush file data before relying on it to reclaim source bytes."""
+    if sys.platform == "darwin":
+        import fcntl
+
+        fcntl.fcntl(fd, fcntl.F_FULLFSYNC)
+    else:
+        os.fsync(fd)
+
+
 def sync_parent(path: Path | str) -> None:
     """Persist the directory entry and any newly created ancestors on POSIX."""
     if os.name != "posix":
@@ -557,7 +567,7 @@ class TransactionJournal:
             with open(tmp_p, "w", encoding="utf-8") as f:
                 f.write(raw_json)
                 f.flush()
-                os.fsync(f.fileno())
+                sync_file(f.fileno())
 
             durable_replace(tmp_p, self._journal_p)
         except Exception:

@@ -12,11 +12,8 @@ import zlib
 
 from zeroextract.safety.exceptions import CorruptionError
 from zeroextract.safety.journal import durable_replace
+from zeroextract.safety.paths import collision_key
 
-
-def _norm_key(path: Path) -> str:
-    text = str(path.resolve() if path.exists() else path.absolute())
-    return os.path.normcase(text) if os.name == "nt" else text
 
 
 def compute_file_crc32(path: Path) -> int:
@@ -39,7 +36,7 @@ def validate_external_targets(
     resolved: list[tuple[Any, Path]] = []
     for entry in entries:
         dest = target_fn(out_dir, entry.name)
-        dkey = _norm_key(dest)
+        dkey = collision_key(dest)
         if dkey in seen:
             raise FileExistsError(f"Output collision: {dest}")
         seen.add(dkey)
@@ -47,7 +44,7 @@ def validate_external_targets(
         if not entry.is_dir:
             file_dests.add(dest)
             stage = dest.with_name(dest.name + ".unpack_part")
-            skey = _norm_key(stage)
+            skey = collision_key(stage)
             if skey in seen:
                 raise FileExistsError(f"Output collision: {stage}")
             seen.add(skey)
@@ -165,8 +162,8 @@ def extract_to_file(
         raise FileExistsError(target)
     stage = target.with_name(target.name + ".unpack_part")
     if stage.exists():
-        owned_keys = {_norm_key(Path(p)) for p in (reclaim_staging_paths or ())}
-        if _norm_key(stage) not in owned_keys:
+        owned_keys = {collision_key(Path(p)) for p in (reclaim_staging_paths or ())}
+        if collision_key(stage) not in owned_keys:
             raise FileExistsError(
                 f"Existing unowned staging file blocks extraction at '{stage}'. "
                 f"Remove or move '{stage}' before retrying."

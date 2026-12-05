@@ -35,18 +35,14 @@ from zeroextract.formats.zip_reverse import (
 from zeroextract.fs.headroom import HeadroomMonitor
 from zeroextract.fs.volume_cleaner import VolumeCleanError, VolumeCleaner
 from zeroextract.safety.exceptions import CorruptionError
-from zeroextract.safety.journal import durable_replace, sync_parent
+from zeroextract.safety.journal import durable_replace, sync_parent, sync_file
+from zeroextract.safety.paths import collision_key
 
 logger = logging.getLogger(__name__)
 
 RAR_STORE_JOURNAL_SUFFIX = ".rar-store-journal.json"
 ZIP_JOURNAL_SUFFIX = ".zip-multi-journal.json"
 
-
-def _norm_key(path: Path) -> str:
-    resolved = path.resolve() if path.exists() else path.absolute()
-    text = str(resolved)
-    return os.path.normcase(text) if os.name == "nt" else text
 
 
 @dataclass
@@ -490,12 +486,12 @@ class MultiVolumeStreamer:
             self._validate_zip_root(out_path, volumes, journal_p)
 
             # Verify completed and uncompleted output paths
-            seen_out: set[str] = {_norm_key(Path(v.path)) for v in volumes} | {_norm_key(journal_p)}
+            seen_out: set[str] = {collision_key(Path(v.path)) for v in volumes} | {collision_key(journal_p)}
             for m in members:
                 dest = _sanitize_path(m["filename"], out_path)
                 stage = dest.with_name(dest.name + ".unpack_part")
-                seen_out.add(_norm_key(dest))
-                seen_out.add(_norm_key(stage))
+                seen_out.add(collision_key(dest))
+                seen_out.add(collision_key(stage))
                 if m["filename"] in completed_set:
                     if m["is_dir"]:
                         if not dest.is_dir():
@@ -603,18 +599,18 @@ class MultiVolumeStreamer:
                     infolist = zf.infolist()
                     infolist.sort(key=lambda info: info.header_offset)
 
-                    seen = {_norm_key(Path(v.path)) for v in volumes} | {_norm_key(journal_p)}
+                    seen = {collision_key(Path(v.path)) for v in volumes} | {collision_key(journal_p)}
                     file_dests: set[Path] = set()
                     for info in infolist:
                         dest = _sanitize_path(info.filename, out_path)
-                        dkey = _norm_key(dest)
+                        dkey = collision_key(dest)
                         if dkey in seen or (check_output_collisions and dest.exists() and not (info.is_dir() and dest.is_dir())):
                             raise FileExistsError(dest)
                         seen.add(dkey)
                         if not info.is_dir():
                             file_dests.add(dest)
                             stage = dest.with_name(dest.name + ".unpack_part")
-                            skey = _norm_key(stage)
+                            skey = collision_key(stage)
                             if skey in seen or (check_output_collisions and stage.exists()):
                                 raise FileExistsError(stage)
                             seen.add(skey)
@@ -776,8 +772,8 @@ class MultiVolumeStreamer:
                 raise CorruptionError(f"Output destination cannot be a symlink: {out_path}")
             if not out_path.is_dir():
                 raise FileExistsError(f"Output destination is not a directory: {out_path}")
-        protected = {_norm_key(Path(v.path)) for v in volumes} | {_norm_key(journal_p)}
-        if _norm_key(out_path) in protected:
+        protected = {collision_key(Path(v.path)) for v in volumes} | {collision_key(journal_p)}
+        if collision_key(out_path) in protected:
             raise FileExistsError(f"Output destination aliases protected archive/journal path: {out_path}")
 
     def _compute_zip_budget(
@@ -1156,7 +1152,7 @@ class MultiVolumeStreamer:
                                     if (running_crc & 0xFFFFFFFF) != info.CRC:
                                         raise ZipChecksumError(f"CRC32 mismatch for {info.filename}")
                                     f_out.flush()
-                                    os.fsync(f_out.fileno())
+                                    sync_file(f_out.fileno())
                                 durable_replace(tmp_target, target_file)
                             except BaseException:
                                 if tmp_target.exists():
@@ -1245,7 +1241,7 @@ class MultiVolumeStreamer:
                     f"CRC32 mismatch for {member['filename']}: expected {member['crc32']:08x}, got {running_crc:08x}"
                 )
             f_out.flush()
-            os.fsync(f_out.fileno())
+            sync_file(f_out.fileno())
 
     def extract(
         self,
@@ -1342,7 +1338,7 @@ def deduplicate_archive_inputs(paths: list[str]) -> list[str]:
         # 1. Check existing resume sidecars first (even if part01 was deleted)
         existing_sc = next((sc for sc in _sidecar_candidates(p) if sc.exists()), None)
         if existing_sc is not None:
-            sc_key = f"sidecar:{_norm_key(existing_sc)}"
+            sc_key = f"sidecar:{collision_key(existing_sc)}"
             if sc_key not in seen_sets:
                 seen_sets.add(sc_key)
                 result.append(_pick_existing_resume_target(p, existing_sc, parsed_paths))
@@ -1359,12 +1355,12 @@ def deduplicate_archive_inputs(paths: list[str]) -> list[str]:
 
         if len(volumes) > 1:
             first_vol = str(Path(volumes[0]).resolve())
-            vol_key = f"vol:{_norm_key(Path(first_vol))}"
+            vol_key = f"vol:{collision_key(Path(first_vol))}"
             if vol_key not in seen_sets:
                 seen_sets.add(vol_key)
                 result.append(first_vol)
         else:
-            resolved_key = f"single:{_norm_key(p)}"
+            resolved_key = f"single:{collision_key(p)}"
             if resolved_key not in seen_sets:
                 seen_sets.add(resolved_key)
                 result.append(raw)

@@ -432,7 +432,7 @@ def test_fault_injection_matrix_preserves_uncommitted_bytes_and_recovers(
             return fh
 
         monkeypatch.setattr(Path, "open", wrapped_open_fsync)
-        real_fsync = os.fsync
+        real_fsync = store.sync_file
         fsync_hits = 0
 
         def failing_fsync(fd: int) -> None:
@@ -443,7 +443,7 @@ def test_fault_injection_matrix_preserves_uncommitted_bytes_and_recovers(
                     raise OSError(errno.EIO, "injected failure at output os.fsync")
             real_fsync(fd)
 
-        monkeypatch.setattr(os, "fsync", failing_fsync)
+        monkeypatch.setattr(store, "sync_file", failing_fsync)
 
     elif boundary == "cursor_save":
         real_save_cursor = store.save_cursor
