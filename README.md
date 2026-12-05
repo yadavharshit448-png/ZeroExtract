@@ -82,7 +82,7 @@ ZeroExtract utilizes a multi-layered filesystem and compression pipeline:
 ```
 
 1. **Unified Preflight & `--dry-run`**: CLI extraction, CLI `--dry-run`, GUI extraction, GUI dry-run, and the GUI Test button all route through `run_preflight()` (`PreflightShield.inspect()`). It validates headers, CRCs, passwords, and destination collisions without mutating any archive, then reports the selected strategy, what was verified, per-filesystem required/available bytes, and the first budget-exceeding point.
-2. **Reverse Tail-First Truncation & Sparse Hole-Punching (ZIP / ZIP64)**: Single ZIP/ZIP64 archives are extracted in **reverse order (tail-to-head)** with physical tail truncation after every member plus 64 KiB cluster-aligned sparse hole punching (`FSCTL_SET_ZERO_DATA` on NTFS/ReFS, `fallocate(FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE)` on Linux) for large entries.
+2. **Reverse Tail-First Truncation (ZIP / ZIP64)**: Single ZIP/ZIP64 archives are extracted in **reverse order (tail-to-head)** with physical tail truncation after every member is written to `.unpack_part`, flushed with `os.fsync`, CRC32-verified, and durably committed to disk.
 3. **Multipart RAR4 Store (`-m0`) Progressive Reclamation**: Multi-volume RAR4 Store sets are verified upfront and extracted in batches with `os.fsync`, SHA-256 readback verification, dual-slot `.cursor` checkpoints, HMAC-authenticated `.rar-store-journal.json` manifests, 64 KiB sparse hole-punching, and progressive intermediate volume unlinking (journaled via `unlink_intent` before deletion so crashes resume cleanly even after `part01` is gone).
 4. **Multipart ZIP Member-Level Reclamation**: Split ZIP sets (`.z01`/`.zip`, `.zip.001`) build a verified Central Directory + Local File Header dependency map with upfront CRC32 validation and an HMAC-authenticated `.zip-multi-journal.json` restart journal, unlinking consumed volumes progressively as dependent members are fsynced and atomically published (falling back to full source retention for unsafe/bit-3 layouts).
 5. **Conservative External Decoders (Compressed RAR / RAR5 / 7z)**: Compressed RAR4, RAR5, and 7z archives use `UnRAR` or `7z` with full source retention (no `compact /c`), upfront size/budget verification, and atomic `.unpack_part` staging.
@@ -101,19 +101,25 @@ ZeroExtract utilizes a multi-layered filesystem and compression pipeline:
 3. *(Optional)* Run **`install_context_menu.bat`** to install `zeroextract.exe` and `zeroextract-explorer.exe` into `%LOCALAPPDATA%\Programs\ZeroExtract\` and add the cascading **"ZeroExtract >"** Windows Explorer right-click menu (*Open*, *Extract files...*, *Extract to archive folder*, *Extract Here*, and *Test archive (Dry-Run)*) with single-instance coalescing for multi-part selections.
 
 ### Option 2: Install from Source (Python 3.9+)
-Clone or download this repository, then install with pip:
-```bash
-git clone https://github.com/yadavharshit448-png/zeroextract.git
-cd zeroextract
-pip install -e .
-```
+Tested on Python 3.9, 3.12, and 3.13 across Windows and Linux. Clone or download this repository, then choose either the dependency-free CLI install or the desktop GUI install:
+
+- **CLI only (pure Python stdlib, zero third-party dependencies):**
+  ```bash
+  git clone https://github.com/yadavharshit448-png/ZeroExtract.git
+  cd ZeroExtract
+  python -m pip install -e .
+  ```
+- **CLI + PySide6 Desktop GUI (`--gui`):**
+  ```bash
+  python -m pip install -e ".[gui]"
+  ```
 
 ### Option 3: Portable / No Installation Needed
-Run directly with Python:
+Run the CLI directly from a source checkout:
 ```bash
 python -m zeroextract --help
 ```
-or launch the desktop GUI:
+To launch the desktop GUI without an editable install, install the `[gui]` extra (or `PySide6-Essentials>=6.7.0`) first, then run:
 ```bash
 python -m zeroextract --gui
 ```
@@ -180,8 +186,8 @@ zeroextract "D:\Downloads\BigGame.zip" -o "D:\Games\BigGame"
 | Failure Mode | How ZeroExtract Protects Your Data |
 |---|---|
 | **Corrupted Download / Bad CRC** | Preflight Shield validates member CRCs before extraction. Aborts with 0 bytes extracted and 0 bytes truncated from archive. |
-| **Power Cut / Cancel Midway** | A sidecar journal (`.<archive>.zeroextract-journal.json`) beside the archive tracks completed files. Because ZIP extraction truncates the archive in-place, keep the sidecar journal to resume—even if you deleted the partial output folder (resuming extracts only remaining entries). |
-| **Missing EOCD / Lost Journal** | If a partially extracted ZIP lost both its EOCD and journal, pass `--recover` to validate remaining Local File Headers and CRCs in memory before resuming extraction. *Limitations:* `--recover` requires unambiguous entry boundaries and rejects encrypted entries, data-descriptor (`bit 3`) layouts, unsupported compression methods, and mid-entry truncations without modifying the archive. |
+| **Power Cut / Cancel Midway** | Keep the remaining archive parts, extracted output folder, and resume journal together to resume. Journals live beside the archive by default (`.<archive>.zeroextract-journal.json` for single ZIP, external RAR, and external 7z; `.<base>.rar-store-journal.json` + `.cursor` for multipart RAR4 Store; `.<base>.zip-multi-journal.json` for multipart ZIP; legacy `.unpack_journal.json` inside the output folder is also recognized). Because ZIP/multipart extraction reclaims already-completed parts in place, if earlier completed outputs are missing or altered after their archive bytes were removed, normal resume stops safely and preserves the remaining archive and journal—restore the missing files from backup before resuming. |
+| **Missing EOCD / Lost Journal** | If an unjournaled ZIP lost its EOCD after a partial extraction (while remaining entries are intact), pass `--recover` to validate remaining Local File Headers and CRCs in memory before resuming extraction. *Limitations:* `--recover` requires unambiguous entry boundaries and rejects encrypted entries, data-descriptor (`bit 3`) layouts, unsupported compression methods, and mid-entry truncations without modifying the archive. |
 | **Aborted Mid-File** | Active files are written to `.unpack_part`. On abort, `.unpack_part` is cleaned up so no broken files are left in the game folder. |
 | **Low Disk Headroom** | Headroom monitor checks free space continuously. If free disk space drops below `--min-headroom`, extraction safely pauses/aborts before disk fills. |
 | **Malicious Zip Slip** | Path traversal attacks (`../../evil.dll`) are sanitized and rejected with `PathTraversalError`. |

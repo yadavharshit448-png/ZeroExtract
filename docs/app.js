@@ -672,7 +672,9 @@
   var dlCopyStatus = document.getElementById('dl-copy-status');
   if (copyShaBtn && releaseShaEl) {
     copyShaBtn.addEventListener('click', function () {
-      copyTextSafe(releaseShaEl.textContent, copyShaBtn, dlCopyStatus);
+      var shaText = (releaseShaEl.textContent || '').trim();
+      if (!/^[a-f0-9]{64}$/i.test(shaText)) return;
+      copyTextSafe(shaText, copyShaBtn, dlCopyStatus);
     });
   }
 
@@ -693,7 +695,7 @@
       title: 'Win32 Sparse Files & Tail Truncation',
       paragraphs: [
         'On Windows, ZeroExtract uses FSCTL_SET_SPARSE and FSCTL_SET_ZERO_DATA via DeviceIoControl on NTFS and ReFS volumes, plus SetEndOfFile for tail truncation.',
-        'Single ZIP/ZIP64 archives extract tail-to-head with reverse tail truncation and intra-entry sparse hole punching; multipart RAR4 Store (-m0) archives punch 64 KB-aligned holes and progressively unlink finished volumes; compressed RAR/RAR5 and 7z archives retain sources via external decoders.'
+        'Single ZIP/ZIP64 archives extract tail-to-head with reverse tail truncation after durable member completion; multipart RAR4 Store (-m0) archives punch 64 KB-aligned holes and progressively unlink finished volumes; compressed RAR/RAR5 and 7z archives retain sources via external decoders.'
       ],
       code: 'DeviceIoControl(handle, FSCTL_SET_SPARSE, ...)\nDeviceIoControl(handle, FSCTL_SET_ZERO_DATA, &range, ...)\nSetEndOfFile(handle) // shrinks ZIP tail on disk'
     },
@@ -803,4 +805,166 @@
       setDrawerOpen(false);
     }
   });
+
+  /* ==========================================================================
+   * 8. Live GitHub Release Metadata Updater (Version, Size, SHA-256)
+   *    Falls back silently to the static HTML values on network/rate-limit errors.
+   * ========================================================================== */
+  (function syncLatestRelease() {
+    if (typeof window.fetch !== 'function') return;
+
+    var API_URL = 'https://api.github.com/repos/yadavharshit448-png/ZeroExtract/releases/latest';
+    var CACHE_KEY = 'zx_latest_release_v1';
+    var CACHE_TTL_MS = 10 * 60 * 1000;
+
+    function formatMegabytes(bytes) {
+      return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+    }
+
+    function parseReleaseRecord(data) {
+      if (!data || typeof data.tag_name !== 'string' || !data.tag_name.trim()) return null;
+      var rawTag = data.tag_name.trim();
+      var versionTag = rawTag.charAt(0) === 'v' ? rawTag : 'v' + rawTag;
+      var assets = Array.isArray(data.assets) ? data.assets : [];
+      var exeAsset = null;
+      for (var a = 0; a < assets.length; a++) {
+        if (assets[a] && assets[a].name === 'zeroextract.exe') {
+          exeAsset = assets[a];
+          break;
+        }
+      }
+      if (!exeAsset) return null;
+      if (typeof exeAsset.browser_download_url !== 'string' ||
+          exeAsset.browser_download_url.indexOf('https://github.com/') !== 0) {
+        return null;
+      }
+      var sizeBytes = typeof exeAsset.size === 'number' && exeAsset.size > 0 ? exeAsset.size : 0;
+      if (!sizeBytes) return null;
+
+      var sha256 = null;
+      if (typeof exeAsset.digest === 'string') {
+        var digest = exeAsset.digest.trim();
+        if (digest.indexOf('sha256:') === 0) {
+          var hex = digest.slice(7).toLowerCase();
+          if (/^[a-f0-9]{64}$/.test(hex)) {
+            sha256 = hex;
+          }
+        }
+      }
+
+      return {
+        versionTag: versionTag,
+        assetUrl: exeAsset.browser_download_url,
+        sizeBytes: sizeBytes,
+        sizeLabel: formatMegabytes(sizeBytes),
+        sha256: sha256
+      };
+    }
+
+    function applyReleaseData(data) {
+      var record = parseReleaseRecord(data);
+      if (!record) return false;
+
+      var versionBadges = document.querySelectorAll('[data-release-version]');
+      for (var i = 0; i < versionBadges.length; i++) {
+        versionBadges[i].textContent = record.versionTag;
+      }
+
+      var terminalEl = document.querySelector('[data-release-terminal]');
+      if (terminalEl) {
+        terminalEl.textContent = 'zeroextract ' + record.versionTag + ' \u00B7 Windows & Linux CLI';
+      }
+
+      var warpSubEl = document.querySelector('[data-release-warp-sub]');
+      if (warpSubEl) {
+        warpSubEl.textContent = 'Download ZeroExtract ' + record.versionTag + ' free for Windows, or install the Python CLI on Linux. 100% offline, zero telemetry.';
+      }
+
+      var footerSummaryEl = document.querySelector('[data-release-footer-summary]');
+      if (footerSummaryEl) {
+        footerSummaryEl.textContent = 'ZeroExtract ' + record.versionTag + ' \u00B7 Free & Open Source (MIT License) \u00B7 Windows & Linux.';
+      }
+
+      var footerLegalEl = document.querySelector('[data-release-footer-legal]');
+      if (footerLegalEl) {
+        footerLegalEl.textContent = 'ZeroExtract ' + record.versionTag + ' \u00B7 MIT License \u00B7 Copyright 2026 Harshit Yadav';
+      }
+
+      var dlBtn = document.getElementById('download-exe-btn');
+      if (dlBtn) {
+        dlBtn.setAttribute('href', record.assetUrl);
+      }
+
+      var dlLabel = document.getElementById('download-exe-label');
+      if (dlLabel) {
+        dlLabel.textContent = 'Download zeroextract.exe (' + record.sizeLabel + ')';
+      }
+
+      var assetMetaEl = document.getElementById('release-asset-meta');
+      if (assetMetaEl) {
+        while (assetMetaEl.firstChild) assetMetaEl.removeChild(assetMetaEl.firstChild);
+        var codeEl = document.createElement('code');
+        codeEl.textContent = 'zeroextract.exe';
+        assetMetaEl.appendChild(codeEl);
+        assetMetaEl.appendChild(
+          document.createTextNode(
+            ' \u00B7 ' + record.versionTag + ' \u00B7 ' + record.sizeLabel + ' (' + record.sizeBytes.toLocaleString('en-US') + ' bytes)'
+          )
+        );
+      }
+
+      var shaEl = document.getElementById('release-sha256');
+      var shaCopy = document.getElementById('copy-sha-btn');
+      if (shaEl) {
+        if (record.sha256) {
+          shaEl.textContent = record.sha256;
+          if (shaCopy) {
+            shaCopy.removeAttribute('hidden');
+            shaCopy.disabled = false;
+          }
+        } else {
+          shaEl.textContent = 'Unavailable for this release \u2014 verify on GitHub Releases';
+          if (shaCopy) {
+            shaCopy.setAttribute('hidden', '');
+            shaCopy.disabled = true;
+          }
+        }
+      }
+      return true;
+    }
+
+    try {
+      if (window.sessionStorage) {
+        var cachedRaw = sessionStorage.getItem(CACHE_KEY);
+        if (cachedRaw) {
+          var cached = JSON.parse(cachedRaw);
+          if (cached && typeof cached.ts === 'number' && (Date.now() - cached.ts) < CACHE_TTL_MS &&
+              applyReleaseData(cached.data)) {
+            return;
+          }
+        }
+      }
+    } catch (_) {
+      /* ignore storage errors */
+    }
+
+    window.fetch(API_URL, { headers: { Accept: 'application/vnd.github+json' } })
+      .then(function (resp) {
+        if (!resp || !resp.ok) return null;
+        return resp.json();
+      })
+      .then(function (data) {
+        if (!applyReleaseData(data)) return;
+        try {
+          if (window.sessionStorage) {
+            sessionStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), data: data }));
+          }
+        } catch (_) {
+          /* ignore storage errors */
+        }
+      })
+      .catch(function () {
+        /* keep static HTML fallback values */
+      });
+  })();
 })();
