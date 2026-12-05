@@ -1125,16 +1125,18 @@ def test_real_quota_compressed_zip_reclaims_and_handles_out_of_space(tmp_path: P
 
         # Now fill the bounded volume almost completely so a real write hits ENOSPC
         zp_full = work / "quota_enospc.zip"
+        member_size = 16 * 1024**2
         large_members = {
-            "a.bin": b"A" * (8 * 1024 * 1024),
-            "b.bin": b"B" * (8 * 1024 * 1024),
+            "a.bin": b"A" * member_size,
+            "b.bin": b"B" * member_size,
         }
         create_simple_zip(zp_full, large_members, compression=zipfile.ZIP_DEFLATED)
         orig_full_sha = hashlib.sha256(zp_full.read_bytes()).hexdigest()
 
-        # Leave ~2 MB free so preflight sees <16 MB -> refuses before any mutation
-        _fill_volume(work / "filler_enospc", 2 * 1024**2)
-        assert shutil.disk_usage(work).free < 8 * 1024**2
+        # Keep space for APFS metadata, but less than a single member needs.
+        filler = work / "filler_enospc"
+        _fill_volume(filler, 12 * 1024**2)
+        assert shutil.disk_usage(work).free < member_size
 
         out_enospc = work / "out_enospc"
         assert main([str(zp_full), "-o", str(out_enospc), "--min-headroom", "0", "-q"]) == 1
