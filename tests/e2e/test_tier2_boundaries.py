@@ -1086,12 +1086,16 @@ class TestF10TransactionJournalBoundaries(unittest.TestCase):
         self.assertFalse(journal.is_completed("pending_file.bin"))
 
     def test_journal_file_contains_invalid_json(self) -> None:
-        """Corrupted/truncated JSON journal catches JSONDecodeError and recovers clean state."""
+        """Corrupted/truncated JSON journal raises JournalError and preserves file on disk."""
         if not HAS_M3:
             self.skipTest("Requires Milestone M3: zeroextract.safety not yet implemented")
-        self.journal_path.write_text('{"schema_version": 1, "completed_members": [MALFORMED_TRUNCATED', encoding="utf-8")
-        journal = TransactionJournal.load_or_create(self.journal_path)
-        self.assertFalse(journal.is_completed("any_member"))
+        from zeroextract.safety.exceptions import JournalError
+
+        raw_malformed = '{"schema_version": 1, "completed_members": [MALFORMED_TRUNCATED'
+        self.journal_path.write_text(raw_malformed, encoding="utf-8")
+        with self.assertRaises(JournalError):
+            TransactionJournal.load_or_create(self.journal_path)
+        self.assertEqual(self.journal_path.read_text(encoding="utf-8"), raw_malformed)
 
     def test_journal_file_contains_future_version_schema(self) -> None:
         """Journal with future schema version (e.g. 9999) is rejected with ValueError."""

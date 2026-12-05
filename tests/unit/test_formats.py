@@ -195,61 +195,118 @@ class TestZipReverseExtractor:
         with pytest.raises(UnsupportedCompressionError):
             extractor.extract_all(out_dir)
 
-    @pytest.mark.skipif(sys.platform != "win32", reason="Requires Windows NTFS sparse file support")
-    def test_intra_entry_sparse_hole_punching_large_member(self, tmp_path: Path) -> None:
-        """Verifies large compressed entries trigger intra-entry sparse hole punching during extraction."""
-        puncher = SparsePuncher()
-        if not puncher.is_sparse_supported(tmp_path):
-            pytest.skip("Volume does not support sparse files.")
+    def test_tail_reclamation_only_after_durable_completion_and_safe_retry(self, tmp_path: Path) -> None:
+        """Verifies tail reclamation waits for durable commit and retry succeeds after cancel/write failure (R1)."""
+        import threading
 
-        zip_file = tmp_path / "large_sparse_entry.zip"
-        out_dir = tmp_path / "out_large_sparse"
+        zip_file = tmp_path / "large_tail_entry.zip"
+        out_dir = tmp_path / "out_large_tail"
 
-        # Build an 8 MB incompressible payload (like encrypted/compressed game .ucas files)
-        # so DEFLATE output exceeds 8 MB and triggers intra-entry sparse hole punching.
-        payload = os.urandom(8 * 1024 * 1024)
+        payload = os.urandom(2 * 1024 * 1024)
         files = {
             "small_head.txt": b"head_entry_data",
             "Assets/huge_incompressible.ucas": payload,
             "small_tail.txt": b"tail_entry_data",
         }
         create_simple_zip(zip_file, files, compression=zipfile.ZIP_DEFLATED)
+        orig_bytes = zip_file.read_bytes()
 
-        # Wrap punch_hole to track real calls + mid-entry NTFS free space/allocation drop
+        # 1. Default extractor must not punch holes mid-entry before durable commit
+        puncher = SparsePuncher()
         punch_calls: list[tuple[int, int]] = []
-        alloc_snapshots: list[int] = [get_allocated_file_size(zip_file)]
-        orig_punch = puncher.punch_hole
+        puncher.punch_hole = lambda *a, **k: (punch_calls.append((a[1], a[2])), 0)[1]  # type: ignore[method-assign]
 
-        def spy_punch(handle, offset: int, length: int, cluster_size: int = 65536) -> int:
-            punched = orig_punch(handle, offset, length, cluster_size=cluster_size)
-            punch_calls.append((offset, punched))
-            alloc_snapshots.append(get_allocated_file_size(zip_file))
-            return punched
+        # Simulate cancellation during the huge middle member (after tail member completed)
+        cancel_ev = threading.Event()
+        events: list[str] = []
 
-        puncher.punch_hole = spy_punch  # type: ignore[method-assign]
+        def on_bytes(delta: int, name: str) -> None:
+            if name == "Assets/huge_incompressible.ucas":
+                cancel_ev.set()
 
-        byte_events: list[int] = []
-        extractor = ZipReverseExtractor(
-            zip_file,
-            puncher=puncher,
-            chunk_size=1024 * 1024,
-            sparse_punch_threshold=2 * 1024 * 1024,
-        )
-        extracted = extractor.extract_all(
-            out_dir,
-            on_bytes_progress=lambda delta, name: byte_events.append(delta),
-        )
+        ext = ZipReverseExtractor(zip_file, puncher=puncher, chunk_size=65536)
+        with pytest.raises(InterruptedError):
+            ext.extract_all(
+                out_dir,
+                on_member_extracted=lambda name: events.append(name),
+                on_bytes_progress=on_bytes,
+                cancel_event=cancel_ev,
+            )
 
-        assert len(extracted) == 3
-        assert len(punch_calls) >= 2, f"Expected multiple intra-entry sparse hole punches, got {punch_calls}"
-        assert alloc_snapshots[-1] < alloc_snapshots[0], (
-            f"Expected allocated NTFS size of archive to shrink mid-entry: {alloc_snapshots}"
-        )
-        assert sum(byte_events) == sum(len(v) for v in files.values())
+        assert punch_calls == []
+        assert events == ["small_tail.txt"]
+        assert (out_dir / "small_tail.txt").read_bytes() == files["small_tail.txt"]
+        assert not (out_dir / "Assets" / "huge_incompressible.ucas.unpack_part").exists()
+        # Archive truncated only down to small_tail.txt offset; huge entry bytes remain intact
+        entries = ZipReverseExtractor(io.BytesIO(orig_bytes)).scan_central_directory() if False else None
+        assert zip_file.stat().st_size > len(payload)
+
+        # Retry without cancellation using saved planned entries completes cleanly
+        ext_retry = ZipReverseExtractor(zip_file, puncher=puncher, chunk_size=65536, entries=ext._entries)
+        ext_retry.extract_all(out_dir, completed_members={"small_tail.txt"})
+        assert punch_calls == []
         assert zip_file.stat().st_size == 0
-
         verif = verify_directory_contents(out_dir, files)
         assert verif.is_valid, f"Verification errors: {verif.errors}"
+
+    def test_write_failure_preserves_source_for_retry_and_rejects_same_size_wrong_output(self, tmp_path: Path) -> None:
+        """Verifies ENOSPC write failure preserves source and same-size wrong output is never trusted (R1, R3)."""
+        zip_file = tmp_path / "write_fail.zip"
+        out_dir = tmp_path / "out_fail"
+        files = {
+            "a.bin": b"AAAA" * 2048,
+            "b.bin": b"BBBB" * 2048,
+        }
+        create_simple_zip(zip_file, files, compression=zipfile.ZIP_STORED)
+        orig_bytes = zip_file.read_bytes()
+
+        # Pre-populate a same-size WRONG target for b.bin (R3)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "b.bin").write_bytes(b"XXXX" * 2048)
+
+        # Simulate disk-full during b.bin write
+        real_open = open
+
+        def failing_open(file, mode="r", *args, **kwargs):
+            fh = real_open(file, mode, *args, **kwargs)
+            if "unpack_part" in str(file) and "w" in mode:
+                orig_write = fh.write
+
+                def fail_write(data):
+                    raise OSError(28, "No space left on device")
+
+                fh.write = fail_write  # type: ignore[method-assign]
+            return fh
+
+        ext = ZipReverseExtractor(zip_file)
+        with patch("builtins.open", side_effect=failing_open):
+            with pytest.raises(OSError, match="No space"):
+                ext.extract_all(out_dir)
+
+        # Archive must be 100% untouched (no truncation!) and staging cleaned up
+        assert zip_file.read_bytes() == orig_bytes
+        assert not (out_dir / "b.bin.unpack_part").exists()
+
+        # Normal retry overwrites wrong same-size file with verified bytes and completes
+        ext.extract_all(out_dir)
+        assert zip_file.stat().st_size == 0
+        verif = verify_directory_contents(out_dir, files)
+        assert verif.is_valid
+
+    def test_duplicate_zip_entries_rejected_before_mutation(self, tmp_path: Path) -> None:
+        """Verifies ZipReverseExtractor rejects duplicate destination targets before any write or truncation (Q1)."""
+        zip_file = tmp_path / "dup.zip"
+        out_dir = tmp_path / "out_dup"
+        with zipfile.ZipFile(zip_file, "w") as zf:
+            zf.writestr("same.txt", b"first")
+            zf.writestr("same.txt", b"second")
+        orig_bytes = zip_file.read_bytes()
+
+        ext = ZipReverseExtractor(zip_file)
+        with pytest.raises(FileExistsError):
+            ext.extract_all(out_dir)
+        assert zip_file.read_bytes() == orig_bytes
+        assert not out_dir.exists()
 
 
 # ===========================================================================

@@ -18,6 +18,7 @@ from zeroextract.safety.exceptions import (
     ChecksumError,
     CorruptionError,
     CorruptionGuard,
+    JournalError,
     PathTraversalError,
     SafetyError,
 )
@@ -166,20 +167,35 @@ class TestTransactionJournal(unittest.TestCase):
 
     def test_corrupted_json_recovery(self) -> None:
         j_path = self.dir / ".unpack_journal.json"
-        j_path.write_text("{broken json syntax ...", encoding="utf-8")
+        raw_malformed = "{broken json syntax ..."
+        j_path.write_text(raw_malformed, encoding="utf-8")
 
         journal = TransactionJournal(j_path)
-        state = journal.load_or_create()
-        self.assertIsNotNone(state)
-        self.assertFalse(journal.is_completed("anything"))
+        with self.assertRaises(JournalError):
+            journal.load_or_create()
+        self.assertEqual(j_path.read_text(encoding="utf-8"), raw_malformed)
 
     def test_unsupported_future_version(self) -> None:
         j_path = self.dir / ".unpack_journal.json"
-        j_path.write_text(json.dumps({"schema_version": 999}), encoding="utf-8")
+        raw_future = json.dumps({"schema_version": 999})
+        j_path.write_text(raw_future, encoding="utf-8")
 
         journal = TransactionJournal(j_path)
-        with self.assertRaises(ValueError):
+        with self.assertRaises((JournalError, ValueError)):
             journal.load_or_create()
+        self.assertEqual(j_path.read_text(encoding="utf-8"), raw_future)
+
+    def test_legacy_list_journal_loads_cleanly(self) -> None:
+        j_path = self.dir / ".unpack_journal.json"
+        j_path.write_text(
+            json.dumps({"schema_version": 1, "completed_members": ["a.txt", "b.txt"]}),
+            encoding="utf-8",
+        )
+        journal = TransactionJournal(j_path)
+        state = journal.load_or_create()
+        self.assertTrue(journal.is_completed("a.txt"))
+        self.assertTrue(journal.is_completed("b.txt"))
+        self.assertIn("a.txt", state.get("completed_members", {}))
 
     def test_close_success_deletes_journal(self) -> None:
         j_path = self.dir / ".unpack_journal.json"

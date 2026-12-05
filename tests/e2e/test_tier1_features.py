@@ -1252,9 +1252,11 @@ class TestF10CrashSafeTransactionJournal(unittest.TestCase):
             self.assertFalse(resumed_journal.is_completed("file3.txt"))
 
     def test_f10_04_corrupted_journal_recovery(self) -> None:
-        """Verifies graceful recovery when .unpack_journal.json contains invalid/truncated JSON."""
+        """Verifies malformed .unpack_journal.json raises JournalError and stays intact on disk."""
         if not HAS_JOURNAL:
             self.skipTest("Requires Milestone M3 (zeroextract.safety.journal).")
+
+        from zeroextract.safety.exceptions import JournalError
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             archive_path = Path(tmp_dir) / "test.zip"
@@ -1262,12 +1264,14 @@ class TestF10CrashSafeTransactionJournal(unittest.TestCase):
 
             # Write corrupted JSON to journal file
             journal_path = Path(tmp_dir) / ".unpack_journal.json"
-            journal_path.write_text("{corrupt_json: truncated...", encoding="utf-8")
+            raw_corrupt = "{corrupt_json: truncated..."
+            journal_path.write_text(raw_corrupt, encoding="utf-8")
 
-            # load_or_create should handle error gracefully without raising
+            # load_or_create must raise JournalError and preserve the file untouched on disk
             journal = TransactionJournal(str(archive_path), journal_path=str(journal_path))
-            state = journal.load_or_create()
-            self.assertIsNotNone(state)
+            with self.assertRaises(JournalError):
+                journal.load_or_create()
+            self.assertEqual(journal_path.read_text(encoding="utf-8"), raw_corrupt)
 
     def test_f10_05_journal_deletion_on_100_percent_completion(self) -> None:
         """Verifies .unpack_journal.json is deleted upon 100% successful extraction."""

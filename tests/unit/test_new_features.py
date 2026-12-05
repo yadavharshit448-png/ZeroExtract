@@ -422,11 +422,13 @@ class TestResumeAndRecovery:
         journal.mark_completed(tail_entry.filename, tail_entry.uncompressed_size, tail_entry.crc32, flush=True)
         journal.close(success=False)
 
-        # User deletes the partial output directory
+        # User deletes the partial output directory while 'third.txt' was already truncated from archive (R2)
         shutil.rmtree(out_dir)
         assert sidecar.exists()
+        truncated_bytes = zp.read_bytes()
+        sidecar_bytes = sidecar.read_bytes()
 
-        # Resume should warn about the missing completed file and extract remaining 2 files
+        # Normal resume MUST fail safely without mutating remaining archive or retiring journal
         buf = io.StringIO()
         ui = TerminalUI(stream=buf, quiet=False)
         code = extract_single_archive(
@@ -438,9 +440,25 @@ class TestResumeAndRecovery:
             min_headroom=0,
             ui=ui,
         )
-        assert code == 0
-        assert "missing from" in buf.getvalue()
-        assert not (out_dir / "third.txt").exists()
+        assert code == 1
+        assert "missing or modified" in buf.getvalue()
+        assert zp.read_bytes() == truncated_bytes
+        assert sidecar.read_bytes() == sidecar_bytes
+
+        # Restoring the verified completed file allows resume to complete cleanly
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "third.txt").write_bytes(b"3" * 200)
+        code2 = extract_single_archive(
+            archive_path_str=str(zp),
+            output_dir_str=str(out_dir),
+            dry_run=False,
+            no_verify=False,
+            chunk_size=65536,
+            min_headroom=0,
+            ui=TerminalUI(stream=io.StringIO(), quiet=True),
+        )
+        assert code2 == 0
+        assert (out_dir / "third.txt").read_bytes() == b"3" * 200
         assert (out_dir / "second.txt").read_bytes() == b"2" * 200
         assert (out_dir / "first.txt").read_bytes() == b"1" * 200
         assert zp.stat().st_size == 0
@@ -556,6 +574,242 @@ class TestResumeAndRecovery:
         unsup_p.write_bytes(unsup_lfh)
         assert main([str(unsup_p), "-o", str(tmp_path / "out_unsup"), "--recover", "-q"]) == 1
         assert unsup_p.read_bytes() == unsup_lfh
+
+    def test_zip_resume_rejects_same_size_corrupted_output_before_mutation(self, tmp_path: Path) -> None:
+        """Completed output with matching size but wrong CRC must abort resume before truncation (R2, R3)."""
+        from zeroextract.safety.journal import TransactionJournal
+
+        zp = tmp_path / "corrupt_out.zip"
+        out_dir = tmp_path / "out"
+        with zipfile.ZipFile(zp, "w") as zf:
+            zf.writestr("head.txt", b"HEAD_DATA_" * 20)
+            zf.writestr("tail.txt", b"TAIL_DATA_" * 20)
+
+        ext = ZipReverseExtractor(str(zp))
+        entries = ext.scan_central_directory()
+        sidecar = TransactionJournal.sidecar_path_for(zp)
+        journal = TransactionJournal(zp, journal_path=str(sidecar))
+        journal.load_or_create()
+        journal.set_planned_entries([
+            {
+                "filename": e.filename,
+                "compression_method": e.compression_method,
+                "compressed_size": e.compressed_size,
+                "uncompressed_size": e.uncompressed_size,
+                "crc32": e.crc32,
+                "local_header_offset": e.local_header_offset,
+                "is_dir": e.is_dir,
+                "flag_bits": e.flag_bits,
+                "mod_time": e.mod_time,
+                "mod_date": e.mod_date,
+                "external_attr": e.external_attr,
+            }
+            for e in entries
+        ])
+
+        tail_entry = entries[0]
+        ext.extract_entry(tail_entry, out_dir)
+        with open(zp, "r+b") as f:
+            f.truncate(tail_entry.local_header_offset)
+        journal.mark_completed(
+            tail_entry.filename,
+            tail_entry.uncompressed_size,
+            tail_entry.crc32,
+            flush=True,
+            record_id=TransactionJournal.entry_record_id(tail_entry.filename, tail_entry.local_header_offset),
+            local_header_offset=tail_entry.local_header_offset,
+        )
+        journal.close(success=False)
+
+        # Replace tail output with exact same length but wrong bytes
+        wrong_bytes = b"X" * tail_entry.uncompressed_size
+        (out_dir / "tail.txt").write_bytes(wrong_bytes)
+        arch_snapshot = zp.read_bytes()
+
+        assert main([str(zp), "-o", str(out_dir), "-q"]) == 1
+        assert zp.read_bytes() == arch_snapshot
+        assert sidecar.exists()
+        assert not (out_dir / "head.txt").exists()
+
+    def test_malformed_journal_error_cli_and_gui_consistency(self, tmp_path: Path) -> None:
+        """Malformed or incompatible journal fails cleanly without overwriting disk state (Q2)."""
+        from zeroextract.cli.gui import _friendly_error_message
+        from zeroextract.safety.exceptions import JournalError
+        from zeroextract.safety.journal import TransactionJournal
+
+        zp = tmp_path / "broken_j.zip"
+        out_dir = tmp_path / "out"
+        with zipfile.ZipFile(zp, "w") as zf:
+            zf.writestr("a.txt", b"hello")
+        orig_arch = zp.read_bytes()
+
+        sidecar = TransactionJournal.sidecar_path_for(zp)
+        raw_bad = "{not valid json"
+        sidecar.write_text(raw_bad, encoding="utf-8")
+
+        buf = io.StringIO()
+        code = extract_single_archive(
+            archive_path_str=str(zp),
+            output_dir_str=str(out_dir),
+            dry_run=False,
+            no_verify=False,
+            chunk_size=65536,
+            min_headroom=0,
+            ui=TerminalUI(stream=buf, quiet=False),
+        )
+        assert code == 1
+        assert zp.read_bytes() == orig_arch
+        assert sidecar.read_text(encoding="utf-8") == raw_bad
+        err_msg = buf.getvalue()
+        assert "journal" in err_msg.lower()
+        assert "progress file" in _friendly_error_message(err_msg).lower()
+
+        # Ambiguous legacy name-only entry must raise JournalError
+        with pytest.raises(JournalError, match="Ambiguous"):
+            TransactionJournal.resolve_completed_entries(
+                {"dup.txt": {}},
+                [
+                    {"filename": "dup.txt", "local_header_offset": 0},
+                    {"filename": "dup.txt", "local_header_offset": 100},
+                ],
+            )
+
+    def test_external_7z_and_rar_interruption_and_verified_resume(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """External 7z and RAR support verified skipping on restart while retaining sources (R4)."""
+        from zeroextract.formats.rar_sparse import RarFileEntry, RarSparseExtractor
+        from zeroextract.safety.journal import TransactionJournal
+
+        # 1. External 7z interruption & restart
+        sz_arch = tmp_path / "game.7z"
+        sz_arch.write_bytes(SEVENZ_SIGNATURE + b"\x00" * 64)
+        sz_orig = sz_arch.read_bytes()
+        sz_out = tmp_path / "out_7z"
+
+        slt_out = (
+            "----------\n"
+            "Path = first.bin\n"
+            "Size = 5\n"
+            "Packed Size = 5\n"
+            "Attributes = A\n"
+            "Block = 0\n"
+            "Offset = 0\n\n"
+            "Path = second.bin\n"
+            "Size = 6\n"
+            "Packed Size = 6\n"
+            "Attributes = A\n"
+            "Block = 0\n"
+            "Offset = 5\n\n"
+        )
+        payloads_7z = {"first.bin": b"12345", "second.bin": b"ABCDEF"}
+        extracted_calls_7z: list[str] = []
+        cancel_after_first = threading.Event()
+
+        def fake_7z_extract(cmd, target: Path, size: int, cancel) -> int:
+            member_name = cmd[-1]
+            extracted_calls_7z.append(member_name)
+            data = payloads_7z[member_name]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            if member_name == "first.bin":
+                cancel_after_first.set()
+            return zlib.crc32(data) & 0xFFFFFFFF
+
+        with (
+            patch.object(SevenZSparseExtractor, "_find_7z", return_value="7z"),
+            patch("zeroextract.formats.sevenz_sparse.subprocess.run", return_value=MagicMock(returncode=0, stdout=slt_out, stderr="")),
+            patch("zeroextract.formats.sevenz_sparse.extract_to_file", side_effect=fake_7z_extract),
+        ):
+            code1 = extract_single_archive(
+                archive_path_str=str(sz_arch),
+                output_dir_str=str(sz_out),
+                dry_run=False,
+                no_verify=True,
+                chunk_size=65536,
+                min_headroom=0,
+                ui=TerminalUI(stream=io.StringIO(), quiet=True),
+                cancel_event=cancel_after_first,
+            )
+            assert code1 == 130
+            assert extracted_calls_7z == ["first.bin"]
+            sz_journal = TransactionJournal.sidecar_path_for(sz_arch)
+            assert sz_journal.exists()
+
+            # Restart must verify & skip first.bin and extract only second.bin
+            extracted_calls_7z.clear()
+            code2 = extract_single_archive(
+                archive_path_str=str(sz_arch),
+                output_dir_str=str(sz_out),
+                dry_run=False,
+                no_verify=True,
+                chunk_size=65536,
+                min_headroom=0,
+                ui=TerminalUI(stream=io.StringIO(), quiet=True),
+            )
+            assert code2 == 0
+            assert extracted_calls_7z == ["second.bin"]
+            assert (sz_out / "first.bin").read_bytes() == b"12345"
+            assert (sz_out / "second.bin").read_bytes() == b"ABCDEF"
+            assert sz_arch.read_bytes() == sz_orig
+            assert not sz_journal.exists()
+
+        # 2. External RAR interruption & restart (including tampered output rejection)
+        rar_arch = tmp_path / "game_rar5.rar"
+        rar_arch.write_bytes(b"Rar!\x1a\x07\x01\x00" + b"\x00" * 64)
+        rar_orig = rar_arch.read_bytes()
+        rar_out = tmp_path / "out_rar"
+        rar_entries = [
+            RarFileEntry("alpha.bin", 8, 4, 4, False),
+            RarFileEntry("beta.bin", 12, 5, 5, False),
+        ]
+        payloads_rar = {"alpha.bin": b"ALPH", "beta.bin": b"BETAA"}
+        extracted_calls_rar: list[str] = []
+        cancel_rar = threading.Event()
+
+        def fake_rar_extract(cmd, target: Path, size: int, cancel) -> int:
+            member_name = cmd[-1]
+            extracted_calls_rar.append(member_name)
+            data = payloads_rar[member_name]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            if member_name == "alpha.bin":
+                cancel_rar.set()
+            return zlib.crc32(data) & 0xFFFFFFFF
+
+        with (
+            patch.object(RarSparseExtractor, "_find_unrar", return_value="unrar"),
+            patch.object(RarSparseExtractor, "get_entries", return_value=rar_entries),
+            patch("zeroextract.formats.rar_sparse.extract_to_file", side_effect=fake_rar_extract),
+        ):
+            code_r1 = extract_single_archive(
+                archive_path_str=str(rar_arch),
+                output_dir_str=str(rar_out),
+                dry_run=False,
+                no_verify=True,
+                chunk_size=65536,
+                min_headroom=0,
+                ui=TerminalUI(stream=io.StringIO(), quiet=True),
+                cancel_event=cancel_rar,
+            )
+            assert code_r1 == 130
+            assert extracted_calls_rar == ["alpha.bin"]
+
+            # Corrupt alpha.bin on disk before restart -> must fail preflight before extracting beta.bin
+            (rar_out / "alpha.bin").write_bytes(b"XXXX")
+            extracted_calls_rar.clear()
+            assert main([str(rar_arch), "-o", str(rar_out), "--no-verify", "-q"]) == 1
+            assert extracted_calls_rar == []
+
+            # Restore alpha.bin -> resume skips alpha.bin and extracts only beta.bin
+            (rar_out / "alpha.bin").write_bytes(b"ALPH")
+            assert main([str(rar_arch), "-o", str(rar_out), "--no-verify", "-q"]) == 0
+            assert extracted_calls_rar == ["beta.bin"]
+            assert (rar_out / "alpha.bin").read_bytes() == b"ALPH"
+            assert (rar_out / "beta.bin").read_bytes() == b"BETAA"
+            assert rar_arch.read_bytes() == rar_orig
 
 
 def _make_fake_tk_modules(scheduled_callbacks: list):
@@ -838,10 +1092,12 @@ class TestExtractHerePreflightAndExplorer:
         assert "First budget-exceeding point:" in err_buf.getvalue()
         assert zp.read_bytes() == orig_bytes
 
-    def test_gui_poll_explorer_extract_here_and_21_part_coalescing(
+    @pytest.mark.parametrize("action", ["here", "test"])
+    def test_gui_poll_explorer_coalesces_21_parts(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
+        action: str,
     ) -> None:
         import importlib
         import queue
@@ -863,21 +1119,39 @@ class TestExtractHerePreflightAndExplorer:
         )
         assert len(vols) >= 21
 
-        calls: list[tuple[str, str | None, bool]] = []
+        if action == "test":
+            originals = {part: part.read_bytes() for part in vols}
+        calls = []
+        real_extract = cli_main_mod.extract_single_archive
 
-        def fake_extract_single_archive(**kwargs):
-            calls.append((kwargs["archive_path_str"], kwargs["output_dir_str"], kwargs["extract_here"]))
-            return 0
+        def record_extraction(**kwargs):
+            calls.append(kwargs)
+            return real_extract(**kwargs) if kwargs["dry_run"] else 0
 
-        monkeypatch.setattr(cli_main_mod, "extract_single_archive", fake_extract_single_archive)
+        monkeypatch.setattr(cli_main_mod, "extract_single_archive", record_extraction)
 
         q: queue.Queue = queue.Queue()
         for vp in vols[:21]:
-            q.put(["here", [str(vp)]])
+            q.put([action, [str(vp)]])
 
         app = gui_mod.QApplication.instance() or gui_mod.QApplication([])
+        settings = gui_mod.QtCore.QSettings(str(tmp_path / "settings.ini"), gui_mod.QtCore.QSettings.IniFormat)
+        settings.setValue("confirmed_in_place", True)
+        monkeypatch.setattr(gui_mod.QtCore, "QSettings", lambda *_: settings)
+        reviews = []
+        original_exec = gui_mod.QMessageBox.exec
+
+        def confirm_review(dialog):
+            reviews.append(dialog.text())
+            gui_mod.QTimer.singleShot(0, next(
+                button.click for button in dialog.buttons()
+                if dialog.buttonRole(button) == gui_mod.QMessageBox.AcceptRole
+            ))
+            return original_exec(dialog)
+
+        monkeypatch.setattr(gui_mod.QMessageBox, "exec", confirm_review)
         win = gui_mod.ZeroExtractWindow(explorer_queue=q)
-        deadline = time.monotonic() + 3.0
+        deadline = time.monotonic() + 10.0
         while time.monotonic() < deadline and (len(calls) < 1 or win.is_extracting):
             app.processEvents()
             time.sleep(0.02)
@@ -885,8 +1159,16 @@ class TestExtractHerePreflightAndExplorer:
         app.processEvents()
 
         assert len(calls) == 1
-        assert calls[0][1] is None
-        assert calls[0][2] is True
+        assert calls[0]["dry_run"] == (action == "test")
+        if action == "test":
+            assert not reviews
+            assert win.outcome_title.text() == "No files changed"
+            assert all(part.read_bytes() == data for part, data in originals.items())
+            assert not (tmp_path / "burst21").exists()
+        else:
+            assert calls[0]["output_dir_str"] is None
+            assert calls[0]["extract_here"] is True
+            assert reviews == ["Extract into an existing folder?"]
 
     def test_run_zeroextract_dispatch_and_21_concurrent_explorer_launches(
         self,

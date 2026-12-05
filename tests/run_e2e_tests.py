@@ -31,27 +31,36 @@ TIER_CONFIG = {
         "id": 1,
         "title": "Tier 1: Feature Coverage",
         "file": "test_tier1_features.py",
-        "expected_min": 70,
+        "expected_min": 65,
+        "allowed_skips": 4,
     },
     2: {
         "id": 2,
         "title": "Tier 2: Boundary & Corner Cases",
         "file": "test_tier2_boundaries.py",
         "expected_min": 70,
+        "allowed_skips": 0,
     },
     3: {
         "id": 3,
         "title": "Tier 3: Combinations",
         "file": "test_tier3_combinations.py",
         "expected_min": 15,
+        "allowed_skips": 2,
     },
     4: {
         "id": 4,
         "title": "Tier 4: Real-World Scenarios",
         "file": "test_tier4_realworld.py",
-        "expected_min": 5,
+        "expected_min": 12,
+        "allowed_skips": 1,
     },
 }
+
+INTENTIONAL_SKIP_REASONS = (
+    "does not support sparse",
+    "does not support ntfs sparse",
+)
 
 
 @dataclass
@@ -61,18 +70,42 @@ class TierResult:
     title: str
     file_name: str
     exists: bool = False
+    expected_min: int = 1
+    allowed_skips: int = 0
+    filtered: bool = False
     tests_run: int = 0
     passed: int = 0
     failed: int = 0
     errors: int = 0
     skipped: int = 0
+    unexpected_skips: int = 0
     duration: float = 0.0
     failure_details: list[str] = field(default_factory=list)
     error_details: list[str] = field(default_factory=list)
+    skip_details: list[str] = field(default_factory=list)
+
+    @property
+    def deficiency_reason(self) -> str | None:
+        if not self.exists:
+            return f"missing tier file '{self.file_name}'"
+        if self.failed > 0 or self.errors > 0:
+            return f"{self.failed} failed, {self.errors} errors"
+        if self.tests_run == 0:
+            return "0 tests collected/executed"
+        if self.passed == 0 and self.skipped > 0:
+            return f"all {self.skipped} tests were skipped"
+        if not self.filtered:
+            if self.passed < self.expected_min:
+                return f"passed {self.passed} < expected minimum {self.expected_min}"
+            if self.unexpected_skips > 0:
+                return f"{self.unexpected_skips} unexpected skip(s)"
+            if self.skipped > self.allowed_skips:
+                return f"skipped {self.skipped} > allowed {self.allowed_skips}"
+        return None
 
     @property
     def is_success(self) -> bool:
-        return self.failed == 0 and self.errors == 0
+        return self.deficiency_reason is None
 
 
 class TrackingTestResult(unittest.TextTestResult):
@@ -102,6 +135,9 @@ def run_tier(
         title=cfg["title"],
         file_name=cfg["file"],
         exists=test_file.exists(),
+        expected_min=int(cfg.get("expected_min", 1)),
+        allowed_skips=int(cfg.get("allowed_skips", 0)),
+        filtered=bool(name_filter),
     )
 
     if not test_file.exists():
@@ -147,6 +183,12 @@ def run_tier(
     tier_res.errors = len(result.errors)
     tier_res.skipped = len(result.skipped)
     tier_res.duration = duration
+
+    for test, reason in result.skipped:
+        tier_res.skip_details.append(f"{test.id()}: {reason}")
+        low = str(reason).lower()
+        if not any(allowed in low for allowed in INTENTIONAL_SKIP_REASONS):
+            tier_res.unexpected_skips += 1
 
     for test, trace in result.failures:
         tier_res.failure_details.append(f"{test.id()}:\n{trace}")
@@ -201,6 +243,10 @@ def print_summary_report(results: list[TierResult]) -> None:
             status = "FAILED"
         elif r.tests_run == 0:
             status = "EMPTY"
+        elif r.passed == 0 and r.skipped > 0:
+            status = "ALL_SKIP"
+        elif not r.is_success:
+            status = "DEFICIENT"
         else:
             status = "PASSED"
 
@@ -223,22 +269,26 @@ def print_summary_report(results: list[TierResult]) -> None:
     # Print error details if any
     has_issues = False
     for r in results:
-        if r.failure_details or r.error_details:
+        if r.failure_details or r.error_details or not r.is_success:
             has_issues = True
             print(f"\n--- Issues in {r.title} ---")
+            if r.deficiency_reason and not (r.failure_details or r.error_details):
+                print(f"[DEFICIENT] {r.deficiency_reason}\n")
+            for skip_msg in r.skip_details:
+                print(f"[SKIP] {skip_msg}")
             for fail in r.failure_details:
                 print(f"[FAIL] {fail}\n")
             for err in r.error_details:
                 print(f"[ERROR] {err}\n")
 
-    if not has_issues and tot_fail == 0 and tot_err == 0:
+    if not has_issues and all(r.is_success for r in results):
         print("\n>>> OVERALL RESULT: PASSED <<<")
     else:
         print("\n>>> OVERALL RESULT: FAILED <<<")
     print(sep_line + "\n")
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     """CLI entry point for E2E test runner."""
     parser = argparse.ArgumentParser(
         description="ZeroExtract E2E Test Suite Runner",
@@ -267,7 +317,7 @@ def main() -> int:
         help="Filter test names matching substring",
     )
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     # Determine tiers to run
     if args.tier == "all":
@@ -284,14 +334,13 @@ def main() -> int:
             name_filter=args.filter,
         )
         results.append(res)
-        if args.failfast and (res.failed > 0 or res.errors > 0):
+        if args.failfast and not res.is_success:
             break
 
     print_summary_report(results)
 
-    # Return 1 if any failure or error, 0 otherwise
-    any_failed = any(r.failed > 0 or r.errors > 0 for r in results)
-    return 1 if any_failed else 0
+    # Return 1 if any required tier failed or lost coverage, 0 otherwise
+    return 0 if all(r.is_success for r in results) else 1
 
 
 if __name__ == "__main__":

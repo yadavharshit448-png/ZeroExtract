@@ -289,24 +289,28 @@ class TestScenario2_PowerCutAndResumption(unittest.TestCase):
     """
 
     def test_s2_power_cut_midway_and_clean_resumption(self) -> None:
-        """Forcibly terminate extraction process midway and verify seamless crash-recovery.
+        """Forcibly terminate extraction process at a deterministic ZIP checkpoint and verify resume (T3).
 
-        1. Starts extracting a multi-member game archive.
-        2. Kills process midway via simulate_power_cut_extraction.
-        3. Verifies journal preservation and partial .unpack_part staging.
+        1. Starts extracting a multi-member game archive in a child process.
+        2. Waits deterministically until 5 members are durably extracted, journaled, and truncated.
+        3. Kills the process, verifies the sidecar journal exists and is valid, and archive shrunk.
         4. Restarts extraction: verifies second run completes cleanly with exit code 0.
-        5. Verifies all files match expected SHA256 checksums and no temp files remain.
+        5. Verifies all files match expected SHA256 checksums and no temp/journal files remain.
         """
         if not _is_cli_runnable():
             self.skipTest("ZeroExtract CLI (M4) is not yet implemented (Progressive Testability)")
+
+        import subprocess
+        from zeroextract.safety.journal import TransactionJournal
 
         with tempfile.TemporaryDirectory() as temp_dir:
             temp_path = Path(temp_dir)
             archive_path = temp_path / "game_multi_file.zip"
             extract_dir = temp_path / "game_output"
             extract_dir.mkdir(parents=True, exist_ok=True)
+            ready_flag = temp_path / "zip_checkpoint.flag"
 
-            # Generate 25 distinct files to ensure substantial extraction duration
+            # Generate 25 distinct files so checkpointing happens well before completion
             file_dict: dict[str, bytes] = {}
             for i in range(25):
                 file_dict[f"Assets/Level_{i:02d}/data_chunk.bin"] = (
@@ -315,21 +319,72 @@ class TestScenario2_PowerCutAndResumption(unittest.TestCase):
             file_dict["GameLauncher.exe"] = b"MZ_LAUNCHER_HEADER_" * 2000
 
             create_simple_zip(archive_path, file_dict)
+            orig_size = archive_path.stat().st_size
 
-            # Step 1: Simulate power cut (kill process 0.2s into extraction)
-            cut_result = simulate_power_cut_extraction(
-                args=[str(archive_path), "-o", str(extract_dir)],
-                cut_after_seconds=0.2,
+            # Step 1: Run CLI in subprocess and kill deterministically after 5 tail truncations
+            driver = (
+                "import sys, time\n"
+                "from pathlib import Path\n"
+                "from zeroextract.formats.zip_reverse import ZipReverseExtractor\n"
+                "from zeroextract.cli.main import main\n"
+                f"flag = Path({str(ready_flag)!r})\n"
+                "orig_extract_all = ZipReverseExtractor.extract_all\n"
+                "def wrapped_extract_all(self, *args, **kwargs):\n"
+                "    orig_on_progress = kwargs.get('on_progress')\n"
+                "    def hooked_progress(entry, freed, cum_freed, done_count, total_count):\n"
+                "        if orig_on_progress:\n"
+                "            orig_on_progress(entry, freed, cum_freed, done_count, total_count)\n"
+                "        if done_count >= 5:\n"
+                "            flag.write_text(str(done_count), encoding='utf-8')\n"
+                "            time.sleep(15)\n"
+                "    kwargs['on_progress'] = hooked_progress\n"
+                "    return orig_extract_all(self, *args, **kwargs)\n"
+                "ZipReverseExtractor.extract_all = wrapped_extract_all\n"
+                f"sys.exit(main([{str(archive_path)!r}, '-o', {str(extract_dir)!r}, '-q']))\n"
             )
 
-            # Step 2: Verify journal file was preserved if any work commenced
-            journal_path = extract_dir / ".unpack_journal.json"
-            if journal_path.exists():
-                try:
-                    journal_data = json.loads(journal_path.read_text(encoding="utf-8"))
-                    self.assertIsInstance(journal_data, (dict, list))
-                except json.JSONDecodeError:
-                    self.fail("Journal file exists but contains invalid JSON after crash")
+            env = os.environ.copy()
+            env["PYTHONUNBUFFERED"] = "1"
+            repo_root = str(Path(__file__).resolve().parents[2])
+            env["PYTHONPATH"] = f"{repo_root}{os.pathsep}{env.get('PYTHONPATH', '')}".rstrip(os.pathsep)
+
+            proc = subprocess.Popen(
+                [sys.executable, "-c", driver],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=env,
+            )
+            try:
+                deadline = time.monotonic() + 20.0
+                while time.monotonic() < deadline:
+                    if ready_flag.exists():
+                        break
+                    if proc.poll() is not None:
+                        break
+                    time.sleep(0.02)
+                if not ready_flag.exists():
+                    if proc.poll() is None:
+                        proc.kill()
+                    out_s, err_s = proc.communicate(timeout=5)
+                    self.fail(
+                        f"Child failed to reach ZIP checkpoint (rc={proc.returncode}): out={out_s!r} err={err_s!r}"
+                    )
+                proc.kill()
+                proc.wait(timeout=10)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=10)
+
+            # Step 2: Assert required sidecar journal exists, is valid JSON, and archive was partially truncated
+            sidecar_path = TransactionJournal.sidecar_path_for(archive_path)
+            self.assertTrue(sidecar_path.exists(), "Sidecar journal must exist at mid-extraction kill")
+            journal_data = json.loads(sidecar_path.read_text(encoding="utf-8"))
+            self.assertIsInstance(journal_data, dict)
+            self.assertGreaterEqual(len(journal_data.get("completed_members", {})), 5)
+            self.assertLess(archive_path.stat().st_size, orig_size)
+            self.assertGreater(archive_path.stat().st_size, 0)
 
             # Step 3: Restart extraction process
             resume_result = run_cli([str(archive_path), "-o", str(extract_dir)])
@@ -337,6 +392,8 @@ class TestScenario2_PowerCutAndResumption(unittest.TestCase):
                 resume_result.exit_code, 0,
                 f"Resumption failed with stderr: {resume_result.stderr}",
             )
+            self.assertFalse(sidecar_path.exists())
+            self.assertEqual(archive_path.stat().st_size, 0)
 
             # Step 4: Verify all files are 100% complete and match SHA256
             v_res = verify_directory_contents(extract_dir, file_dict, check_no_temp_files=True)

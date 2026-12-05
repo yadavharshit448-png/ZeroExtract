@@ -1086,3 +1086,143 @@ def test_real_windows_cross_drive_extraction_and_budget_rejection(
         restart(vols[0], dst_root)
         _assert_bytes_match_hashes((dst_root / "data.bin").read_bytes(), payload)
         assert not any(v.exists() for v in vols)
+
+
+def _get_bounded_root() -> Path | None:
+    if sys.platform == "win32":
+        root, _ = _probe_windows_bounded_mount()
+        return root
+    env_root = os.environ.get("ZEROEXTRACT_QUOTA_ROOT")
+    return Path(env_root) if env_root else None
+
+
+def test_real_quota_compressed_zip_reclaims_and_handles_out_of_space(tmp_path: Path) -> None:
+    """Bounded-filesystem compressed ZIP test: low-space extraction succeeds and real ENOSPC stops cleanly (T4)."""
+    from zeroextract.cli.main import main
+    from zeroextract.safety.journal import TransactionJournal
+
+    root = _get_bounded_root()
+    if root is None:
+        pytest.skip("requires disposable bounded filesystem via ZEROEXTRACT_QUOTA_ROOT or Windows quota mount")
+
+    assert shutil.disk_usage(root).total <= 512 * 1024**2
+    with tempfile.TemporaryDirectory(dir=root) as directory:
+        work = Path(directory)
+        # Highly compressible multi-member ZIP (~40 MB total uncompressed, small compressed archive)
+        part_data = {
+            f"chunk_{i:02d}.bin": (f"ZIP_QUOTA_BLOCK_{i:02d}_".encode("ascii") * (400 * 1024 // 19))
+            for i in range(6)
+        }
+        zp = work / "quota_comp.zip"
+        create_simple_zip(zp, part_data, compression=zipfile.ZIP_DEFLATED)
+        out_ok = work / "out_ok"
+
+        assert main([str(zp), "-o", str(out_ok), "--min-headroom", "0", "-q"]) == 0
+        assert zp.stat().st_size == 0
+        for name, expected in part_data.items():
+            _assert_bytes_match_hashes((out_ok / name).read_bytes(), expected)
+
+        # Now fill the bounded volume almost completely so a real write hits ENOSPC
+        zp_full = work / "quota_enospc.zip"
+        large_members = {
+            "a.bin": b"A" * (8 * 1024 * 1024),
+            "b.bin": b"B" * (8 * 1024 * 1024),
+        }
+        create_simple_zip(zp_full, large_members, compression=zipfile.ZIP_DEFLATED)
+        orig_full_sha = hashlib.sha256(zp_full.read_bytes()).hexdigest()
+
+        filler = work / "filler_enospc"
+        free_now = shutil.disk_usage(work).free
+        # Leave ~2 MB free so preflight sees <16 MB -> refuses before any mutation
+        fill_bytes = max(0, free_now - 2 * 1024 * 1024)
+        if fill_bytes > 0:
+            filler.write_bytes(b"\x00" * min(fill_bytes, 1024 * 1024))
+            with filler.open("ab") as f_fill:
+                rem = fill_bytes - min(fill_bytes, 1024 * 1024)
+                blk = b"\x00" * (1024 * 1024)
+                while rem > 0:
+                    w = blk[: min(len(blk), rem)]
+                    f_fill.write(w)
+                    rem -= len(w)
+                f_fill.flush()
+                os.fsync(f_fill.fileno())
+
+        out_enospc = work / "out_enospc"
+        assert main([str(zp_full), "-o", str(out_enospc), "--min-headroom", "0", "-q"]) == 1
+        assert hashlib.sha256(zp_full.read_bytes()).hexdigest() == orig_full_sha
+        assert not TransactionJournal.sidecar_path_for(zp_full).exists()
+
+        # Bypass preflight headroom via direct write into tiny remaining space to verify real OS ENOSPC cleanup
+        out_real_fail = work / "out_real_fail"
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(HeadroomMonitor, "get_free_space", lambda self, p: 100 * 1024 * 1024)
+            rc = main([str(zp_full), "-o", str(out_real_fail), "--min-headroom", "0", "-q"])
+            assert rc == 1
+        assert not list(out_real_fail.rglob("*.unpack_part"))
+        filler.unlink()
+        assert main([str(zp_full), "-o", str(out_real_fail), "--min-headroom", "0", "-q"]) == 0
+        assert zp_full.stat().st_size == 0
+        for name, expected in large_members.items():
+            _assert_bytes_match_hashes((out_real_fail / name).read_bytes(), expected)
+
+
+def test_compressed_zip_out_of_space_write_preserves_source_and_journal_and_resumes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Portable out-of-space compressed ZIP write failure preserves source & journal for clean resume (T4)."""
+    import builtins
+    import json
+    from zeroextract.cli.main import main
+    from zeroextract.safety.journal import TransactionJournal
+
+    zp = tmp_path / "comp_enospc.zip"
+    out_dir = tmp_path / "out_comp"
+    members = {
+        "first.bin": b"FIRST_COMPRESSED_" * 4096,
+        "second.bin": b"SECOND_COMPRESSED_" * 4096,
+    }
+    create_simple_zip(zp, members, compression=zipfile.ZIP_DEFLATED)
+    orig_sha = hashlib.sha256(zp.read_bytes()).hexdigest()
+
+    # 1. Preflight refusal before mutation when free space is insufficient
+    with monkeypatch.context() as mp:
+        mp.setattr(HeadroomMonitor, "get_free_space", lambda self, p: 1024)
+        assert main([str(zp), "-o", str(out_dir), "--min-headroom", "0", "-q"]) == 1
+    assert hashlib.sha256(zp.read_bytes()).hexdigest() == orig_sha
+    assert not TransactionJournal.sidecar_path_for(zp).exists()
+    assert not out_dir.exists()
+
+    # 2. Mid-extraction ENOSPC on the second member (first member durably committed & truncated)
+    real_open = builtins.open
+    write_seen_files: set[str] = set()
+
+    def enospc_on_second_member(file, mode="r", *args, **kwargs):
+        fh = real_open(file, mode, *args, **kwargs)
+        s = str(file)
+        if "unpack_part" in s and "w" in mode:
+            write_seen_files.add(Path(s).name)
+            if len(write_seen_files) >= 2:
+                def fail_write(_data):
+                    raise OSError(28, "No space left on device")
+
+                fh.write = fail_write  # type: ignore[method-assign]
+        return fh
+
+    with monkeypatch.context() as mp:
+        mp.setattr(builtins, "open", enospc_on_second_member)
+        assert main([str(zp), "-o", str(out_dir), "--min-headroom", "0", "-q"]) == 1
+
+    sidecar = TransactionJournal.sidecar_path_for(zp)
+    assert sidecar.exists()
+    j_data = json.loads(sidecar.read_text(encoding="utf-8"))
+    assert len(j_data["completed_members"]) == 1
+    assert not list(out_dir.rglob("*.unpack_part"))
+    assert zp.stat().st_size > 0
+
+    # 3. After space is freed, resume completes cleanly and verifies all bytes
+    assert main([str(zp), "-o", str(out_dir), "--min-headroom", "0", "-q"]) == 0
+    assert not sidecar.exists()
+    assert zp.stat().st_size == 0
+    for name, expected in members.items():
+        _assert_bytes_match_hashes((out_dir / name).read_bytes(), expected)
