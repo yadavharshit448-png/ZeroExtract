@@ -1272,12 +1272,21 @@ class TestExtractHerePreflightAndExplorer:
         assert (work / "extracted_payload.bin").read_bytes() == payload
         assert not (work / "multi21").exists()
 
-    def test_gui_pause_status_text_matches_archive_strategy(self, tmp_path: Path) -> None:
+    def test_gui_pause_status_text_matches_archive_strategy(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """Pause guidance names strategy-specific journals and distinguishes retained sources (U2)."""
         from zeroextract.cli.gui import _build_pause_status_text
-        from zeroextract.formats.rar_sparse import RAR5_SIGNATURE
+        from zeroextract.formats.rar_sparse import RAR5_SIGNATURE, RarSparseExtractor
+        from zeroextract.formats.sevenz_sparse import SEVENZ_SIGNATURE, SevenZSparseExtractor
         from tests.fixtures.archive_builder import create_multi_part_zip, create_simple_zip
         from tests.unit.test_store_recovery import make_set
+
+        def _no_decoder(_self):
+            raise RuntimeError("External decoder unavailable")
+
+        monkeypatch.setattr(RarSparseExtractor, "_find_unrar", _no_decoder)
+        monkeypatch.setattr(SevenZSparseExtractor, "_find_7z", _no_decoder)
 
         # 1. Single ZIP -> archive-side .zeroextract-journal.json + in-place warning
         sz = tmp_path / "single.zip"
@@ -1296,19 +1305,25 @@ class TestExtractHerePreflightAndExplorer:
         mzip_msg = _build_pause_status_text(str(mz[0]), str(tmp_path / "multi_zip"))
         assert ".multi_zip.zip-multi-journal.json" in mzip_msg
 
-        # 3. Multipart RAR4 Store -> .rar-store-journal.json
+        # 3. Multipart RAR4 Store -> .rar-store-journal.json (without external unrar)
         rdir = tmp_path / "rar4"
         rdir.mkdir()
         rvols = make_set(rdir, b"R" * (64 * 1024), parts=2, stem="storepack")
         rstore_msg = _build_pause_status_text(str(rvols[0]), str(rdir / "storepack"))
         assert ".storepack.rar-store-journal.json" in rstore_msg
 
-        # 4. Retained-source RAR5 -> keeps source intact and names archive-side journal
+        # 4. Retained-source RAR5 & 7z -> keep source intact and name archive-side journal
         rar5 = tmp_path / "comp.rar"
         rar5.write_bytes(RAR5_SIGNATURE + b"\x00" * 64)
         rar5_msg = _build_pause_status_text(str(rar5), str(tmp_path / "comp"))
         assert ".comp.rar.zeroextract-journal.json" in rar5_msg
         assert "kept intact" in rar5_msg
+
+        sz7 = tmp_path / "comp.7z"
+        sz7.write_bytes(SEVENZ_SIGNATURE + b"\x00" * 64)
+        sz7_msg = _build_pause_status_text(str(sz7), str(tmp_path / "comp7z"))
+        assert ".comp.7z.zeroextract-journal.json" in sz7_msg
+        assert "kept intact" in sz7_msg
 
         # 5. Missing/empty path -> format-neutral guidance
         neutral = _build_pause_status_text("")

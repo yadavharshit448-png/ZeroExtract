@@ -122,32 +122,62 @@ def _resolve_pause_journal_info(
     if not archive_path_str:
         return None, False
     try:
-        from zeroextract.formats.multi_volume import zip_journal_sidecar
+        from zeroextract.app.inspect import (
+            matches_multipart_zip_sidecar_candidate,
+            matches_rar_store_sidecar_candidate,
+        )
+        from zeroextract.formats.multi_volume import (
+            MultiVolumeStreamer,
+            ZIP_JOURNAL_SUFFIX,
+            zip_journal_sidecar,
+        )
+        from zeroextract.formats.rar_sparse import is_rar_file
+        from zeroextract.formats.sevenz_sparse import is_7z_file
         from zeroextract.formats import rar_store
 
-        insp = inspect_archive(archive_path_str)
         arch_p = Path(archive_path_str)
+        parent_resolved = arch_p.parent.resolve() if arch_p.parent.exists() else arch_p.parent
+        arch_norm = parent_resolved / arch_p.name
         out_p = Path(output_dir_str) if output_dir_str else arch_p.parent
-        if insp.kind in ("rar4_store", "rar4_store_resume"):
-            j_path = Path(insp.journal_path) if insp.journal_path else rar_store.sidecar(arch_p)
-            return j_path.name, False
-        if insp.kind in ("multipart_zip", "multipart_zip_resume"):
-            j_path = Path(insp.journal_path) if insp.journal_path else zip_journal_sidecar(arch_p)
-            return j_path.name, False
-        if insp.kind == "zip":
-            j_path, _ = TransactionJournal.resolve_journal_path(arch_p, out_p)
-            return j_path.name, False
-        if insp.kind in ("rar", "7z"):
-            if insp.kind == "rar" and len(insp.volumes) > 1:
+
+        # 1. Existing multipart resume sidecars
+        store_sc = (
+            arch_norm if arch_norm.name.endswith(rar_store.SUFFIX) else rar_store.sidecar(arch_norm)
+        ).resolve()
+        if store_sc.exists() and matches_rar_store_sidecar_candidate(arch_norm):
+            return store_sc.name, False
+
+        zip_sc = (
+            arch_norm if arch_norm.name.endswith(ZIP_JOURNAL_SUFFIX) else zip_journal_sidecar(arch_norm)
+        ).resolve()
+        if zip_sc.exists() and matches_multipart_zip_sidecar_candidate(arch_norm):
+            return zip_sc.name, False
+
+        # 2. Live archive format classification (must not require external unrar/7z binaries)
+        volumes = MultiVolumeStreamer(first_volume_path=str(arch_p)).discover_volumes(str(arch_p))
+        first_p = Path(volumes[0]) if len(volumes) > 1 else arch_p
+
+        if is_rar_file(first_p):
+            if len(volumes) > 1:
                 try:
-                    vols = [Path(v) for v in insp.volumes]
+                    vols = [Path(v) for v in volumes]
                     for i, vp in enumerate(vols):
                         rar_store.blocks(vp, i == len(vols) - 1)
                     return rar_store.sidecar(vols[0]).name, False
                 except Exception:
                     pass
-            j_path, _ = TransactionJournal.resolve_journal_path(arch_p, out_p)
+            j_path, _ = TransactionJournal.resolve_journal_path(first_p, out_p)
             return j_path.name, True
+
+        if is_7z_file(first_p):
+            j_path, _ = TransactionJournal.resolve_journal_path(first_p, out_p)
+            return j_path.name, True
+
+        if len(volumes) > 1:
+            return zip_journal_sidecar(first_p).name, False
+
+        j_path, _ = TransactionJournal.resolve_journal_path(arch_p, out_p)
+        return j_path.name, False
     except Exception:
         pass
     return None, False
