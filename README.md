@@ -238,7 +238,7 @@ The built binaries will be in `dist\zeroextract.exe` and `dist\zeroextract-explo
 Double-click `install_context_menu.bat` to install the binaries and register the cascading **"ZeroExtract >"** Windows Explorer right-click menu (using the single-instance `zeroextract-explorer.exe` named-pipe coordinator). To remove it later, run `uninstall_context_menu.bat`.
 
 ### 3. GitHub Releases (Automated CI/CD)
-The repository includes `.github/workflows/release.yml`. Pushing a tag (`git tag v0.2.1 && git push origin v0.2.1`) automatically triggers GitHub Actions to run all tests across Windows and Ubuntu, build `zeroextract.exe` and `zeroextract-explorer.exe`, build wheels, and publish a complete GitHub Release.
+The repository includes `.github/workflows/release.yml`. Pushing a tag (`git tag v0.2.2 && git push origin v0.2.2`) automatically triggers GitHub Actions to run all tests across Windows and Ubuntu, build `zeroextract.exe` and `zeroextract-explorer.exe`, build wheels, and publish a complete GitHub Release.
 
 ### 4. PyPI Deployment
 To publish to the Python Package Index so anyone can run `pip install zeroextract`:

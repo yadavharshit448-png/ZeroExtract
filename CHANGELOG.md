@@ -2,6 +2,13 @@
 
 All notable changes to ZeroExtract are documented in this file.
 
+## [v0.2.2] - 2026-12-05
+
+### Changes
+- test(release): make release script tests version-agnostic across bumps (`05069a3`)
+- build(release): pin PyInstaller transitive deps and align docs fallback URL check (`8851593`)
+- fix(recovery,gui): track external staging ownership, refine pause status, and update icon (`7f50d48`)
+
 ## [v0.2.1] - 2026-12-05
 
 ### Added
