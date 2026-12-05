@@ -10,34 +10,105 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional committed release version (e.g. 0.2.2) to validate, build, and publish a GitHub Release. Leave blank to run CI only."
+        required: false
+        type: string
 
 jobs:
+  validate-release:
+    name: Validate Release Inputs & Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      is_release: ${{ steps.meta.outputs.is_release }}
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+      release_version: ${{ steps.meta.outputs.release_version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Validate release version and committed metadata
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, "scripts")
+          import release as rel
+
+          event = os.environ["EVENT_NAME"]
+          ref_name = os.environ.get("REF_NAME", "")
+          ref_type = os.environ.get("REF_TYPE", "")
+          raw_input = os.environ.get("INPUT_VERSION", "").strip()
+          out_file = Path(os.environ["GITHUB_OUTPUT"])
+
+          is_release = False
+          tag = ""
+          ver = ""
+
+          if ref_type == "tag" and ref_name.startswith("v"):
+              ver = rel.verify_release_metadata(root=Path("."), tag=ref_name)
+              tag = f"v{ver}"
+              is_release = True
+          elif event == "workflow_dispatch" and raw_input:
+              clean = rel.normalize_version(raw_input)
+              ver = rel.verify_release_metadata(clean, root=Path("."), tag=f"v{clean}")
+              tag = f"v{ver}"
+              is_release = True
+          else:
+              ver = rel.verify_release_metadata(root=Path("."))
+
+          with out_file.open("a", encoding="utf-8") as fh:
+              fh.write(f"is_release={'true' if is_release else 'false'}\n")
+              fh.write(f"release_tag={tag}\n")
+              fh.write(f"release_version={ver}\n")
+          print(f"Validated metadata for v{ver} (is_release={is_release}, tag={tag!r})")
+          PY
+
   test:
-    name: Run Test Suite (${{ matrix.os }})
+    name: Run Core Test Suite (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    needs: validate-release
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest]
+        python-version: ["3.9", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
 
-      - name: Install dependencies
+      - name: Install headless core dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pytest setuptools wheel
-          pip install -e .
+          python -m pip install "pytest>=7.0.0" "setuptools>=68.0,<86.0" "wheel>=0.42.0,<1.0"
+          python -m pip install --no-build-isolation -e .
+
+      - name: Verify headless CLI import isolation
+        run: |
+          python -c "import zeroextract.cli.main, sys; assert 'zeroextract.cli.gui' not in sys.modules and 'PySide6' not in sys.modules"
 
       - name: Run Unit Tests
         run: python -m pytest tests/unit
 
       - name: Verify extraction on a bounded filesystem
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.python-version == '3.12'
         run: |
           mkdir "$RUNNER_TEMP/quota"
           sudo mount -t tmpfs -o size=256m,mode=1777 tmpfs "$RUNNER_TEMP/quota"
@@ -47,85 +118,154 @@ jobs:
       - name: Run E2E Test Suite
         run: python tests/run_e2e_tests.py --tier all
 
-  build-windows:
-    name: Build Windows Standalone Executable
-    needs: test
-    runs-on: windows-latest
+  test-gui:
+    name: Run Offscreen GUI Tests (${{ matrix.os }})
+    needs: validate-release
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
 
-      - name: Install PyInstaller and GUI dependencies
+      - name: Install Linux Qt offscreen libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libdbus-1-3
+
+      - name: Install GUI dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pyinstaller setuptools wheel
-          pip install -e ".[gui]"
+          python -m pip install "pytest>=7.0.0" -r requirements-release.txt
+          python -m pip install --no-build-isolation --no-deps -e ".[gui]"
 
-      - name: Build zeroextract.exe
+      - name: Run Behavioral GUI Tests (offscreen)
+        env:
+          QT_QPA_PLATFORM: offscreen
+          ZEROEXTRACT_REQUIRE_GUI_TESTS: "1"
+        run: |
+          python -m pytest tests/unit/test_gui.py tests/unit/test_new_features.py -k "gui or pyside6 or locate_split_part or explorer"
+
+  build-windows:
+    name: Build Windows Standalone Executable
+    needs: [validate-release, test, test-gui]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Install constrained PyInstaller and GUI dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-release.txt
+          python -m pip install --no-build-isolation --no-deps -e .
+          python -m pip list
+
+      - name: Build and smoke-test Windows executables
+        env:
+          RELEASE_VERSION: ${{ needs.validate-release.outputs.release_version }}
         run: |
           python -m PyInstaller --clean --noconfirm zeroextract.spec
           python tests/smoke_executable.py dist/zeroextract.exe
+          python scripts/release.py "$env:RELEASE_VERSION" --verify-metadata --exe dist/zeroextract.exe
 
       - name: Upload Windows Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: zeroextract-windows-x64
           path: dist/*.exe
 
   build-pypi:
     name: Build PyPI Package (Wheel & sdist)
-    needs: test
+    needs: [validate-release, test, test-gui]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
 
-      - name: Install build
+      - name: Install constrained build tools
         run: |
           python -m pip install --upgrade pip
-          pip install build
+          python -m pip install -r requirements-release.txt
+          python -m pip list
 
-      - name: Build distribution packages
-        run: python -m build
+      - name: Build distribution packages without isolation
+        run: python -m build --no-isolation
+
+      - name: Verify wheel and sdist metadata in fresh venv
+        env:
+          RELEASE_VERSION: ${{ needs.validate-release.outputs.release_version }}
+        run: |
+          python -m venv /tmp/verify-wheel
+          /tmp/verify-wheel/bin/python -m pip install --no-deps dist/*.whl
+          /tmp/verify-wheel/bin/zeroextract --version | grep -F "zeroextract $RELEASE_VERSION"
+          python - <<'PY'
+          import os, tarfile, zipfile
+          from pathlib import Path
+
+          ver = os.environ["RELEASE_VERSION"]
+          wheels = list(Path("dist").glob(f"zeroextract-{ver}-*.whl"))
+          sdists = list(Path("dist").glob(f"zeroextract-{ver}.tar.gz"))
+          assert len(wheels) == 1, f"Expected wheel for {ver}, found {wheels}"
+          assert len(sdists) == 1, f"Expected sdist for {ver}, found {sdists}"
+
+          forbidden = ("Promo Raw/", "film/", "launch-film/", "demo/", "ship_eating_apple.jpg")
+          with zipfile.ZipFile(wheels[0]) as zf:
+              for name in zf.namelist():
+                  assert not any(f in name for f in forbidden), f"Unexpected local asset in wheel: {name}"
+          with tarfile.open(sdists[0], "r:gz") as tf:
+              for member in tf.getmembers():
+                  assert not any(f in member.name for f in forbidden), f"Unexpected local asset in sdist: {member.name}"
+          print("Verified wheel and sdist contents for", ver)
+          PY
 
       - name: Upload PyPI Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: zeroextract-pypi-dist
           path: dist/*
 
   release:
     name: Publish GitHub Release
-    needs: [build-windows, build-pypi]
+    needs: [validate-release, build-windows, build-pypi]
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: needs.validate-release.outputs.is_release == 'true'
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Download Windows Binary
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4.2.1
         with:
           name: zeroextract-windows-x64
           path: dist-release/
 
       - name: Download PyPI packages
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4.2.1
         with:
           name: zeroextract-pypi-dist
           path: dist-release/
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@da05d552573ad5aba039eaac05058a918a7bf631 # v2.2.2
         with:
+          tag_name: ${{ needs.validate-release.outputs.release_tag }}
+          target_commitish: ${{ github.sha }}
           files: dist-release/*
           generate_release_notes: true

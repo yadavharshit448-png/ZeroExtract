@@ -1,0 +1,12 @@
+include README.md LICENSE CHANGELOG.md pyproject.toml setup.py requirements-release.txt
+include run_zeroextract.py zeroextract.spec zeroextract.ico
+recursive-include zeroextract *.py
+recursive-include scripts *.py
+recursive-include docs *.html *.css *.js *.svg
+recursive-include tests *.py
+prune Promo Raw
+prune demo
+prune film
+prune launch-film
+prune .agents
+global-exclude __pycache__ *.py[cod] *.unpack_part *.tmp *.log

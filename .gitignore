@@ -45,3 +45,15 @@ htmlcov/
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# Local-only film, demo, raw-media, review, and agent scratch files/directories (A4)
+/Promo Raw/
+/demo/
+/film/
+/launch-film/
+/ZeroExtract_Launch_Film_Plan.md
+/ZeroExtract_Software_Engineering_Review.md
+/openscreen-demo-plan.md
+/ship_eating_apple.jpg
+/.agents/
+/skills-lock.json
