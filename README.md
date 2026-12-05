@@ -29,17 +29,21 @@ Standard extractors unpack all files to disk first before you can delete the ori
 
 ## 💡 The Solution: ZeroExtract
 
-**ZeroExtract** solves this problem by **dynamically and progressively reclaiming physical disk space** from the archive as files are extracted. As member files are decompressed onto your drive, the corresponding blocks in the source archive are immediately freed, keeping your peak disk footprint within a few hundred megabytes of the original archive size:
+**ZeroExtract** minimizes extra space needed by matching the safest reclamation strategy to each archive format:
+
+- **Single ZIP / ZIP64**: Unpacks entries tail-to-head and **truncates the archive tail** after each file is fsynced, CRC32-verified, and durably committed (`SetEndOfFile` / `ftruncate`), cutting peak overhead down to the largest remaining member.
+- **Multipart RAR4 Store (`-m0`)**: Punches 64 KiB-aligned sparse holes (`FSCTL_SET_ZERO_DATA` / `fallocate`) and unlinks finished volume parts progressively using dual-slot `.cursor` checkpoints.
+- **Multipart ZIP (`.z01`/`.zip`, `.zip.001`)**: Maps Central Directory dependencies upfront and unlinks finished split slices progressively when safe.
+- **Compressed RAR4 / RAR5 & 7z**: Retains the original archive intact and validates total required output space upfront via external `UnRAR` or `7z` decoders.
 
 ```
-[Available Disk Space: 55 GB]
-1. Download 50 GB game archive:      [■■■■■■■■■■] (50 GB used, 5 GB free)
+[Available Disk Space: 55 GB — Single ZIP / Multipart Split Example]
+1. Download 50 GB ZIP/split archive: [■■■■■■■■■■] (50 GB used, 5 GB free)
 2. Run ZeroExtract:
-   - Extract Game_Asset_01 (5 GB)    -> Archive shrunk by 5 GB  (5 GB free maintained)
-   - Extract Game_Asset_02 (10 GB)   -> Archive shrunk by 10 GB (5 GB free maintained)
+   - Commit Game_Asset_03 (5 GB)     -> Tail truncated / slice unlinked (5 GB reclaimed)
+   - Commit Game_Asset_02 (10 GB)    -> Tail truncated / slice unlinked (10 GB reclaimed)
    - ...
-3. Finish: Game is fully playable, original archive safely deallocated.
-   Total disk space needed: ~50 GB!
+3. Finish: Game is fully playable, original reclaimed parts gone.
 ```
 
 ---
@@ -123,6 +127,11 @@ To launch the desktop GUI without an editable install, install the `[gui]` extra
 ```bash
 python -m zeroextract --gui
 ```
+
+### Optional External Decoder Prerequisites (Compressed RAR / RAR5 & 7z)
+- **Single ZIP, ZIP64, Multipart ZIP, and Multipart RAR4 Store (`-m0`)** work out of the box with zero external tools.
+- **Compressed RAR4 / RAR5 (`.rar`, `.part1.rar`)** require `UnRAR`: install [WinRAR / UnRAR](https://www.rarlab.com/rar_add.htm) (`C:\Program Files\WinRAR\UnRAR.exe` on Windows, or `unrar` on `PATH` via e.g. `apt install unrar` / `winget`). If missing, ZeroExtract stops before extracting with `No RAR extraction tool found. Please ensure WinRAR / UnRAR is installed.`
+- **7z Archives (`.7z`, `.7z.001`)** require 7-Zip: install [7-Zip](https://www.7-zip.org/) (`C:\Program Files\7-Zip\7z.exe` on Windows, or `7z` / `7zz` / `7za` on `PATH` via `p7zip-full` / `7zip`). If missing, ZeroExtract stops before extracting with `No 7-Zip extraction tool found. Please ensure 7-Zip (7z/7zz/7za) is installed.`
 
 ---
 

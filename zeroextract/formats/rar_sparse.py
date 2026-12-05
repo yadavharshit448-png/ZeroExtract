@@ -9,13 +9,14 @@ import struct
 import subprocess
 import sys
 import threading
-from typing import Any, BinaryIO, Callable, Dict, Generator, List, Mapping, NamedTuple, Optional, Sequence, Tuple
+from typing import Any, BinaryIO, Callable, Dict, Generator, Iterable, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 import zlib
 
 from zeroextract.formats.external import (
     check_verified_completed,
     compute_file_crc32,
     extract_to_file,
+    invoke_extract_to_file,
     validate_external_targets,
 )
 from zeroextract.formats import rar_store
@@ -308,6 +309,8 @@ class RarSparseExtractor:
         on_volume_done: Optional[Callable[[str, int], None]] = None,
         completed_members: Optional[Mapping[str, Any] | set[str]] = None,
         on_member_committed: Optional[Callable[[str, int, int], None]] = None,
+        reclaim_staging: Optional[Iterable[str | os.PathLike]] = None,
+        on_member_staging: Optional[Callable[[Path], None]] = None,
     ) -> int:
         """Extracts all files via external decoder with source retention and verified resume."""
         out_dir = Path(output_dir).resolve()
@@ -373,7 +376,15 @@ class RarSparseExtractor:
                 continue
 
             cmd = [self.unrar_bin, "p", "-inul", pwd_flag, "--", str(self.archive_path), entry.name]
-            crc_val = extract_to_file(cmd, target, entry.unpacked_size, cancel_event)
+            crc_val = invoke_extract_to_file(
+                extract_to_file,
+                cmd,
+                target,
+                entry.unpacked_size,
+                cancel_event,
+                reclaim_staging_paths=reclaim_staging,
+                on_staging=on_member_staging,
+            )
             if crc_val is None and target.exists():
                 crc_val = compute_file_crc32(target)
 

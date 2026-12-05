@@ -1054,6 +1054,9 @@ class TestExtractHerePreflightAndExplorer:
             zf.writestr("game.bin", payload)
         orig_bytes = zp.read_bytes()
 
+        # Freeze headroom readings so parity comparison cannot drift between calls (T2)
+        monkeypatch.setattr(HeadroomMonitor, "get_free_space", lambda self, p: 256 * 1024 * 1024)
+
         # Valid archive parity
         cli_rep = run_preflight(zp)
         gui_rep = run_gui_preflight(str(zp))
@@ -1268,3 +1271,46 @@ class TestExtractHerePreflightAndExplorer:
         assert len(extract_calls) == 1
         assert (work / "extracted_payload.bin").read_bytes() == payload
         assert not (work / "multi21").exists()
+
+    def test_gui_pause_status_text_matches_archive_strategy(self, tmp_path: Path) -> None:
+        """Pause guidance names strategy-specific journals and distinguishes retained sources (U2)."""
+        from zeroextract.cli.gui import _build_pause_status_text
+        from zeroextract.formats.rar_sparse import RAR5_SIGNATURE
+        from tests.fixtures.archive_builder import create_multi_part_zip, create_simple_zip
+        from tests.unit.test_store_recovery import make_set
+
+        # 1. Single ZIP -> archive-side .zeroextract-journal.json + in-place warning
+        sz = tmp_path / "single.zip"
+        create_simple_zip(sz, {"a.txt": b"hello"})
+        single_msg = _build_pause_status_text(str(sz), str(tmp_path / "single"))
+        assert ".single.zip.zeroextract-journal.json" in single_msg
+        assert "modified in-place" in single_msg
+
+        # 2. Multipart ZIP -> .zip-multi-journal.json
+        mz = create_multi_part_zip(
+            tmp_path / "multi_zip.zip",
+            {"b.bin": b"Z" * (48 * 1024)},
+            max_volume_size=16 * 1024,
+            compression=zipfile.ZIP_STORED,
+        )
+        mzip_msg = _build_pause_status_text(str(mz[0]), str(tmp_path / "multi_zip"))
+        assert ".multi_zip.zip-multi-journal.json" in mzip_msg
+
+        # 3. Multipart RAR4 Store -> .rar-store-journal.json
+        rdir = tmp_path / "rar4"
+        rdir.mkdir()
+        rvols = make_set(rdir, b"R" * (64 * 1024), parts=2, stem="storepack")
+        rstore_msg = _build_pause_status_text(str(rvols[0]), str(rdir / "storepack"))
+        assert ".storepack.rar-store-journal.json" in rstore_msg
+
+        # 4. Retained-source RAR5 -> keeps source intact and names archive-side journal
+        rar5 = tmp_path / "comp.rar"
+        rar5.write_bytes(RAR5_SIGNATURE + b"\x00" * 64)
+        rar5_msg = _build_pause_status_text(str(rar5), str(tmp_path / "comp"))
+        assert ".comp.rar.zeroextract-journal.json" in rar5_msg
+        assert "kept intact" in rar5_msg
+
+        # 5. Missing/empty path -> format-neutral guidance
+        neutral = _build_pause_status_text("")
+        assert ".zeroextract-journal.json" not in neutral
+        assert "progress journal file" in neutral

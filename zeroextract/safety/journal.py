@@ -156,6 +156,7 @@ class TransactionJournal:
         self._unlink_intent: set[str] = set()
         self._chunk_progress: dict[str, int] = {}
         self._planned_entries: list[dict[str, Any]] = []
+        self._active_staging: list[str] = []
         self._is_open = True
         self._ops_count = 0
         self._last_flush_time = 0.0
@@ -210,7 +211,7 @@ class TransactionJournal:
                 f"Resume journal{src_note} has invalid 'completed_members' structure."
             )
 
-        for list_key in ("unlinked_volumes", "unlink_intent"):
+        for list_key in ("unlinked_volumes", "unlink_intent", "active_staging"):
             raw_list = data.get(list_key, [])
             if not isinstance(raw_list, list) or not all(isinstance(x, str) for x in raw_list):
                 raise JournalError(
@@ -237,6 +238,7 @@ class TransactionJournal:
         validated["completed_members"] = normalized_completed
         validated.setdefault("unlinked_volumes", [])
         validated.setdefault("unlink_intent", [])
+        validated.setdefault("active_staging", [])
         validated.setdefault("chunk_progress", {})
         validated.setdefault("planned_entries", [])
         return validated
@@ -337,6 +339,7 @@ class TransactionJournal:
             self._unlink_intent = set(data["unlink_intent"])
             self._chunk_progress = dict(data["chunk_progress"])
             self._planned_entries = list(data["planned_entries"])
+            self._active_staging = list(data.get("active_staging", []))
             return JournalState(data)
 
         # New journal file initialization
@@ -369,6 +372,46 @@ class TransactionJournal:
         """Returns the recorded chunk byte offset for an in-flight member."""
         return self._chunk_progress.get(member_name, 0)
 
+    @property
+    def active_staging(self) -> list[str]:
+        """Returns staging file paths currently owned by this extraction session."""
+        return list(self._active_staging)
+
+    def record_staging(self, stage_path: str | os.PathLike, *, flush: bool = True) -> None:
+        """Persists an active staging path before exclusive file creation starts."""
+        norm = str(Path(stage_path))
+        if norm not in self._active_staging:
+            self._active_staging.append(norm)
+            self._ops_count += 1
+            if flush:
+                self._flush()
+                self._last_flush_time = time.monotonic()
+
+    def clear_staging(
+        self,
+        stage_path: str | os.PathLike | None = None,
+        *,
+        flush: bool = True,
+    ) -> None:
+        """Removes a committed or cleaned staging path from session ownership."""
+        if stage_path is None:
+            changed = bool(self._active_staging)
+            self._active_staging.clear()
+        else:
+            norm = os.path.normcase(str(Path(stage_path))) if os.name == "nt" else str(Path(stage_path))
+            kept = [
+                p
+                for p in self._active_staging
+                if (os.path.normcase(str(Path(p))) if os.name == "nt" else str(Path(p))) != norm
+            ]
+            changed = len(kept) != len(self._active_staging)
+            self._active_staging = kept
+        if changed:
+            self._ops_count += 1
+            if flush:
+                self._flush()
+                self._last_flush_time = time.monotonic()
+
     def mark_completed(
         self,
         member_name: str,
@@ -378,6 +421,7 @@ class TransactionJournal:
         *,
         record_id: str | None = None,
         local_header_offset: int | None = None,
+        stage_path: str | os.PathLike | None = None,
     ) -> None:
         """Records a successfully extracted and verified archive member.
 
@@ -388,6 +432,7 @@ class TransactionJournal:
             flush: If True, forces an immediate on-disk flush.
             record_id: Optional stable per-record identity key.
             local_header_offset: Optional archive byte offset of the record.
+            stage_path: Optional completed staging file path to clear from session ownership.
         """
         key = record_id or member_name
         record: dict[str, Any] = {
@@ -399,6 +444,10 @@ class TransactionJournal:
         if local_header_offset is not None:
             record["local_header_offset"] = int(local_header_offset)
         self._completed_members[key] = record
+        if stage_path is not None:
+            self.clear_staging(stage_path, flush=False)
+        else:
+            self._active_staging.clear()
         self._ops_count += 1
         now = time.monotonic()
         if flush or self._ops_count <= 5 or (now - self._last_flush_time >= 0.05):
@@ -486,6 +535,7 @@ class TransactionJournal:
             "completed_members": self._completed_members,
             "unlinked_volumes": sorted(self._unlinked_volumes),
             "unlink_intent": sorted(self._unlink_intent),
+            "active_staging": list(self._active_staging),
             "chunk_progress": self._chunk_progress,
             "planned_entries": getattr(self, "_planned_entries", []),
         }

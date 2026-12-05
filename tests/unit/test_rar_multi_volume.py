@@ -58,7 +58,7 @@ class TestRarMultiVolume(unittest.TestCase):
 
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
-        self.dir = Path(self.tmp.name)
+        self.dir = Path(self.tmp.name).resolve()
         self.volumes = []
         for idx in (1, 2, 3):
             vol = self.dir / f"game.part0{idx}.rar"
@@ -322,7 +322,7 @@ class TestMultipartZipReclamation(unittest.TestCase):
 
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
-        self.dir = Path(self.tmp.name)
+        self.dir = Path(self.tmp.name).resolve()
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -432,6 +432,24 @@ class TestMultipartZipReclamation(unittest.TestCase):
         self.assertFalse(any(v.exists() for v in vols))
         self.assertFalse(journal_p.exists())
 
+    def test_reserved_windows_names_rejected_without_warnings(self) -> None:
+        """Reserved Windows device names are rejected cleanly without Python 3.13+ warnings (N3)."""
+        import warnings
+
+        out_root = self.dir / "reserved_out"
+        out_root.mkdir()
+        for bad in ("CON", "nul.txt", "COM1.tar.gz", "LPT9", "conin$", "sub/PRN "):
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                with self.assertRaises(CorruptionError):
+                    rar_store.target_for(out_root, bad)
+            self.assertEqual(
+                [w for w in caught if issubclass(w.category, DeprecationWarning)],
+                [],
+            )
+        safe = rar_store.target_for(out_root, "sub/console_report.txt")
+        self.assertEqual(safe.name, "console_report.txt")
+
     def test_multipart_zip_unsafe_bit3_falls_back_to_full_retention(self) -> None:
         files = {
             "a.bin": os.urandom(30 * 1024),
@@ -536,20 +554,24 @@ class TestMultipartZipReclamation(unittest.TestCase):
         journal_p = zip_journal_sidecar(vols[0]).resolve()
 
         real_stage = rar_store.stage_manifest
+        stage_calls = 0
 
         def fail_after_durable_replace(j_path: Path, state: dict) -> None:
+            nonlocal stage_calls
             if (
-                j_path == journal_p
+                j_path.resolve() == journal_p.resolve()
                 and "m1.bin" in state.get("completed_members", [])
                 and state.get("publishing") is None
                 and (out_dir / "m1.bin").exists()
             ):
+                stage_calls += 1
                 raise OSError("injected crash after durable_replace before completed_members stage")
             real_stage(j_path, state)
 
         with patch.object(rar_store, "stage_manifest", side_effect=fail_after_durable_replace):
             with self.assertRaisesRegex(OSError, "after durable_replace"):
                 MultiVolumeStreamer(vols[0]).extract_and_clean(out_dir, cushion=0, journal_path=journal_p)
+        self.assertEqual(stage_calls, 1)
 
         self.assertTrue((out_dir / "m1.bin").exists())
         saved_state = rar_store.load_manifest(journal_p)

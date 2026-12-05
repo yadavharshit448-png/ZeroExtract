@@ -114,12 +114,71 @@ def _explorer_set_key(action: str, archive_path_str: str) -> tuple[str, str, str
     return action, out_key, family
 
 
-def _build_pause_status_text(archive_path_str: str) -> str:
+def _resolve_pause_journal_info(
+    archive_path_str: str,
+    output_dir_str: str | None = None,
+) -> tuple[str | None, bool]:
+    """Resolves (journal_filename, is_retained_source) for paused GUI status copy."""
+    if not archive_path_str:
+        return None, False
+    try:
+        from zeroextract.formats.multi_volume import zip_journal_sidecar
+        from zeroextract.formats import rar_store
+
+        insp = inspect_archive(archive_path_str)
+        arch_p = Path(archive_path_str)
+        out_p = Path(output_dir_str) if output_dir_str else arch_p.parent
+        if insp.kind in ("rar4_store", "rar4_store_resume"):
+            j_path = Path(insp.journal_path) if insp.journal_path else rar_store.sidecar(arch_p)
+            return j_path.name, False
+        if insp.kind in ("multipart_zip", "multipart_zip_resume"):
+            j_path = Path(insp.journal_path) if insp.journal_path else zip_journal_sidecar(arch_p)
+            return j_path.name, False
+        if insp.kind == "zip":
+            j_path, _ = TransactionJournal.resolve_journal_path(arch_p, out_p)
+            return j_path.name, False
+        if insp.kind in ("rar", "7z"):
+            if insp.kind == "rar" and len(insp.volumes) > 1:
+                try:
+                    vols = [Path(v) for v in insp.volumes]
+                    for i, vp in enumerate(vols):
+                        rar_store.blocks(vp, i == len(vols) - 1)
+                    return rar_store.sidecar(vols[0]).name, False
+                except Exception:
+                    pass
+            j_path, _ = TransactionJournal.resolve_journal_path(arch_p, out_p)
+            return j_path.name, True
+    except Exception:
+        pass
+    return None, False
+
+
+def _build_pause_status_text(
+    archive_path_str: str,
+    output_dir_str: str | None = None,
+    *,
+    journal_path_str: str | None = None,
+) -> str:
     """Builds the GUI status message shown when extraction is paused/cancelled."""
-    sidecar_name = TransactionJournal.sidecar_path_for(archive_path_str).name if archive_path_str else "resume file"
+    if journal_path_str:
+        sidecar_name = Path(journal_path_str).name
+        _, retained_source = _resolve_pause_journal_info(archive_path_str, output_dir_str)
+    else:
+        sidecar_name, retained_source = _resolve_pause_journal_info(archive_path_str, output_dir_str)
+
+    lead = (
+        "Your source archive files were kept intact."
+        if retained_source
+        else "The archive may already have been modified in-place."
+    )
+    if sidecar_name:
+        return (
+            f"{lead} Keep the extracted files, the remaining archive parts, "
+            f"and {sidecar_name} together to resume."
+        )
     return (
-        f"The archive may already have been modified in-place. "
-        f"Keep the extracted files, the remaining archive parts, and {sidecar_name} together to resume."
+        f"{lead} Keep the extracted folder, the archive parts, "
+        "and any progress journal file beside them together to resume."
     )
 
 
@@ -2094,7 +2153,7 @@ if HAS_PYSIDE6:
                 if last_arch in self.archive_queue:
                     remaining_index = self.archive_queue.index(last_arch)
                     self.archive_queue = self.archive_queue[remaining_index:]
-                pause_msg = _build_pause_status_text(last_arch)
+                pause_msg = _build_pause_status_text(last_arch, out_p)
                 self.prog_header_lbl.setText("Extraction paused")
                 self.outcome_title.setText("Resume when you are ready")
                 self.outcome_body.setText(pause_msg)

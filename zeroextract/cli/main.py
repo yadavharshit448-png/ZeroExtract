@@ -397,6 +397,8 @@ def _execute_from_preflight(
                     member, sz, crc, flush=True
                 ),
                 on_volume_done=lambda path, idx: journal.mark_volume_unlinked(Path(path).name),
+                reclaim_staging=journal.active_staging,
+                on_member_staging=lambda stage_p: journal.record_staging(stage_p, flush=True),
             )
             ui.render_info(
                 f"Successfully extracted {extracted_count} files from '{archive_path.name}' into '{out_dir}'."
@@ -425,6 +427,8 @@ def _execute_from_preflight(
                 on_member_committed=lambda member, sz, crc: journal.mark_completed(
                     member, sz, crc, flush=True
                 ),
+                reclaim_staging=journal.active_staging,
+                on_member_staging=lambda stage_p: journal.record_staging(stage_p, flush=True),
             )
             ui.render_info(
                 f"Successfully extracted {extracted_count} files from '{archive_path.name}' into '{out_dir}'."
@@ -526,6 +530,7 @@ def _execute_from_preflight(
             cancel_event=cancel_event,
             on_space_saved=on_space_saved,
             completed_members=journal.completed_members if journal.completed_members else None,
+            journal_path=journal_file,
         )
         if total_uncomp > 0:
             elapsed = max(0.001, time.monotonic() - start_time)
@@ -547,11 +552,12 @@ def _execute_from_preflight(
             journal.close(success=False)
         except Exception:
             pass
-        in_place_note = (
-            f"'{archive_path.name}' was modified in-place; "
-            if report.strategy == "zip_reverse"
-            else f"'{archive_path.name}' may have been modified in-place; "
-        )
+        if report.strategy in ("external_rar", "external_7z"):
+            in_place_note = f"'{archive_path.name}' was kept intact on disk; "
+        elif report.strategy == "zip_reverse":
+            in_place_note = f"'{archive_path.name}' was modified in-place; "
+        else:
+            in_place_note = f"'{archive_path.name}' may have been modified in-place; "
         ui.render_info(
             f"Extraction paused/cancelled by user. {in_place_note}"
             f"keep extracted files in '{out_dir}', remaining archive parts, and '{journal_file}' together to resume."

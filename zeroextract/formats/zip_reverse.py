@@ -935,8 +935,15 @@ class ZipReverseExtractor:
         on_space_saved: Optional[Callable[[int], None]] = None,
         completed_members: Optional[set[str] | Mapping[str, Any]] = None,
         on_entry_extracted: Optional[Callable[[ZipEntry], None]] = None,
+        journal_path: Optional[str | os.PathLike] = None,
     ) -> list[str]:
-        """Extracts entries strictly tail-to-head and truncates archive in lockstep."""
+        """Extracts entries strictly tail-to-head and truncates archive in lockstep.
+
+        Args:
+            output_dir: Destination root directory.
+            journal_path: Optional explicit journal path checked against output
+                destination collisions before any archive mutation occurs.
+        """
         path = self.archive_path
         if path is None:
             raise ValueError("archive_path must be specified")
@@ -947,7 +954,12 @@ class ZipReverseExtractor:
             entries = self.scan_central_directory()
 
         out_root = Path(output_dir).resolve()
-        validate_zip_output_collisions(entries, out_root, archive_path=path)
+        validate_zip_output_collisions(
+            entries,
+            out_root,
+            archive_path=path,
+            journal_path=journal_path,
+        )
 
         extracted_paths: list[str] = []
         cumulative_freed = 0
@@ -1048,6 +1060,7 @@ class ZipReverseExtractor:
         on_space_saved: Optional[Callable[[int], None]] = None,
         completed_members: Optional[set[str] | Mapping[str, Any]] = None,
         on_entry_extracted: Optional[Callable[[ZipEntry], None]] = None,
+        journal_path: Optional[str | os.PathLike] = None,
     ) -> list[str]:
         """Convenience method for extraction with optional archive_path override."""
         if archive_path is not None:
@@ -1063,4 +1076,5 @@ class ZipReverseExtractor:
             on_space_saved=on_space_saved,
             completed_members=completed_members,
             on_entry_extracted=on_entry_extracted,
+            journal_path=journal_path,
         )

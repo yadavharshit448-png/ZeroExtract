@@ -300,7 +300,11 @@ def run_preflight(
 ) -> PreflightReport:
     """Unified non-mutating preflight validation and budget inspector for CLI, GUI, and --dry-run."""
     from zeroextract.formats import rar_store
-    from zeroextract.formats.external import check_verified_completed, validate_external_targets
+    from zeroextract.formats.external import (
+        _norm_key as _ext_norm_key,
+        check_verified_completed,
+        validate_external_targets,
+    )
     from zeroextract.formats.multi_volume import (
         MultiVolumeStreamer,
         ZIP_JOURNAL_SUFFIX,
@@ -533,20 +537,24 @@ def run_preflight(
                 raise ValueError("Cannot establish unpacked sizes for external decoder")
 
             completed_map: dict[str, Any] = {}
+            owned_staging_keys: set[str] = set()
             ext_warnings: list[str] = []
             if is_resumption:
                 raw_j = TransactionJournal.validate_existing_file(journal_file)
                 completed_map = raw_j.get("completed_members", {})
+                owned_staging_keys = {
+                    _ext_norm_key(Path(p))
+                    for p in raw_j.get("active_staging", [])
+                }
 
             validate_external_targets(listing, out_dir, rar_store.target_for)
-            vol_keys = {os.path.normcase(str(Path(v).resolve())) if os.name == "nt" else str(Path(v).resolve()) for v in discovered}
-            j_key = os.path.normcase(str(journal_file.resolve())) if os.name == "nt" else str(journal_file.resolve())
+            vol_keys = {_ext_norm_key(Path(v)) for v in discovered}
+            j_key = _ext_norm_key(journal_file)
             protected_keys = vol_keys | {j_key}
             remaining_entries = []
             for entry in listing:
                 target = rar_store.target_for(out_dir, entry.name)
-                tkey = os.path.normcase(str(target)) if os.name == "nt" else str(target)
-                if tkey in protected_keys:
+                if _ext_norm_key(target) in protected_keys:
                     raise FileExistsError(f"Output already exists: {target}")
                 sz = entry.unpacked_size if is_rar else entry.size
                 if is_resumption and check_verified_completed(
@@ -563,6 +571,18 @@ def run_preflight(
                     )
                 if check_output_collisions and target.exists() and not (entry.is_dir and target.is_dir()):
                     raise FileExistsError(f"Output already exists: {target}")
+                if not entry.is_dir:
+                    stage = target.with_name(target.name + ".unpack_part")
+                    if stage.exists():
+                        if _ext_norm_key(stage) in owned_staging_keys:
+                            ext_warnings.append(
+                                f"Interrupted staging '{stage.name}' belongs to this resume session and will be replaced."
+                            )
+                        elif check_output_collisions:
+                            raise FileExistsError(
+                                f"Unowned staging file already exists: {stage} "
+                                f"(remove or move it before retrying)"
+                            )
                 remaining_entries.append(entry)
 
             verified_items = [

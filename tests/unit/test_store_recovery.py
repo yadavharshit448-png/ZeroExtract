@@ -1159,9 +1159,22 @@ def test_real_quota_compressed_zip_reclaims_and_handles_out_of_space(tmp_path: P
             rc = main([str(zp_full), "-o", str(out_real_fail), "--min-headroom", "0", "-q"])
             assert rc == 1
         assert not list(out_real_fail.rglob("*.unpack_part"))
+        # Inspect remaining archive bytes, journal state, and committed output immediately before retry (T4)
+        assert zp_full.exists() and zp_full.stat().st_size > 0
+        fail_journal_p = TransactionJournal.sidecar_path_for(zp_full)
+        assert fail_journal_p.exists()
+        fail_journal = TransactionJournal.validate_existing_file(fail_journal_p)
+        committed = fail_journal.get("completed_members", {})
+        for rec in committed.values():
+            fname = rec.get("filename")
+            if fname:
+                assert (out_real_fail / fname).exists()
+                assert (out_real_fail / fname).stat().st_size == len(large_members[fname])
+                assert (zlib.crc32((out_real_fail / fname).read_bytes()) & 0xFFFFFFFF) == rec["crc32"]
         filler.unlink()
         assert main([str(zp_full), "-o", str(out_real_fail), "--min-headroom", "0", "-q"]) == 0
         assert zp_full.stat().st_size == 0
+        assert not fail_journal_p.exists()
         for name, expected in large_members.items():
             _assert_bytes_match_hashes((out_real_fail / name).read_bytes(), expected)
 

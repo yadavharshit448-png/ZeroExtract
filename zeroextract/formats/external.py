@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import os
 from pathlib import Path
 import subprocess
@@ -143,18 +144,45 @@ def check_verified_completed(
     return True
 
 
-def extract_to_file(command, target: Path, size, cancel) -> int:
+def extract_to_file(
+    command,
+    target: Path,
+    size,
+    cancel,
+    *,
+    reclaim_staging_paths: Iterable[str | os.PathLike] | None = None,
+    on_staging: Optional[Callable[[Path], None]] = None,
+) -> int:
+    """Streams an external decoder into an atomic staging file and commits ``target``.
+
+    If ``target.name + '.unpack_part'`` already exists on disk, it is unlinked and
+    replaced only when its normalized path is present in ``reclaim_staging_paths``
+    (session-owned staging recovered from a valid journal). Unowned staging files
+    are never overwritten and raise an actionable ``FileExistsError``.
+    """
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists():
         raise FileExistsError(target)
     stage = target.with_name(target.name + ".unpack_part")
+    if stage.exists():
+        owned_keys = {_norm_key(Path(p)) for p in (reclaim_staging_paths or ())}
+        if _norm_key(stage) not in owned_keys:
+            raise FileExistsError(
+                f"Existing unowned staging file blocks extraction at '{stage}'. "
+                f"Remove or move '{stage}' before retrying."
+            )
+        if stage.is_symlink() or not stage.is_file():
+            raise CorruptionError(f"Unsafe staging path on resume: {stage}")
+        stage.unlink()
+    if on_staging is not None:
+        on_staging(stage)
     running_crc = 0
     with stage.open("xb") as out, tempfile.TemporaryFile() as errors:
         try:
             with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors) as proc:
                 try:
                     written = 0
-                    while data := proc.stdout.read(1024 * 1024):
+                    while data := proc.stdout.read1(1024 * 1024):
                         if cancel and cancel.is_set():
                             raise InterruptedError("Extraction cancelled")
                         written += len(data)
@@ -172,8 +200,36 @@ def extract_to_file(command, target: Path, size, cancel) -> int:
             os.fsync(out.fileno())
         except BaseException:
             out.close()
-            stage.unlink()
+            if stage.exists():
+                stage.unlink()
             raise
     durable_replace(stage, target)
     return running_crc & 0xFFFFFFFF
+
+
+def invoke_extract_to_file(
+    extract_fn: Callable[..., int],
+    command: list[str],
+    target: Path,
+    size: int,
+    cancel: Any,
+    *,
+    reclaim_staging_paths: Iterable[str | os.PathLike] | None = None,
+    on_staging: Optional[Callable[[Path], None]] = None,
+) -> int:
+    """Invokes ``extract_fn`` while remaining compatible with 4-arg test doubles."""
+    sig_target = getattr(extract_fn, "side_effect", None)
+    check_fn = sig_target if callable(sig_target) else extract_fn
+    try:
+        params = inspect.signature(check_fn).parameters
+        accepts_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    except (TypeError, ValueError):
+        params = {}
+        accepts_kw = False
+    kwargs: dict[str, Any] = {}
+    if accepts_kw or "reclaim_staging_paths" in params:
+        kwargs["reclaim_staging_paths"] = reclaim_staging_paths
+    if accepts_kw or "on_staging" in params:
+        kwargs["on_staging"] = on_staging
+    return extract_fn(command, target, size, cancel, **kwargs)
 

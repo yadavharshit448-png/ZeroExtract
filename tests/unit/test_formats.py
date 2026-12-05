@@ -637,3 +637,237 @@ class TestRarSupport:
         corrupt_rar.write_bytes(b"Rar!\x1a\x07\x01\x00\xff\xff")
         valid, errors = shield.verify_archive(corrupt_rar)
         assert valid is False or len(errors) > 0
+
+
+class TestDirectZipContractAndExternalRecovery:
+    """Tests for direct ZIP journal-collision API (Q1), staging ownership & killed subprocess restart (R4, N2)."""
+
+    def test_direct_zip_extract_all_checks_journal_path_collision_before_mutation(self, tmp_path: Path) -> None:
+        import hashlib
+
+        zp = tmp_path / "direct_jcol.zip"
+        out_dir = tmp_path / "out_jcol"
+        out_dir.mkdir()
+        colliding_journal = out_dir / "state.json"
+        create_simple_zip(zp, {"state.json": b"{\"secret\":1}", "ok.txt": b"hello"})
+        orig_sha = hashlib.sha256(zp.read_bytes()).hexdigest()
+
+        extractor = ZipReverseExtractor(zp)
+        with pytest.raises(FileExistsError, match="Output collision"):
+            extractor.extract_all(out_dir, journal_path=colliding_journal)
+
+        assert hashlib.sha256(zp.read_bytes()).hexdigest() == orig_sha
+        assert not colliding_journal.exists()
+        assert not (out_dir / "ok.txt").exists()
+
+    def test_external_missing_decoder_errors_and_staging_ownership(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        from zeroextract.formats.external import extract_to_file
+        from zeroextract.formats.rar_sparse import RarSparseExtractor
+        from zeroextract.formats.sevenz_sparse import SevenZSparseExtractor
+
+        # Missing decoder prerequisites produce clear guidance (N2)
+        rar_dummy = tmp_path / "a.rar"
+        rar_dummy.write_bytes(b"Rar!\x1a\x07\x00" + b"\x00" * 32)
+        sz_dummy = tmp_path / "a.7z"
+        sz_dummy.write_bytes(b"7z\xbc\xaf\x27\x1c\x00\x04" + b"\x00" * 32)
+
+        monkeypatch.setattr("zeroextract.formats.rar_sparse.os.path.isfile", lambda _p: False)
+        monkeypatch.setattr("zeroextract.formats.rar_sparse.shutil.which", lambda _n: None)
+        with pytest.raises(RuntimeError, match="WinRAR / UnRAR"):
+            RarSparseExtractor(rar_dummy)._find_unrar()
+
+        monkeypatch.setattr("zeroextract.formats.sevenz_sparse.os.path.isfile", lambda _p: False)
+        monkeypatch.setattr("zeroextract.formats.sevenz_sparse.shutil.which", lambda _n: None)
+        with pytest.raises(RuntimeError, match="7-Zip"):
+            SevenZSparseExtractor(sz_dummy)._find_7z()
+
+        # Direct extract_to_file rejects unowned .unpack_part, reclaims session-owned .unpack_part (R4)
+        out_dir = tmp_path / "out_stage"
+        target = out_dir / "asset.bin"
+        out_dir.mkdir()
+        stage = target.with_name(target.name + ".unpack_part")
+        stage.write_bytes(b"unrelated partial bytes")
+
+        cmd = [sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'CLEAN_DATA')"]
+        with pytest.raises(FileExistsError, match="unowned staging file"):
+            extract_to_file(cmd, target, 10, None)
+        assert stage.read_bytes() == b"unrelated partial bytes"
+        assert not target.exists()
+
+        recorded: list[Path] = []
+        crc = extract_to_file(
+            cmd,
+            target,
+            10,
+            None,
+            reclaim_staging_paths=[stage],
+            on_staging=recorded.append,
+        )
+        assert crc == (zlib.crc32(b"CLEAN_DATA") & 0xFFFFFFFF)
+        assert recorded == [stage]
+        assert target.read_bytes() == b"CLEAN_DATA"
+        assert not stage.exists()
+
+    @pytest.mark.parametrize("fmt", ["rar", "7z"])
+    def test_external_decoder_killed_mid_file_reclaims_staging_and_resumes_cleanly(
+        self,
+        tmp_path: Path,
+        fmt: str,
+    ) -> None:
+        """Real subprocess kill leaves session .unpack_part, and restart reclaims it with retained source (R4)."""
+        import hashlib
+        import json
+        import subprocess
+        import time
+        from zeroextract.safety.journal import TransactionJournal
+
+        if fmt == "rar":
+            # Use RAR4 signature so single-volume RAR delegates listing to the external decoder
+            arch = tmp_path / "bundle.rar"
+            arch.write_bytes(b"Rar!\x1a\x07\x00" + b"RAR4_COMPRESSED_PAYLOAD" * 64)
+        else:
+            arch = tmp_path / "bundle.7z"
+            arch.write_bytes(b"7z\xbc\xaf\x27\x1c\x00\x04" + b"\x00" * 24 + b"SEVENZ_PAYLOAD" * 64)
+        orig_sha = hashlib.sha256(arch.read_bytes()).hexdigest()
+
+        out_dir = tmp_path / f"out_{fmt}"
+        ready_flag = tmp_path / f"ready_{fmt}.flag"
+        stall_flag = tmp_path / f"stall_{fmt}.flag"
+        stall_flag.write_text("1", encoding="utf-8")
+        decoded_log = tmp_path / f"decoded_{fmt}.log"
+
+        payload_a = b"ALPHA_MEMBER_" * 1024
+        payload_b = b"BRAVO_MEMBER_" * 4096
+        payload_dir = tmp_path / f"payloads_{fmt}"
+        payload_dir.mkdir()
+        (payload_dir / "a.bin").write_bytes(payload_a)
+        (payload_dir / "b.bin").write_bytes(payload_b)
+
+        decoder_py = tmp_path / f"mock_{fmt}.py"
+        decoder_py.write_text(
+            f"""import os, sys, time
+from pathlib import Path
+args = sys.argv[1:]
+fmt = {fmt!r}
+if args and args[0] == "lt":
+    for name, sz in [("a.bin", {len(payload_a)}), ("b.bin", {len(payload_b)})]:
+        print(f"Name: {{name}}\\nType: File\\nSize: {{sz}}\\nPacked size: {{sz}}\\n")
+    sys.exit(0)
+if args[:2] == ["l", "-slt"]:
+    for name, sz in [("a.bin", {len(payload_a)}), ("b.bin", {len(payload_b)})]:
+        print(f"Path = {{name}}\\nFolder = -\\nSize = {{sz}}\\nPacked Size = {{sz}}\\n")
+    sys.exit(0)
+if args and args[0] == "t":
+    sys.exit(0)
+member = args[-1]
+with open({str(decoded_log)!r}, "a", encoding="utf-8") as lg:
+    lg.write(member + "\\n")
+data = Path({str(payload_dir)!r}, member).read_bytes()
+if member == "b.bin" and Path({str(stall_flag)!r}).exists():
+    sys.stdout.buffer.write(data[: len(data) // 2])
+    sys.stdout.buffer.flush()
+    Path({str(ready_flag)!r}).write_text("ready", encoding="utf-8")
+    time.sleep(30)
+sys.stdout.buffer.write(data)
+sys.stdout.buffer.flush()
+""",
+            encoding="utf-8",
+        )
+
+        driver_code = f"""import sys
+from zeroextract.cli.main import main
+from zeroextract.formats.rar_sparse import RarSparseExtractor
+from zeroextract.formats.sevenz_sparse import SevenZSparseExtractor
+import zeroextract.formats.rar_sparse as rs
+import zeroextract.formats.sevenz_sparse as szs
+
+mock_cmd_path = {str(decoder_py)!r}
+wrapper = [sys.executable, mock_cmd_path]
+
+# Inject mock decoder argv seamlessly via _find_* + subprocess wrapper
+def patch_subprocess(mod):
+    orig_co = mod.subprocess.check_output
+    orig_run = mod.subprocess.run
+    def _co(cmd, *a, **kw):
+        if cmd[0] == mock_cmd_path:
+            cmd = [sys.executable] + cmd
+        return orig_co(cmd, *a, **kw)
+    def _run(cmd, *a, **kw):
+        if cmd[0] == mock_cmd_path:
+            cmd = [sys.executable] + cmd
+        return orig_run(cmd, *a, **kw)
+    mod.subprocess.check_output = _co
+    mod.subprocess.run = _run
+
+patch_subprocess(rs)
+patch_subprocess(szs)
+import zeroextract.formats.external as ext
+orig_popen = ext.subprocess.Popen
+def _popen(cmd, *a, **kw):
+    if cmd[0] == mock_cmd_path:
+        cmd = [sys.executable] + cmd
+    return orig_popen(cmd, *a, **kw)
+ext.subprocess.Popen = _popen
+
+RarSparseExtractor._find_unrar = lambda self: mock_cmd_path
+SevenZSparseExtractor._find_7z = lambda self: mock_cmd_path
+
+sys.exit(main([{str(arch)!r}, "-o", {str(out_dir)!r}, "--min-headroom", "0", "--no-verify", "-q"]))
+"""
+
+        repo_root = str(Path(__file__).resolve().parents[2])
+        proc = subprocess.Popen(
+            [sys.executable, "-c", driver_code],
+            cwd=repo_root,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        deadline = time.monotonic() + 15.0
+        stage_b = out_dir / "b.bin.unpack_part"
+        journal_p = TransactionJournal.sidecar_path_for(arch)
+        while time.monotonic() < deadline:
+            if (
+                ready_flag.exists()
+                and stage_b.exists()
+                and stage_b.stat().st_size > 0
+                and journal_p.exists()
+            ):
+                try:
+                    jdata = json.loads(journal_p.read_text(encoding="utf-8"))
+                except Exception:
+                    jdata = {}
+                if "a.bin" in jdata.get("completed_members", {}) and jdata.get("active_staging"):
+                    break
+            if proc.poll() is not None:
+                break
+            time.sleep(0.05)
+
+        if proc.poll() is None:
+            proc.kill()
+        out_1, err_1 = proc.communicate(timeout=10)
+        assert ready_flag.exists(), f"Decoder did not reach kill boundary: stdout={out_1!r} stderr={err_1!r}"
+        assert hashlib.sha256(arch.read_bytes()).hexdigest() == orig_sha
+        assert (out_dir / "a.bin").read_bytes() == payload_a
+        assert stage_b.exists() and stage_b.stat().st_size > 0
+        assert not (out_dir / "b.bin").exists()
+        saved_j = TransactionJournal.validate_existing_file(journal_p)
+        assert "a.bin" in saved_j["completed_members"]
+        assert str(stage_b) in saved_j["active_staging"] or any(Path(p).name == "b.bin.unpack_part" for p in saved_j["active_staging"])
+
+        # Restart with stall disabled: verifies a.bin without re-decoding it, replaces b.bin.unpack_part, finishes cleanly
+        stall_flag.unlink()
+        decoded_log.write_text("", encoding="utf-8")
+        res2 = subprocess.run(
+            [sys.executable, "-c", driver_code],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        assert res2.returncode == 0, f"Resume failed: stdout={res2.stdout!r}, stderr={res2.stderr!r}"
+        assert hashlib.sha256(arch.read_bytes()).hexdigest() == orig_sha
+        assert (out_dir / "a.bin").read_bytes() == payload_a
+        assert (out_dir / "b.bin").read_bytes() == payload_b
+        assert not stage_b.exists()
+        assert not journal_p.exists()
+        assert decoded_log.read_text(encoding="utf-8").splitlines() == ["b.bin"]

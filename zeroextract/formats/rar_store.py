@@ -270,11 +270,27 @@ def identity(path):
     return [st.st_dev, st.st_ino, st.st_size]
 
 
+_WIN_RESERVED_NAMES = frozenset({
+    "CON", "PRN", "AUX", "NUL",
+    "CONIN$", "CONOUT$",
+    *(f"COM{i}" for i in range(1, 10)),
+    "COM\u00b9", "COM\u00b2", "COM\u00b3",
+    *(f"LPT{i}" for i in range(1, 10)),
+    "LPT\u00b9", "LPT\u00b2", "LPT\u00b3",
+})
+
+
+def _is_windows_reserved_name(component: str) -> bool:
+    """Version-portable Windows reserved device-name check without deprecation warnings."""
+    stem = component.partition(".")[0].partition(":")[0].rstrip(" ").upper()
+    return stem in _WIN_RESERVED_NAMES
+
+
 def target_for(root, name):
     p = PureWindowsPath(name)
     parts = name.replace("\\", "/").split("/")
     if (p.anchor or any(part in ("", ".", "..") or part.endswith((" ", "."))
-                        or PureWindowsPath(part).is_reserved()
+                        or _is_windows_reserved_name(part)
                         or any(c in '<>:"|?*' or ord(c) < 32 for c in part)
                         for part in parts)):
         raise CorruptionError(f"Unsafe member path: {name!r}")

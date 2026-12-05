@@ -94,7 +94,7 @@
           <span>Free &amp; Open Source · Windows &amp; Linux</span>
         </div>
         <h1 class="hero-title enter-item">Unzip 100&nbsp;GB archives without needing 200&nbsp;GB.</h1>
-        <p class="hero-subline enter-item">ZeroExtract unpacks files from the front while clearing space from the back — so you stop deleting games, videos, or backups just to unzip one download.</p>
+        <p class="hero-subline enter-item">ZeroExtract reclaims disk space in-place on single ZIPs (tail truncation) and split RAR4 Store / safe multipart ZIP sets, while verifying budgets upfront for external RAR and 7z decoders.</p>
         <div class="hero-ctas enter-item">
           <a class="btn btn-primary btn-lg" href="https://github.com/yadavharshit448-png/ZeroExtract/releases/latest" target="_blank" rel="noopener">
             <svg class="icon-16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -419,7 +419,7 @@
                   </div>
                   <div class="spec-cell">
                     <span class="spec-k">Space Reclaimed</span>
-                    <span class="spec-v">Live shrinking + inner block clearing</span>
+                    <span class="spec-v">Tail truncation after each completed entry</span>
                   </div>
                 </div>
               </div>
@@ -571,7 +571,7 @@
                 </button>
               </h3>
               <div id="faq-panel-3" class="faq-answer" role="region" aria-labelledby="faq-btn-3" hidden>
-                <p>ZeroExtract writes an atomic progress journal beside the archive as it works: <code>.&lt;archive&gt;.zeroextract-journal.json</code> for single ZIP, external RAR, and 7z; <code>.&lt;name&gt;.rar-store-journal.json</code> (plus a <code>.cursor</code> checkpoint) for multipart RAR4 Store; and <code>.&lt;name&gt;.zip-multi-journal.json</code> for multipart ZIP (legacy <code>.unpack_journal.json</code> inside the destination folder is also recognized). Keep the extracted folder, remaining archive parts, and progress journal together—when you run ZeroExtract again on the same archive, it verifies completed outputs and cleanly finishes the rest. See the <a href="https://github.com/yadavharshit448-png/ZeroExtract#corruption--crash-safeguards" target="_blank" rel="noopener">Crash &amp; Recovery Safeguards</a> guide for details.</p>
+                <p>ZeroExtract writes an atomic progress journal beside the archive as it works: <code>.&lt;archive&gt;.zeroextract-journal.json</code> for single ZIP, external RAR, and 7z; <code>.&lt;name&gt;.rar-store-journal.json</code> (plus a <code>.cursor</code> checkpoint) for multipart RAR4 Store; and <code>.&lt;name&gt;.zip-multi-journal.json</code> for multipart ZIP (legacy <code>.unpack_journal.json</code> inside the destination folder is also recognized). Keep the extracted folder, remaining archive parts, and progress journal together—when you resume, ZeroExtract verifies completed outputs on disk and extracts only the remaining files. If previously completed files were deleted or altered after their ZIP/multipart archive slices were already reclaimed, resume stops safely to protect the remaining parts instead of claiming full recovery. See the <a href="https://github.com/yadavharshit448-png/ZeroExtract#corruption--crash-safeguards" target="_blank" rel="noopener">Crash &amp; Recovery Safeguards</a> guide for details.</p>
               </div>
             </div>
 
@@ -804,7 +804,7 @@
 
               <div class="dl-panel" data-dl-panel="windows">
                 <div class="warp-actions">
-                  <a id="download-exe-btn" class="btn btn-light btn-lg" href="https://github.com/yadavharshit448-png/ZeroExtract/releases/latest" target="_blank" rel="noopener">
+                  <a id="download-exe-btn" class="btn btn-light btn-lg" href="https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.2.1/zeroextract.exe" target="_blank" rel="noopener">
                     <svg class="icon-16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                       <path d="M8 2.5V10.5M8 10.5L4.75 7.25M8 10.5L11.25 7.25M2.5 13H13.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
                     </svg>
