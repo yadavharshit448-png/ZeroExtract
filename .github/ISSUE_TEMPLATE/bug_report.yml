@@ -1,0 +1,59 @@
+name: Bug Report
+description: Report a problem when extracting an archive, using the desktop app, or running the CLI
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please fill in what you can — plain descriptions are completely fine.
+  - type: dropdown
+    id: interface
+    attributes:
+      label: How were you using ZeroExtract?
+      options:
+        - Windows Desktop App (zeroextract.exe)
+        - Windows Right-Click Menu (Explorer)
+        - Command Line (CLI / Python)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: ZeroExtract Version
+      placeholder: "e.g., v0.2.2"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating System & Drive Type
+      placeholder: "e.g., Windows 11 (NTFS SSD) or Ubuntu 24.04 (ext4)"
+    validations:
+      required: true
+  - type: dropdown
+    id: format
+    attributes:
+      label: Archive Format
+      options:
+        - Single .zip / .zip64
+        - Split .zip (.z01 / .zip.001)
+        - Split .rar (.part1.rar / .r00)
+        - Single .rar (RAR4 / RAR5)
+        - .7z / .7z.001
+        - Other / Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe what you tried to do and what went wrong.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error Message or Activity Log (if any)
+      description: Paste any error popup text, Activity Log lines, or terminal output.
+      render: text

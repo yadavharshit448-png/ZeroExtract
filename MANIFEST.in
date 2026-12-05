@@ -1,4 +1,4 @@
-include README.md LICENSE CHANGELOG.md pyproject.toml setup.py requirements-release.txt
+include README.md LICENSE CHANGELOG.md CONTRIBUTING.md SECURITY.md CODE_OF_CONDUCT.md AGENTS.md pyproject.toml setup.py requirements-release.txt
 include run_zeroextract.py zeroextract.spec zeroextract.ico
 recursive-include zeroextract *.py
 recursive-include scripts *.py

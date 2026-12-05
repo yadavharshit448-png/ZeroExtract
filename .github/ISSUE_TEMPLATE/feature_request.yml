@@ -1,0 +1,19 @@
+name: Feature Request
+description: Suggest an improvement, new format option, or desktop UX idea
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Tell us what you were trying to unpack or automate.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Suggested Improvement
+      description: How would you like ZeroExtract to behave?
+    validations:
+      required: true

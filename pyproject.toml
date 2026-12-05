@@ -27,6 +27,13 @@ classifiers = [
 ]
 dependencies = []
 
+[project.urls]
+Homepage = "https://yadavharshit448-png.github.io/ZeroExtract/"
+Repository = "https://github.com/yadavharshit448-png/ZeroExtract"
+Documentation = "https://github.com/yadavharshit448-png/ZeroExtract#readme"
+"Bug Tracker" = "https://github.com/yadavharshit448-png/ZeroExtract/issues"
+Changelog = "https://github.com/yadavharshit448-png/ZeroExtract/blob/main/CHANGELOG.md"
+
 [project.optional-dependencies]
 dev = [
     "pytest>=7.0.0",

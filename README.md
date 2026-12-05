@@ -1,255 +1,271 @@
-# ZeroExtract 🚀
+<div align="center">
 
-**Zero-Extra-Space In-Place Archive Extractor for Large Games & Datasets**
+<img src="docs/assets/favicon.svg" alt="ZeroExtract logo" width="64" height="64">
 
-[![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-306%20Automated-brightgreen.svg)]()
-[![Platform: Windows & Linux](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-lightgrey.svg)]()
+# ZeroExtract
 
-[Website & Direct Downloads](https://yadavharshit448-png.github.io/ZeroExtract/) &bull; [GitHub Releases](https://github.com/yadavharshit448-png/ZeroExtract/releases/latest) &bull; [Sponsor / Commercial Inquiry](https://yadavharshit448-png.github.io/ZeroExtract/#support)
+**Unpack massive game downloads and huge folders without needing double the free disk space.**
 
----
+[![Latest Release](https://img.shields.io/github/v/release/yadavharshit448-png/ZeroExtract?label=Download&color=2563eb)](https://github.com/yadavharshit448-png/ZeroExtract/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/yadavharshit448-png/ZeroExtract/release.yml?branch=main&label=CI)](https://github.com/yadavharshit448-png/ZeroExtract/actions/workflows/release.yml)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-4b5563)](https://github.com/yadavharshit448-png/ZeroExtract/releases/latest)
+[![Python](https://img.shields.io/badge/Python-3.9%2B-3776ab)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-16a34a)](LICENSE)
 
-## 🎮 The Problem: The "Double Space" Dilemma
+[**Download Free App**](https://github.com/yadavharshit448-png/ZeroExtract/releases/latest) · [**Official Website**](https://yadavharshit448-png.github.io/ZeroExtract/) · [**How It Works**](#the-double-space-problem) · [**FAQ**](#faq--built-in-safety) · [**For Developers**](#for-developers--power-users)
 
-When you download a **50 GB game archive** from the internet and have **55 GB of free disk space**, traditional extraction software (WinRAR, 7-Zip, Windows Explorer, unar) fails:
-
-```
-[Available Disk Space: 55 GB]
-1. Download 50 GB game archive:      [■■■■■■■■■■] (50 GB used, 5 GB free)
-2. Try extracting the game:          ❌ ERROR: Not enough disk space!
-                                      Extraction requires an additional 50 GB.
-                                      Total needed: 100 GB.
-```
-
-Standard extractors unpack all files to disk first before you can delete the original archive, requiring **2× the archive size** (100 GB). If you don't have that extra space, you simply cannot play the game.
+</div>
 
 ---
 
-## 💡 The Solution: ZeroExtract
+## The Double-Space Problem
 
-**ZeroExtract** minimizes extra space needed by matching the safest reclamation strategy to each archive format:
+Downloaded a **50 GB game** on a drive with **55 GB free**? Normal apps (WinRAR, 7-Zip, Windows Explorer) fail because they unpack everything *before* you can delete the download — needing **100 GB** of space:
 
-- **Single ZIP / ZIP64**: Unpacks entries tail-to-head and **truncates the archive tail** after each file is fsynced, CRC32-verified, and durably committed (`SetEndOfFile` / `ftruncate`), cutting peak overhead down to the largest remaining member.
-- **Multipart RAR4 Store (`-m0`)**: Punches 64 KiB-aligned sparse holes (`FSCTL_SET_ZERO_DATA` / `fallocate`) and unlinks finished volume parts progressively using dual-slot `.cursor` checkpoints.
-- **Multipart ZIP (`.z01`/`.zip`, `.zip.001`)**: Maps Central Directory dependencies upfront and unlinks finished split slices progressively when safe.
-- **Compressed RAR4 / RAR5 & 7z**: Retains the original archive intact and validates total required output space upfront via external `UnRAR` or `7z` decoders.
+```text
+Your Drive: 55 GB free (with a 50 GB game download already sitting on it)
 
+  Standard Extractors:  [ 50 GB download ] + [ 50 GB unpacked game ] = Needs 100 GB -> ERROR: Not enough space!
+  ZeroExtract:          Unpacks each file, checks it, and frees old archive space as it goes -> Game ready to play!
 ```
-[Available Disk Space: 55 GB — Single ZIP / Multipart Split Example]
-1. Download 50 GB ZIP/split archive: [■■■■■■■■■■] (50 GB used, 5 GB free)
-2. Run ZeroExtract:
-   - Commit Game_Asset_03 (5 GB)     -> Tail truncated / slice unlinked (5 GB reclaimed)
-   - Commit Game_Asset_02 (10 GB)    -> Tail truncated / slice unlinked (10 GB reclaimed)
-   - ...
-3. Finish: Game is fully playable, original reclaimed parts gone.
-```
+
+Instead of forcing you to uninstall games just to make temporary room, ZeroExtract unpacks your files and clears space from finished parts of the archive along the way.
+
+> [!IMPORTANT]
+> **Heads-up before you start:** On `.zip` files and uncompressed split downloads (like `.part1.rar` Store or `.z01` / `.zip.001`), ZeroExtract frees space by shrinking or removing finished archive parts as files finish unpacking. **If you want to keep a copy of the original download, back it up to another drive first.**
+>
+> Compressed `.rar` and `.7z` archives keep your original archive untouched and check whether your drive has enough free space before starting.
 
 ---
 
-## ⚙️ How It Works (Technical Architecture)
+## Quick Start (No Command Line Needed)
 
-ZeroExtract utilizes a multi-layered filesystem and compression pipeline:
+### 1. Download & Open
+1. Grab **`zeroextract.exe`** from the [**Latest Release**](https://github.com/yadavharshit448-png/ZeroExtract/releases/latest) (no Python or extra installers required).
+2. Double-click `zeroextract.exe` to launch the desktop window.
 
-```
-┌────────────────────────────────────────────────────────────────────────┐
-│                        ZeroExtract CLI Engine                          │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │
-           ┌────────────────────────┴────────────────────────┐
-           ▼                                                 ▼
-┌───────────────────────────────┐         ┌───────────────────────────────┐
-│     Preflight Shield (F8)     │         │   Transaction Journal (F10)   │
-│ 0-byte non-destructive scan   │         │ 2-phase commit state tracking │
-│ Checks CRCs & headers first   │         │ Crash recovery & resumption   │
-└──────────────┬────────────────┘         └──────────────┬────────────────┘
-               │                                         │
-               ▼                                         ▼
-┌────────────────────────────────────────────────────────────────────────┐
-│                         Decompression Pipeline                         │
-├───────────────────────────────────┬────────────────────────────────────┤
-│ Reverse Tail Truncation (F2, F5)  │ Multi-Volume Stream Deletion (F3)  │
-│ Unpacks entries tail-to-head,     │ Unlinks .z01, .part1.rar, .001     │
-│ physically truncates archive file │ slices immediately upon completion │
-├───────────────────────────────────┴────────────────────────────────────┤
-│ Chunked Sparse Deallocation (F1, F7)                                   │
-│ Win32 FSCTL_SET_ZERO_DATA / FSCTL_SET_SPARSE 64KB hole punching        │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │
-                                    ▼
-┌────────────────────────────────────────────────────────────────────────┐
-│                    Two-Phase Commit Atomic Writer (F9)                 │
-│ Writes to .unpack_part -> Verifies CRC32 -> os.replace atomic rename   │
-│ Zero partial, broken, or corrupt files left on disk if interrupted     │
-└────────────────────────────────────────────────────────────────────────┘
-```
+> [!NOTE]
+> **Windows SmartScreen notice:** Because this free open-source build is not commercially code-signed, Windows may show *"Windows protected your PC"* on first run. Click **More info → Run anyway**, or verify the file's SHA-256 checksum on the [official download page](https://yadavharshit448-png.github.io/ZeroExtract/#download).
 
-1. **Unified Preflight & `--dry-run`**: CLI extraction, CLI `--dry-run`, GUI extraction, GUI dry-run, and the GUI Test button all route through `run_preflight()` (`PreflightShield.inspect()`). It validates headers, CRCs, passwords, and destination collisions without mutating any archive, then reports the selected strategy, what was verified, per-filesystem required/available bytes, and the first budget-exceeding point.
-2. **Reverse Tail-First Truncation (ZIP / ZIP64)**: Single ZIP/ZIP64 archives are extracted in **reverse order (tail-to-head)** with physical tail truncation after every member is written to `.unpack_part`, flushed with `os.fsync`, CRC32-verified, and durably committed to disk.
-3. **Multipart RAR4 Store (`-m0`) Progressive Reclamation**: Multi-volume RAR4 Store sets are verified upfront and extracted in batches with `os.fsync`, SHA-256 readback verification, dual-slot `.cursor` checkpoints, HMAC-authenticated `.rar-store-journal.json` manifests, 64 KiB sparse hole-punching, and progressive intermediate volume unlinking (journaled via `unlink_intent` before deletion so crashes resume cleanly even after `part01` is gone).
-4. **Multipart ZIP Member-Level Reclamation**: Split ZIP sets (`.z01`/`.zip`, `.zip.001`) build a verified Central Directory + Local File Header dependency map with upfront CRC32 validation and an HMAC-authenticated `.zip-multi-journal.json` restart journal, unlinking consumed volumes progressively as dependent members are fsynced and atomically published (falling back to full source retention for unsafe/bit-3 layouts).
-5. **Conservative External Decoders (Compressed RAR / RAR5 / 7z)**: Compressed RAR4, RAR5, and 7z archives use `UnRAR` or `7z` with full source retention (no `compact /c`), upfront size/budget verification, and atomic `.unpack_part` staging.
-6. **Crash-Safe 2-Phase Commit & Atomic Staging**: Output files are written to `.unpack_part`, flushed with `os.fsync`, and atomically promoted via `durable_replace` (`MoveFileExW` / `os.replace`). Sidecar journals (`.<archive>.zeroextract-journal.json`, `.rar-store-journal.json`, `.zip-multi-journal.json`) are removed automatically on 100% completion.
+### 2. Unpack Any Archive in 3 Clicks
+1. **Drop your archive** (`.zip`, `.rar`, `.7z`, or the first split part like `.part1.rar` / `.z01` / `.zip.001`) onto the window, or click **Open archive**.
+2. Choose your destination folder (or click **Extract beside archive**).
+3. Click **Check archive** to verify files without changing anything, or click **Extract files** to start.
+
+### 3. Optional: Add to Windows Right-Click Menu
+Want to unpack directly from File Explorer?
+- From a repository clone or source download, place `zeroextract.exe` and `zeroextract-explorer.exe` inside a `dist\` folder next to **`install_context_menu.bat`** (or run **`build_exe.bat`**) and then run **`install_context_menu.bat`** once to add a cascading **ZeroExtract >** menu when you right-click any archive:
+  - **Open with ZeroExtract**
+  - **Extract files...**
+  - **Extract to archive folder (No Extra Space)**
+  - **Extract Here (No Extra Space)**
+  - **Test archive (Dry-Run)**
+- Or drag and drop any archive file directly onto **`zeroextract.bat`**.
+- To remove the right-click menu anytime, run **`uninstall_context_menu.bat`**.
 
 ---
 
-## 📥 Download & Installation
+## What Files Are Supported?
 
-### Option 1: Windows Standalone App (Recommended — No Python Needed)
-1. Download the latest **`zeroextract.exe`** from the [**GitHub Releases**](https://github.com/yadavharshit448-png/zeroextract/releases) page.
-2. Double-click or run `zeroextract.exe --gui` for the desktop interface, or extract directly from terminal:
-   ```cmd
-   zeroextract.exe "D:\Downloads\GameArchive.zip"
-   ```
-3. *(Optional)* Run **`install_context_menu.bat`** to install `zeroextract.exe` and `zeroextract-explorer.exe` into `%LOCALAPPDATA%\Programs\ZeroExtract\` and add the cascading **"ZeroExtract >"** Windows Explorer right-click menu (*Open*, *Extract files...*, *Extract to archive folder*, *Extract Here*, and *Test archive (Dry-Run)*) with single-instance coalescing for multi-part selections.
+| Archive Type | Space-Saving Behavior | Extra Tools Needed? |
+|---|---|---|
+| **Single `.zip` / `.zip64`** | Frees space continuously as each file finishes unpacking | None (built in) |
+| **Split `.part1.rar` (Store / Uncompressed)** | Frees space inside parts & removes finished slices automatically | None (built in) |
+| **Split `.z01` / `.zip.001`** | Removes finished split slices as dependent files complete (when layout allows) | None (built in) |
+| **Compressed `.rar` / `.part1.rar` (RAR4 / RAR5)** | Keeps original archive safe; verifies free disk space upfront | [WinRAR / UnRAR](https://www.rarlab.com/rar_add.htm) |
+| **`.7z` / `.7z.001`** | Keeps original archive safe; verifies free disk space upfront | [7-Zip](https://www.7-zip.org/) |
+| **Password-protected archives** | Supported across `.zip`, `.rar`, and `.7z` via the **Password** button | Matches format above |
 
-### Option 2: Install from Source (Python 3.9+)
-Tested on Python 3.9, 3.12, and 3.13 across Windows and Linux. Clone or download this repository, then choose either the dependency-free CLI install or the desktop GUI install:
+> [!TIP]
+> **Why might compressed `.rar` or `.7z` need extra tools?** Standard compressed RAR5 and solid `.7z` streams cannot safely drop finished pieces mid-stream without risking the rest of the archive. ZeroExtract uses UnRAR or 7-Zip safely and checks your exact disk budget before extracting a single file.
 
-- **CLI only (pure Python stdlib, zero third-party dependencies):**
-  ```bash
-  git clone https://github.com/yadavharshit448-png/ZeroExtract.git
-  cd ZeroExtract
-  python -m pip install -e .
-  ```
-- **CLI + PySide6 Desktop GUI (`--gui`):**
-  ```bash
-  python -m pip install -e ".[gui]"
-  ```
+---
 
-### Option 3: Portable / No Installation Needed
-Run the CLI directly from a source checkout:
+<a id="corruption--crash-safeguards"></a>
+## FAQ & Built-In Safety
+
+<details open>
+<summary><strong>Does ZeroExtract delete my original archive?</strong></summary>
+
+For `.zip`, uncompressed split `.rar` (Store), and safe multi-part `.zip` sets, **yes** — freeing finished archive data as files finish extracting is how ZeroExtract avoids needing 2× free space. Always keep a backup on another drive if you want to save the original download. For compressed `.rar` and `.7z`, your original archive is kept intact.
+
+</details>
+
+<details>
+<summary><strong>What if my download is corrupted or I type the wrong password?</strong></summary>
+
+ZeroExtract checks archive headers, file checksums, and passwords **before** writing files or freeing space. If anything is broken or the password is wrong, it stops immediately and leaves your archive untouched.
+
+</details>
+
+<details>
+<summary><strong>What if my PC shuts down, battery dies, or I click "Pause and resume later"?</strong></summary>
+
+ZeroExtract saves a small progress file right next to your archive while it works:
+- Keep your **extracted output folder**, **remaining archive parts**, and **progress file** together in the same location.
+- Reopen the archive in ZeroExtract (or run the same command again) to continue from where it stopped.
+- **Important:** Do not delete already-extracted files while paused if earlier archive parts were already cleared — if completed files are missing, ZeroExtract stops safely rather than pretending it can recreate removed parts.
+
+</details>
+
+<details>
+<summary><strong>My ZIP download was cut off or damaged earlier — can ZeroExtract fix it?</strong></summary>
+
+Open **Advanced ▾** in the desktop app (or pass `--recover` in the CLI) and turn on **Fix damaged ZIP**. ZeroExtract scans intact entries and verifies checksums in memory before touching disk. *(Encrypted entries and ambiguous layouts are safely rejected.)*
+
+</details>
+
+<details>
+<summary><strong>Does ZeroExtract collect data, show ads, or need internet?</strong></summary>
+
+No. ZeroExtract is **100% free and open source (MIT License)**, runs completely offline on your computer, and contains zero telemetry, ads, or accounts.
+
+</details>
+
+### Need Help or Found a Bug?
+- **Questions & Downloads:** Visit the [Official Website & FAQ](https://yadavharshit448-png.github.io/ZeroExtract/#faq)
+- **Bug Reports & Feature Ideas:** Open a [GitHub Issue](https://github.com/yadavharshit448-png/ZeroExtract/issues)
+- **Support ZeroExtract:** Star the repository or [Sponsor on GitHub](https://github.com/sponsors/yadavharshit448-png)
+
+---
+---
+
+## For Developers & Power Users
+
+Everything below covers Python/CLI installation, command-line flags, internal space-reclamation mechanics, testing, builds, and contributing.
+
+<a id="option-2-install-from-source-python-39"></a>
+### Install from Source (Python 3.9+)
+
+Tested on **Python 3.9, 3.12, and 3.13** across **Windows** and **Linux**. Core extraction has **zero third-party runtime dependencies** (`dependencies = []` — pure Python stdlib + `ctypes` OS bindings).
+
+```bash
+git clone https://github.com/yadavharshit448-png/ZeroExtract.git
+cd ZeroExtract
+
+# Headless CLI only (pure Python stdlib, zero third-party packages)
+python -m pip install -e .
+
+# CLI + PySide6 Desktop GUI (--gui)
+python -m pip install -e ".[gui]"
+```
+
+Run directly from a source checkout without installing:
+
 ```bash
 python -m zeroextract --help
-```
-To launch the desktop GUI without an editable install, install the `[gui]` extra (or `PySide6-Essentials>=6.7.0`) first, then run:
-```bash
-python -m zeroextract --gui
+python -m zeroextract --gui   # requires PySide6-Essentials>=6.7.0 / .[gui]
 ```
 
-### Optional External Decoder Prerequisites (Compressed RAR / RAR5 & 7z)
-- **Single ZIP, ZIP64, Multipart ZIP, and Multipart RAR4 Store (`-m0`)** work out of the box with zero external tools.
-- **Compressed RAR4 / RAR5 (`.rar`, `.part1.rar`)** require `UnRAR`: install [WinRAR / UnRAR](https://www.rarlab.com/rar_add.htm) (`C:\Program Files\WinRAR\UnRAR.exe` on Windows, or `unrar` on `PATH` via e.g. `apt install unrar` / `winget`). If missing, ZeroExtract stops before extracting with `No RAR extraction tool found. Please ensure WinRAR / UnRAR is installed.`
-- **7z Archives (`.7z`, `.7z.001`)** require 7-Zip: install [7-Zip](https://www.7-zip.org/) (`C:\Program Files\7-Zip\7z.exe` on Windows, or `7z` / `7zz` / `7za` on `PATH` via `p7zip-full` / `7zip`). If missing, ZeroExtract stops before extracting with `No 7-Zip extraction tool found. Please ensure 7-Zip (7z/7zz/7za) is installed.`
+### Command-Line Usage & Options
 
----
-
-## 🚀 Usage
-
-### 1. Basic Extraction
-Extract an archive directly into a folder next to it:
 ```bash
-zeroextract "D:\Downloads\CyberpunkGame.zip"
-```
+# Extract into ./GameArchive/
+zeroextract "D:\Downloads\GameArchive.zip"
 
-### 2. Custom Output Directory
-Specify where the extracted game should be placed:
-```bash
-zeroextract "D:\Downloads\EldenRing.zip" -o "D:\Games\EldenRing"
-```
+# Extract to a specific directory
+zeroextract "D:\Downloads\GameArchive.part01.rar" -o "D:\Games\GameArchive"
 
-### 3. Drag-and-Drop (Windows Explorer)
-Simply drag your game archive (`.zip`, `.zip.001`, `.part1.rar`, `.z01`) directly onto `zeroextract.bat` in Windows Explorer!
-
-### 4. Dry-Run Simulation
-Inspect an archive, calculate uncompressed payload size, and verify disk space savings without writing anything:
-```bash
+# Simulate preflight, strategy selection, and per-filesystem headroom without mutating anything
 zeroextract "D:\Downloads\GameArchive.zip" --dry-run
+
+# Encrypted archive
+zeroextract "D:\Downloads\GameArchive.7z" -p "secret" -o "D:\Games\GameArchive"
 ```
-
-### 5. Multi-Part Split Archives
-Provide either the first part or the main `.zip` file — ZeroExtract automatically discovers all companion parts in sequence:
-```bash
-zeroextract "D:\Downloads\BigGame.part1.rar" -o "D:\Games\BigGame"
-# or
-zeroextract "D:\Downloads\BigGame.zip.001" -o "D:\Games\BigGame"
-# or
-zeroextract "D:\Downloads\BigGame.zip" -o "D:\Games\BigGame"
-```
-
----
-
-## 🛠️ Command-Line Options
 
 | Flag | Short | Description |
 |---|---|---|
-| `--output-dir` | `-o` | Destination directory for extracted game files |
+| `--output-dir` | `-o` | Target output directory for extracted files |
+| `--password` | `-p` | Password for encrypted ZIP, RAR, or 7z archives |
 | `--extract-here` | | Extract directly into the archive's parent directory instead of creating a subfolder |
-| `--gui` | | Launch the interactive desktop Graphical User Interface |
-| `--extract-dialog` | | With `--gui`, open the Extraction Path and Options dialog immediately |
-| `--dry-run` | | Simulate extraction without modifying files or shrinking archive |
-| `--no-verify` | | Skip 0-byte preflight verification (start extracting immediately) |
+| `--gui` | | Launch the PySide6 desktop GUI |
+| `--extract-dialog` | | With `--gui`, open the Choose Where to Extract dialog immediately |
+| `--dry-run` | | Run unified preflight + budget simulation without modifying files |
+| `--no-verify` | | Skip the 0-byte preflight integrity verification pass |
 | `--recover` | | Attempt safe Local File Header recovery on EOCD-less ZIPs without a journal |
-| `--min-headroom` | | Minimum free disk space cushion in bytes (default: `10485760` / 10 MB) |
-| `--chunk-size` | | I/O streaming buffer and sparse cluster chunk size (default: `1048576` / 1 MB) |
-| `--quiet` | `-q` | Suppress interactive progress bar (ideal for scripts/batch) |
-| `--verbose` | `-v` | Output detailed diagnostics |
-| `--version` | | Display ZeroExtract version |
-| `--help` | `-h` | Display usage and help message |
+| `--min-headroom` | | Minimum free disk space cushion in bytes (default: `10485760` / 10 MiB) |
+| `--chunk-size` | | Streaming buffer and sparse punch chunk size in bytes (default: `1048576` / 1 MiB) |
+| `--quiet` | `-q` | Suppress interactive terminal output |
+| `--verbose` | `-v` | Enable detailed diagnostic messages |
+| `--version` | | Print version (`zeroextract <version>`) and exit |
+| `--help` | `-h` | Show help message and exit |
 
----
+**Exit codes:** `0` success · `1` runtime/preflight/extraction failure · `2` invalid arguments · `130` interrupted (`Ctrl+C`).
 
-## 🛡️ Corruption & Crash Safeguards
+### Architecture & Reclamation Engines
 
-| Failure Mode | How ZeroExtract Protects Your Data |
-|---|---|
-| **Corrupted Download / Bad CRC** | Preflight Shield validates member CRCs before extraction. Aborts with 0 bytes extracted and 0 bytes truncated from archive. |
-| **Power Cut / Cancel Midway** | Keep the remaining archive parts, extracted output folder, and resume journal together to resume. Journals live beside the archive by default (`.<archive>.zeroextract-journal.json` for single ZIP, external RAR, and external 7z; `.<base>.rar-store-journal.json` + `.cursor` for multipart RAR4 Store; `.<base>.zip-multi-journal.json` for multipart ZIP; legacy `.unpack_journal.json` inside the output folder is also recognized). Because ZIP/multipart extraction reclaims already-completed parts in place, if earlier completed outputs are missing or altered after their archive bytes were removed, normal resume stops safely and preserves the remaining archive and journal—restore the missing files from backup before resuming. |
-| **Missing EOCD / Lost Journal** | If an unjournaled ZIP lost its EOCD after a partial extraction (while remaining entries are intact), pass `--recover` to validate remaining Local File Headers and CRCs in memory before resuming extraction. *Limitations:* `--recover` requires unambiguous entry boundaries and rejects encrypted entries, data-descriptor (`bit 3`) layouts, unsupported compression methods, and mid-entry truncations without modifying the archive. |
-| **Aborted Mid-File** | Active files are written to `.unpack_part`. On abort, `.unpack_part` is cleaned up so no broken files are left in the game folder. |
-| **Low Disk Headroom** | Headroom monitor checks free space continuously. If free disk space drops below `--min-headroom`, extraction safely pauses/aborts before disk fills. |
-| **Malicious Zip Slip** | Path traversal attacks (`../../evil.dll`) are sanitized and rejected with `PathTraversalError`. |
+1. **Unified Preflight & Budget Simulation (`zeroextract/app/preflight.py`)**:
+   - CLI extraction, `--dry-run`, GUI extraction, GUI dry-run, and GUI Check archive all execute `run_preflight()` (`PreflightShield.inspect()`).
+   - Validates headers, CRCs, passwords, output path collisions, and Zip Slip traversal (`PathTraversalError`) without mutating source files, reporting strategy, verified checks, per-filesystem byte budgets, and the first budget-exceeding step.
+2. **Single ZIP / ZIP64 Reverse Tail-Truncation (`zeroextract/formats/zip_reverse.py`)**:
+   - Extracts members strictly tail-to-head by physical header offset, writing each member to `.unpack_part`, flushing with `os.fsync`, verifying CRC32, promoting via `durable_replace` (`MoveFileExW` / `os.replace`), and truncating the archive tail via Win32 `SetEndOfFile` / POSIX `ftruncate`.
+3. **Multipart RAR4 Store (`-m0`) Sparse Punching & Volume Unlinking (`zeroextract/formats/rar_store.py`)**:
+   - Verifies member layouts upfront, extracts in 16 MiB batches with `os.fsync` and SHA-256 readback verification, writes dual-slot `.cursor` checkpoints + HMAC-authenticated `.<stem>.rar-store-journal.json` manifests, punches 64 KiB-aligned sparse holes (`FSCTL_SET_ZERO_DATA` on NTFS/ReFS; `fallocate(FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE)` on Linux), and logs `unlink_intent` before deleting completed volume slices.
+4. **Multipart ZIP Member-Level Reclamation (`zeroextract/formats/multi_volume.py`)**:
+   - Maps Central Directory + Local File Header volume spans with upfront CRC32 validation and HMAC-authenticated `.<stem>.zip-multi-journal.json` restart state, unlinking finished slices progressively when layout is safe (falling back to full source retention on unsafe or data-descriptor `bit 3` layouts).
+5. **External Decoders for Compressed RAR4/RAR5 & 7z (`zeroextract/formats/rar_sparse.py`, `sevenz_sparse.py`, `external.py`)**:
+   - Delegates to `UnRAR` (`unrar`) or `7-Zip` (`7z` / `7zz` / `7za`) with full source retention, upfront space/budget validation, `.unpack_part` staging, and `.<archive>.zeroextract-journal.json` resume state.
+6. **`--recover` for EOCD-less ZIPs**:
+   - Scans unambiguous Local File Headers and validates CRCs in memory prior to extraction; rejects encrypted entries, `bit 3` data-descriptor layouts, unsupported compression methods, and mid-entry truncations.
+7. **Single-Instance Windows Explorer IPC (`zeroextract/cli/explorer.py`)**:
+   - `zeroextract-explorer.exe` coalesces multi-file Explorer selections over a current-user SID-restricted Windows named pipe with `FILE_FLAG_FIRST_PIPE_INSTANCE`, `PIPE_REJECT_REMOTE_CLIENTS`, peer PID/session/SID checks, and mutual HMAC challenge-response.
 
----
-
-## 🧪 Comprehensive Verification Suite
-
-ZeroExtract includes an extensive unit and 4-tier E2E test suite (306 automated tests):
+<details>
+<summary><strong>Verification & Automated Test Suite</strong></summary>
 
 ```bash
-# Run all unit tests
+# Unit tests (headless core)
 python -m pytest tests/unit
 
-# Run full 4-tier E2E test suite (feature coverage, boundary cases, combinations, real-world)
+# Behavioral PySide6 GUI tests (offscreen, requires .[gui])
+# PowerShell:
+$env:QT_QPA_PLATFORM="offscreen"; $env:ZEROEXTRACT_REQUIRE_GUI_TESTS="1"; python -m pytest tests/unit/test_gui.py
+
+# Full 4-tier E2E test suite
 python tests/run_e2e_tests.py --tier all
 ```
 
-**Test Coverage Results:**
-- **Unit Tests**: 131 Passed, 1 conditional skip (`test_real_quota`, requires `ZEROEXTRACT_QUOTA_ROOT` or privileged Windows mount)
-- **Tier 1 (Feature Coverage F1–F14)**: 70 / 70 Passed (100%)
-- **Tier 2 (Boundary & Corner Cases)**: 73 / 73 Passed (100%)
-- **Tier 3 (Subsystem Combinations)**: 18 / 18 Passed (100%)
-- **Tier 4 (Real-World Scenarios)**: 14 / 14 Passed (100%)
-- **Total**: **306 Passed** (1 conditional quota skip on unprivileged Windows)
+Observed results on Windows (Python 3.12):
+- **Unit suite (`tests/unit`)**: `165 passed, 2 skipped` (conditional quota/platform skips)
+- **E2E Tier 1 (Feature Coverage)**: `70 / 70 passed`
+- **E2E Tier 2 (Boundary & Corner Cases)**: `73 / 73 passed`
+- **E2E Tier 3 (Subsystem Combinations)**: `18 / 18 passed`
+- **E2E Tier 4 (Real-World Scenarios)**: `14 / 14 passed`
 
----
+</details>
 
-## 📦 Deployment & Distribution
+<details>
+<summary><strong>Building Standalone Binaries, Releasing & PyPI</strong></summary>
 
-### 1. Standalone Windows Executables (`zeroextract.exe` & `zeroextract-explorer.exe`)
-Build both the console CLI executable and the windowless Explorer launcher via `zeroextract.spec`, smoke-test, and install into `%LOCALAPPDATA%\Programs\ZeroExtract\`:
+**Windows Executables (`zeroextract.exe` & `zeroextract-explorer.exe`):**
 ```cmd
 build_exe.bat
 ```
-The built binaries will be in `dist\zeroextract.exe` and `dist\zeroextract-explorer.exe`.
+Or manually with PyInstaller (`pip install -r requirements-release.txt`):
+```bash
+python -m PyInstaller --clean --noconfirm zeroextract.spec
+python tests/smoke_executable.py dist/zeroextract.exe
+```
 
-### 2. Windows Explorer Right-Click Integration
-Double-click `install_context_menu.bat` to install the binaries and register the cascading **"ZeroExtract >"** Windows Explorer right-click menu (using the single-instance `zeroextract-explorer.exe` named-pipe coordinator). To remove it later, run `uninstall_context_menu.bat`.
+**Automated CI/CD Release:**
+```bash
+python scripts/release.py 0.2.2 --dry-run
+# Or push a release tag (runs cross-platform CI + builds + GitHub Release):
+git tag v0.2.2 && git push origin v0.2.2
+```
 
-### 3. GitHub Releases (Automated CI/CD)
-The repository includes `.github/workflows/release.yml`. Pushing a tag (`git tag v0.2.2 && git push origin v0.2.2`) automatically triggers GitHub Actions to run all tests across Windows and Ubuntu, build `zeroextract.exe` and `zeroextract-explorer.exe`, build wheels, and publish a complete GitHub Release.
-
-### 4. PyPI Deployment
-To publish to the Python Package Index so anyone can run `pip install zeroextract`:
+**PyPI Package:**
 ```bash
 pip install build twine
 python -m build
 twine upload dist/*
 ```
 
----
+</details>
 
-## 📄 License
+### Repository Navigation & Contributing
 
-MIT License. Free for personal and commercial use.
+- **Agent & Architecture Map (ICM)**: Start at [`AGENTS.md`](AGENTS.md) or browse the walkable system map under [`map/AGENTS.md`](map/AGENTS.md).
+- **Contributing**: See [`CONTRIBUTING.md`](CONTRIBUTING.md) for development setup, cross-platform CI rules, and PR guidelines.
+- **Security**: See [`SECURITY.md`](SECURITY.md) for vulnerability reporting and security design guarantees.
+- **Changelog & License**: [`CHANGELOG.md`](CHANGELOG.md) · [`LICENSE`](LICENSE) (MIT)
