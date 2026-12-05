@@ -262,6 +262,20 @@ def test_restart_after_first_unlink(tmp_path: Path) -> None:
     assert not volumes[1].exists()
 
 
+def _fill_volume(path: Path, keep_free: int) -> None:
+    """Leave a targeted amount of free space, accounting for allocation metadata."""
+    block = bytes(4 * 1024**2)
+    with path.open("wb", buffering=0) as filler:
+        while True:
+            available = shutil.disk_usage(path.parent).free
+            count = min(len(block), (available - keep_free) // 4096 * 4096)
+            if count < 4096:
+                return
+            if filler.write(block[:count]) == 0:
+                raise OSError("Failed to allocate the bounded-filesystem filler")
+            os.fsync(filler.fileno())
+
+
 def test_real_quota(tmp_path: Path) -> None:
     if sys.platform == "win32":
         root, skip_reason = _probe_windows_bounded_mount()
@@ -281,22 +295,9 @@ def test_real_quota(tmp_path: Path) -> None:
         total_archive_size = sum(v.stat().st_size for v in vols)
         assert all(v.stat().st_size > total_archive_size * 0.15 for v in vols)
 
-        filler = work / "filler"
         keep_free = len(payload) * 15 // 100
-        fill_bytes = shutil.disk_usage(work).free - keep_free
-        if fill_bytes > 0:
-            with filler.open("wb") as f:
-                if hasattr(os, "posix_fallocate"):
-                    os.posix_fallocate(f.fileno(), 0, fill_bytes)
-                else:
-                    zero_blk = b"\x00" * (1024 * 1024)
-                    remaining = fill_bytes
-                    while remaining > 0:
-                        chunk = zero_blk[: min(len(zero_blk), remaining)]
-                        f.write(chunk)
-                        remaining -= len(chunk)
-                    f.flush()
-                    os.fsync(f.fileno())
+        _fill_volume(work / "filler", keep_free)
+        assert shutil.disk_usage(work).free < total_archive_size / 4
         restart(vols[0], work / "out")
         _assert_bytes_match_hashes((work / "out" / "data.bin").read_bytes(), payload)
         assert not any(v.exists() for v in vols)
@@ -1131,21 +1132,9 @@ def test_real_quota_compressed_zip_reclaims_and_handles_out_of_space(tmp_path: P
         create_simple_zip(zp_full, large_members, compression=zipfile.ZIP_DEFLATED)
         orig_full_sha = hashlib.sha256(zp_full.read_bytes()).hexdigest()
 
-        filler = work / "filler_enospc"
-        free_now = shutil.disk_usage(work).free
         # Leave ~2 MB free so preflight sees <16 MB -> refuses before any mutation
-        fill_bytes = max(0, free_now - 2 * 1024 * 1024)
-        if fill_bytes > 0:
-            filler.write_bytes(b"\x00" * min(fill_bytes, 1024 * 1024))
-            with filler.open("ab") as f_fill:
-                rem = fill_bytes - min(fill_bytes, 1024 * 1024)
-                blk = b"\x00" * (1024 * 1024)
-                while rem > 0:
-                    w = blk[: min(len(blk), rem)]
-                    f_fill.write(w)
-                    rem -= len(w)
-                f_fill.flush()
-                os.fsync(f_fill.fileno())
+        _fill_volume(work / "filler_enospc", 2 * 1024**2)
+        assert shutil.disk_usage(work).free < 8 * 1024**2
 
         out_enospc = work / "out_enospc"
         assert main([str(zp_full), "-o", str(out_enospc), "--min-headroom", "0", "-q"]) == 1
