@@ -414,6 +414,7 @@ def launch(action: str, paths: list[str] | tuple[str, ...]) -> int:
     resolved_paths = [str(Path(p).resolve()) for p in cleaned_paths]
     key = manifest_key()
     state_dir = _runtime_state_dir()
+    socket_path: Path | None = None
 
     if sys.platform == "win32":
         user_sid, session_id = _win32_current_identity()
@@ -433,7 +434,14 @@ def launch(action: str, paths: list[str] | tuple[str, ...]) -> int:
             hmac.new(key, f"unix:{uid}".encode("utf-8"), hashlib.sha256).hexdigest()[:24]
             + f"-{uid}"
         )
-        address = str(state_dir / f"ze-{token}.sock")
+        socket_path = state_dir / f"ze-{token}.sock"
+        address = str(socket_path)
+        if sys.platform.startswith("linux") and len(os.fsencode(address)) >= 108:
+            # Abstract sockets avoid Linux's filesystem socket path limit. Keep
+            # the endpoint tied to this runtime directory and the existing auth key.
+            digest = hmac.new(key, os.fsencode(state_dir.resolve()), hashlib.sha256).hexdigest()[:24]
+            address = f"\0zeroextract-{uid}-{digest}"
+            socket_path = None
         user_sid = ""
         session_id = uid
         proc_ts = entry_ts
@@ -478,17 +486,17 @@ def launch(action: str, paths: list[str] | tuple[str, ...]) -> int:
                         address, user_sid=user_sid, session_id=session_id, authkey=key
                     )
                 else:
-                    sock_p = Path(address)
-                    if sock_p.exists():
+                    if socket_path is not None:
                         try:
-                            sock_p.unlink()
+                            socket_path.unlink(missing_ok=True)
                         except OSError:
                             pass
                     listener = Listener(address, family="AF_UNIX", backlog=16, authkey=key)
-                    try:
-                        os.chmod(address, 0o600)
-                    except OSError:
-                        pass
+                    if socket_path is not None:
+                        try:
+                            os.chmod(socket_path, 0o600)
+                        except OSError:
+                            pass
 
                 def _handle_client(conn) -> None:
                     try:
@@ -534,9 +542,9 @@ def launch(action: str, paths: list[str] | tuple[str, ...]) -> int:
                     recv_thread.join(timeout=1.0)
                     if hasattr(listener, "dispose"):
                         listener.dispose()
-                    if sys.platform != "win32":
+                    if socket_path is not None:
                         try:
-                            Path(address).unlink(missing_ok=True)
+                            socket_path.unlink(missing_ok=True)
                         except OSError:
                             pass
 

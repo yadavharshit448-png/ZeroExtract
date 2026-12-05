@@ -63,7 +63,7 @@ class PathTraversalError(ZipFormatError):
     """Raised when an entry attempts directory traversal outside output_dir."""
 
 
-@dataclass(slots=True)
+@dataclass
 class ZipEntry:
     """Metadata representing a single member within a ZIP Central Directory."""
 

@@ -16,6 +16,11 @@ All notable changes to ZeroExtract are documented in this file.
 - **GUI / CLI `Extract Here` Parity**: Fixed GUI `Extract Here` and `--explorer here` to extract directly into the archive's parent directory (`extract_here=True`), matching CLI `--extract-here`.
 - **Cross-Platform Hardening**: Guarded Win32 `ctypes`/named-pipe APIs behind `sys.platform == "win32"`, added `manifest_key()` fallbacks when `LOCALAPPDATA` is unset, guarded POSIX `sync_parent()` across read-only ancestor mounts, and kept `zeroextract.exe` console CLI stdout/stderr/exit codes intact.
 
+### Fixed
+- Calculate extraction speed and remaining time when an archive decoder only reports byte counts.
+- Give queued archives separate default output folders and explain existing-file conflicts when a shared folder is selected.
+- Keep Python 3.9 imports compatible and handle long Linux runtime directories in the Explorer launcher.
+
 ## [v0.2.0] - 2026-12-05
 
 ### Added

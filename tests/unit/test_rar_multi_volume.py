@@ -533,7 +533,7 @@ class TestMultipartZipReclamation(unittest.TestCase):
         )
         self.assertGreaterEqual(len(vols), 3)
         out_dir = self.dir / "out_pub_crash"
-        journal_p = zip_journal_sidecar(vols[0])
+        journal_p = zip_journal_sidecar(vols[0]).resolve()
 
         real_stage = rar_store.stage_manifest
 

@@ -49,7 +49,7 @@ def _norm_key(path: Path) -> str:
     return os.path.normcase(text) if os.name == "nt" else text
 
 
-@dataclass(slots=True)
+@dataclass
 class VolumeInfo:
     """Metadata representing a single volume within a multi-volume sequence."""
 

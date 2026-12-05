@@ -14,7 +14,7 @@ from zeroextract.app.inspect import (
 )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class BudgetExceedance:
     """First step during planned execution where a filesystem budget would be exceeded."""
 
@@ -28,7 +28,7 @@ class BudgetExceedance:
     reason: str = ""
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class FilesystemBudget:
     """Disk-space budget summary for a single filesystem (st_dev)."""
 
@@ -42,7 +42,7 @@ class FilesystemBudget:
     persistence_supported: bool = True
 
 
-@dataclass(slots=True)
+@dataclass
 class PreflightReport:
     """Unified preflight validation and budget report shared by CLI, GUI, and --dry-run."""
 

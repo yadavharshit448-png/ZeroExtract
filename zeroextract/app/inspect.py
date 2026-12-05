@@ -14,7 +14,7 @@ from typing import Any
 import zipfile
 
 
-@dataclass(slots=True)
+@dataclass
 class ArchiveEntry:
     """Normalized read-only metadata for a single file or directory inside an archive."""
 
@@ -24,7 +24,7 @@ class ArchiveEntry:
     is_dir: bool
 
 
-@dataclass(slots=True)
+@dataclass
 class ArchiveInspection:
     """Normalized read-only archive recognition and entry listing result."""
 

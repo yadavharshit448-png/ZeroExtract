@@ -1189,7 +1189,7 @@ class TestExtractHerePreflightAndExplorer:
         # Redirect runtime state/keys to tmp_path so user profile is untouched
         monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))
         monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
-        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "xdg_runtime"))
+        monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / ("runtime-" + "x" * 112)))
         monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg_state"))
         monkeypatch.setenv("HOME", str(tmp_path / "home"))
 
