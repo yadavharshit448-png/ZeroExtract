@@ -71,7 +71,7 @@ Want to unpack directly from File Explorer?
 2. Open the `.dmg`, drag **ZeroExtract** to **Applications**, then open it from Finder. The app bundles Python and the desktop GUI.
 3. Open an archive in ZeroExtract and select **Check archive** before extracting. Use an APFS drive to reclaim space inside uncompressed RAR archive parts.
 
-The disk image is tested on macOS 15. The app uses an ad-hoc signature, and macOS may ask you to approve it the first time. [Apple’s guide to opening downloaded apps](https://support.apple.com/en-us/102445)
+The disk image is tested on macOS 15. The app uses ad-hoc signing and has no Apple notarization. If macOS blocks the first launch, verify that you got the app from the official GitHub release before deciding whether to approve it under **System Settings → Privacy & Security → Open Anyway**. [Apple’s guide to opening downloaded apps](https://support.apple.com/en-us/102445)
 
 <details>
 <summary>Install with Python instead</summary>
@@ -276,9 +276,9 @@ python tests/smoke_executable.py dist/zeroextract.exe
 
 **Automated CI/CD Release:**
 ```bash
-python scripts/release.py 0.3.1 --dry-run
+python scripts/release.py 0.3.2 --dry-run
 # Or push a release tag (runs cross-platform CI + builds + GitHub Release):
-git tag v0.3.1 && git push origin v0.3.1
+git tag v0.3.2 && git push origin v0.3.2
 ```
 
 **PyPI Package:**

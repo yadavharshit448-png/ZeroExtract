@@ -76,8 +76,28 @@ def test_pyside6_window_hero_workspace_theme_and_extraction_smoke(
         assert win.theme_preference == "system"
         assert win.log_drawer.isVisible() is False
 
-        # 2. Load archive -> Workspace page
-        win.load_archives([str(zp)], append=False, preview=True)
+        # 2. Drop a temporary ZIP into the window without requesting a file move.
+        mime = gui_mod.QtCore.QMimeData()
+        mime.setUrls([gui_mod.QtCore.QUrl.fromLocalFile(str(zp))])
+        qt = gui_mod.Qt
+        actions = qt.DropAction.CopyAction | qt.DropAction.MoveAction
+        move = gui_mod.QDropEvent(gui_mod.QtCore.QPointF(), qt.DropAction.MoveAction,
+                                 mime, qt.MouseButton.LeftButton, qt.KeyboardModifier.ShiftModifier)
+        win.dropEvent(move)
+        assert not move.isAccepted()
+        assert win.stack.currentIndex() == 0
+        for event_class in (gui_mod.QDragEnterEvent, gui_mod.QDragMoveEvent):
+            event = event_class(gui_mod.QtCore.QPoint(), actions,
+                                mime, qt.MouseButton.LeftButton, qt.KeyboardModifier.ShiftModifier)
+            app.sendEvent(win, event)
+            assert event.isAccepted()
+            assert event.dropAction() == qt.DropAction.CopyAction
+        drop = gui_mod.QDropEvent(gui_mod.QtCore.QPointF(), actions,
+                                 mime, qt.MouseButton.LeftButton, qt.KeyboardModifier.ShiftModifier)
+        app.sendEvent(win, drop)
+        assert drop.isAccepted()
+        assert drop.dropAction() == qt.DropAction.CopyAction
+        assert win.archive_queue == [str(zp)]
         assert win.stack.currentIndex() == 1
         assert win.adv_drawer.isVisible() is False
         assert "Verify files before extracting" in win.chk_verify.text()

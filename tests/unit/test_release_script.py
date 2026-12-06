@@ -163,7 +163,7 @@ def test_workflow_static_validation_d1_d2_d4_t2_t5() -> None:
 
 
 def test_docs_app_js_release_sync_d3(tmp_path: Path) -> None:
-    """Exercise docs/app.js release sync in Node.js for valid/absent digests, stale cache, and offline fallback (D3)."""
+    """Exercise release metadata and platform selection in the download UI."""
     if shutil.which("node") is None:
         pytest.skip("Node.js not available")
 
@@ -183,7 +183,9 @@ function makeElem(initialText = '', attrs = {}) {
     style: {},
     disabled: false,
     classList: { toggle() {}, add() {}, remove() {} },
-    addEventListener() {},
+    handlers: {},
+    addEventListener(name, handler) { this.handlers[name] = handler; },
+    focus() { this.focused = true; },
     setAttribute(k, v) { this.attrs[k] = String(v); },
     getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
     removeAttribute(k) { delete this.attrs[k]; },
@@ -195,7 +197,7 @@ function makeElem(initialText = '', attrs = {}) {
   };
 }
 
-async function runCase({ fetchImpl, initialCache }) {
+async function runCase({ fetchImpl, initialCache, platform }) {
   const store = {};
   if (initialCache !== undefined) store['zx_latest_release_v1'] = JSON.stringify(initialCache);
 
@@ -209,6 +211,9 @@ async function runCase({ fetchImpl, initialCache }) {
   const assetMeta = makeElem('zeroextract.exe · v0.2.1');
   const shaEl = makeElem('4a9d3d961afa2cf673264d86ad4b987ecaaca7399d251d1ce51386504fa2c7d2');
   const copyShaBtn = makeElem('Copy SHA-256');
+  const platforms = ['windows', 'macos', 'linux'];
+  const tabs = platforms.map((name) => makeElem('', { 'data-dl-tab': name }));
+  const panels = platforms.map((name) => makeElem('', { 'data-dl-panel': name }));
 
   const byId = {
     'download-exe-btn': dlBtn,
@@ -237,7 +242,12 @@ async function runCase({ fetchImpl, initialCache }) {
   const documentObj = {
     getElementById(id) { return byId[id] || null; },
     querySelector(sel) { return bySel[sel] || null; },
-    querySelectorAll(sel) { return sel === '[data-release-version]' ? [badge] : []; },
+    querySelectorAll(sel) {
+      if (sel === '[data-release-version]') return [badge];
+      if (sel === '[data-dl-tab]') return tabs;
+      if (sel === '[data-dl-panel]') return panels;
+      return [];
+    },
     createElement() { return makeElem(); },
     createTextNode(t) { return { textContent: t }; },
     addEventListener() {},
@@ -246,7 +256,7 @@ async function runCase({ fetchImpl, initialCache }) {
   const sandbox = {
     window: windowObj,
     document: documentObj,
-    navigator: {},
+    navigator: { platform },
     Date,
     JSON,
     setTimeout,
@@ -255,7 +265,7 @@ async function runCase({ fetchImpl, initialCache }) {
   sandbox.globalThis = sandbox;
   vm.runInNewContext(appSource, sandbox);
   await new Promise((r) => setTimeout(r, 20));
-  return { badge, dlBtn, dlLabel, assetMeta, shaEl, copyShaBtn, store };
+  return { badge, dlBtn, dlLabel, assetMeta, shaEl, copyShaBtn, store, tabs, panels };
 }
 
 (async () => {
@@ -326,9 +336,16 @@ async function runCase({ fetchImpl, initialCache }) {
   // 4. Offline fallback keeps static v0.2.1 fallback values intact
   const c4 = await runCase({
     fetchImpl: () => Promise.reject(new Error('offline')),
+    platform: 'MacIntel',
   });
   assert.strictEqual(c4.badge.textContent, 'v0.2.1');
   assert(c4.shaEl.textContent.startsWith('4a9d3d96'));
+  assert.deepStrictEqual(c4.tabs.map((tab) => tab.tabIndex), [-1, 0, -1]);
+  assert.deepStrictEqual(c4.panels.map((panel) => panel.hidden), [true, false, true]);
+  c4.tabs[1].handlers.keydown({ key: 'ArrowRight', preventDefault() {} });
+  assert.deepStrictEqual(c4.tabs.map((tab) => tab.tabIndex), [-1, -1, 0]);
+  assert.deepStrictEqual(c4.panels.map((panel) => panel.hidden), [true, true, false]);
+  assert.strictEqual(c4.tabs[2].focused, true);
   console.log('DOCS_APP_JS_OK');
 })();
 """

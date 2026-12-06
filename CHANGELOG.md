@@ -2,6 +2,12 @@
 
 All notable changes to ZeroExtract are documented in this file.
 
+## [v0.3.2] - 2026-12-06
+
+### Fixed
+- The desktop app acknowledges archive drops as a copy operation and opens the archive for review.
+- The download page selects the visitor’s desktop platform and supports keyboard navigation between platform tabs.
+
 ## [v0.3.1] - 2026-12-06
 
 ### Added

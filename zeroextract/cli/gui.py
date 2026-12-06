@@ -19,7 +19,7 @@ import zipfile
 try:
     from PySide6 import QtCore, QtGui, QtWidgets
     from PySide6.QtCore import Qt, QTimer, Signal
-    from PySide6.QtGui import QAction, QDragEnterEvent, QDragLeaveEvent, QDropEvent, QIcon
+    from PySide6.QtGui import QAction, QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent, QIcon
     from PySide6.QtWidgets import (
         QApplication,
         QCheckBox,
@@ -1475,12 +1475,28 @@ if HAS_PYSIDE6:
             self.log_drawer.setVisible(True)
 
         # --- Drag & Drop ---
+        def _accept_archive_drop(self, event: QDropEvent) -> list[str]:
+            if self.is_extracting or not (event.possibleActions() & Qt.DropAction.CopyAction):
+                event.ignore()
+                return []
+
+            paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+            if paths:
+                # Keep the source in place until the user confirms extraction.
+                event.setDropAction(Qt.DropAction.CopyAction)
+                event.accept()
+            else:
+                event.ignore()
+            return paths
+
         def dragEnterEvent(self, event: QDragEnterEvent) -> None:
-            if not self.is_extracting and event.mimeData().hasUrls():
-                event.acceptProposedAction()
+            if self._accept_archive_drop(event):
                 self.drop_zone.setProperty("dragActive", True)
                 self.drop_zone.style().unpolish(self.drop_zone)
                 self.drop_zone.style().polish(self.drop_zone)
+
+        def dragMoveEvent(self, event: QDragMoveEvent) -> None:
+            self._accept_archive_drop(event)
 
         def dragLeaveEvent(self, event: QDragLeaveEvent) -> None:
             self.drop_zone.setProperty("dragActive", False)
@@ -1491,10 +1507,7 @@ if HAS_PYSIDE6:
             self.drop_zone.setProperty("dragActive", False)
             self.drop_zone.style().unpolish(self.drop_zone)
             self.drop_zone.style().polish(self.drop_zone)
-            if self.is_extracting:
-                return
-            urls = event.mimeData().urls()
-            paths = [u.toLocalFile() for u in urls if u.isLocalFile()]
+            paths = self._accept_archive_drop(event)
             if paths:
                 self.load_archives(paths, append=False)
 

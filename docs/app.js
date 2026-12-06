@@ -651,20 +651,41 @@
     });
   }
 
-  var dlTabs = document.querySelectorAll('[data-dl-tab]');
+  var dlTabs = Array.from(document.querySelectorAll('[data-dl-tab]'));
   var dlPanels = document.querySelectorAll('[data-dl-panel]');
-  for (var dt = 0; dt < dlTabs.length; dt++) {
-    dlTabs[dt].addEventListener('click', function () {
-      var target = this.getAttribute('data-dl-tab');
-      if (!target) return;
-      for (var i = 0; i < dlTabs.length; i++) {
-        dlTabs[i].setAttribute('aria-selected', dlTabs[i] === this ? 'true' : 'false');
-      }
-      for (var p = 0; p < dlPanels.length; p++) {
-        if (dlPanels[p].getAttribute('data-dl-panel') === target) dlPanels[p].removeAttribute('hidden');
-        else dlPanels[p].setAttribute('hidden', '');
-      }
+  function selectDownloadTab(tab) {
+    var target = tab.getAttribute('data-dl-tab');
+    dlTabs.forEach(function (candidate) {
+      var selected = candidate === tab;
+      candidate.setAttribute('aria-selected', String(selected));
+      candidate.tabIndex = selected ? 0 : -1;
     });
+    dlPanels.forEach(function (panel) {
+      panel.hidden = panel.getAttribute('data-dl-panel') !== target;
+    });
+  }
+  dlTabs.forEach(function (tab, index) {
+    tab.addEventListener('click', function () { selectDownloadTab(tab); });
+    tab.addEventListener('keydown', function (event) {
+      var next = index;
+      if (event.key === 'ArrowRight') next = (index + 1) % dlTabs.length;
+      else if (event.key === 'ArrowLeft') next = (index + dlTabs.length - 1) % dlTabs.length;
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = dlTabs.length - 1;
+      else return;
+      event.preventDefault();
+      selectDownloadTab(dlTabs[next]);
+      dlTabs[next].focus();
+    });
+  });
+
+  var platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';
+  var isMobile = /Android|iPad|iPhone|iPod/i.test(navigator.userAgent || '') ||
+    (platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (!isMobile) {
+    var platformTab = /^Mac/i.test(platform) ? 'macos' : /^Linux/i.test(platform) ? 'linux' : 'windows';
+    var initialTab = dlTabs.find(function (tab) { return tab.getAttribute('data-dl-tab') === platformTab; });
+    if (initialTab) selectDownloadTab(initialTab);
   }
 
   var copyShaBtn = document.getElementById('copy-sha-btn');
