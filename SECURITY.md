@@ -27,4 +27,4 @@ You can expect an acknowledgment within **72 hours** and status updates as a fix
 - **Path Traversal (Zip Slip) Protection**: Archive member paths escaping the target destination directory are rejected (`PathTraversalError`) before writing or mutating files.
 - **No Remote Execution / Zero Telemetry**: ZeroExtract runs 100% offline with no network telemetry, update beacons, or embedded web runtimes.
 - **Windows Explorer IPC Isolation**: `zeroextract-explorer.exe` uses a current-user SID-restricted Windows named pipe (`FILE_FLAG_FIRST_PIPE_INSTANCE`, `PIPE_REJECT_REMOTE_CLIENTS`), peer PID/session/SID validation, and mutual HMAC challenge-response authentication.
-- **Verify Official Downloads**: Always verify the SHA-256 checksum published on the [official download page](https://yadavharshit448-png.github.io/ZeroExtract/#download) or GitHub Releases before running `zeroextract.exe`.
+- **Verify Official Downloads**: Always verify the SHA-256 checksum published on the [official download page](https://zeroextract.vercel.app/#download) or GitHub Releases before running `zeroextract.exe`.

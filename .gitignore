@@ -46,6 +46,9 @@ Thumbs.db
 Desktop.ini
 .DS_Store
 
+# Vercel local project settings
+.vercel/
+
 # Local-only film, demo, raw-media, review, and agent scratch files/directories (A4)
 /Promo Raw/
 /demo/

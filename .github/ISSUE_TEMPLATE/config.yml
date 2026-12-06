@@ -1,7 +1,7 @@
 blank_issues_enabled: true
 contact_links:
   - name: Official Website & FAQ
-    url: https://yadavharshit448-png.github.io/ZeroExtract/#faq
+    url: https://zeroextract.vercel.app/#faq
     about: Check common questions, SHA-256 checksums, and plain-language guides.
   - name: Security Vulnerability Report
     url: https://github.com/yadavharshit448-png/ZeroExtract/security/advisories/new

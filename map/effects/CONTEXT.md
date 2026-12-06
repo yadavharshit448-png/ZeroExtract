@@ -18,5 +18,5 @@ Open only the cards listed for the area you are modifying, plus check external c
 
 - **PyInstaller spec (`zeroextract.spec`)**: Bundles `run_zeroextract.py` into `dist/zeroextract.exe` and `dist/zeroextract-explorer.exe`.
 - **Windows Registry (`install_context_menu.bat`)**: Registers `%LOCALAPPDATA%\Programs\ZeroExtract\zeroextract-explorer.exe --explorer <action> "%1"`.
-- **GitHub Pages (`docs/index.html`, `docs/app.js`)**: Deep-links to the README and reads the GitHub Releases API for Windows executables, macOS disk images, and their SHA-256 checksums.
+- **Vercel (`docs/index.html`, `docs/app.js`)**: Deep-links to the README and reads the GitHub Releases API for Windows executables, macOS disk images, and their SHA-256 checksums.
 - **GitHub Actions (`.github/workflows/release.yml`)**: Calls `scripts/release.py` and runs the [cross-platform CI matrix](../_shared/cross-platform.md).

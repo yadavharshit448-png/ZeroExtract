@@ -12,7 +12,7 @@
 [![Python](https://img.shields.io/badge/Python-3.9%2B-3776ab)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-16a34a)](LICENSE)
 
-[**Download Free App**](https://github.com/yadavharshit448-png/ZeroExtract/releases/latest) · [**Official Website**](https://yadavharshit448-png.github.io/ZeroExtract/) · [**How It Works**](#the-double-space-problem) · [**FAQ**](#faq--built-in-safety) · [**For Developers**](#for-developers--power-users)
+[**Download Free App**](https://github.com/yadavharshit448-png/ZeroExtract/releases/latest) · [**Official Website**](https://zeroextract.vercel.app/) · [**How It Works**](#the-double-space-problem) · [**FAQ**](#faq--built-in-safety) · [**For Developers**](#for-developers--power-users)
 
 </div>
 
@@ -45,7 +45,7 @@ Instead of forcing you to uninstall games just to make temporary room, ZeroExtra
 2. Double-click `zeroextract.exe` to launch the desktop window.
 
 > [!NOTE]
-> **Windows SmartScreen notice:** Because this free open-source build is not commercially code-signed, Windows may show *"Windows protected your PC"* on first run. Click **More info → Run anyway**, or verify the file's SHA-256 checksum on the [official download page](https://yadavharshit448-png.github.io/ZeroExtract/#download).
+> **Windows SmartScreen notice:** Because this free open-source build is not commercially code-signed, Windows may show *"Windows protected your PC"* on first run. Click **More info → Run anyway**, or verify the file's SHA-256 checksum on the [official download page](https://zeroextract.vercel.app/#download).
 
 ### 2. Unpack Any Archive in 3 Clicks
 1. **Drop your archive** (`.zip`, `.rar`, `.7z`, or the first split part like `.part1.rar` / `.z01` / `.zip.001`) onto the window, or click **Open archive**.
@@ -174,7 +174,7 @@ No. ZeroExtract is **100% free and open source (MIT License)**, runs completely 
 </details>
 
 ### Need Help or Found a Bug?
-- **Questions & Downloads:** Visit the [Official Website & FAQ](https://yadavharshit448-png.github.io/ZeroExtract/#faq)
+- **Questions & Downloads:** Visit the [Official Website & FAQ](https://zeroextract.vercel.app/#faq)
 - **Bug Reports & Feature Ideas:** Open a [GitHub Issue](https://github.com/yadavharshit448-png/ZeroExtract/issues)
 - **Support ZeroExtract:** Star the repository or [Sponsor on GitHub](https://github.com/sponsors/yadavharshit448-png)
 

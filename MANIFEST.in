@@ -10,4 +10,5 @@ prune demo
 prune film
 prune launch-film
 prune .agents
+prune .vercel
 global-exclude __pycache__ *.py[cod] *.unpack_part *.tmp *.log
