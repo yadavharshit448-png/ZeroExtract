@@ -3,9 +3,8 @@ set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 arch=$(uname -m)
-version=$(python -m zeroextract --version | cut -d ' ' -f 2)
 app=dist/ZeroExtract.app
-dmg="dist/ZeroExtract-${version}-macOS-${arch}.dmg"
+dmg="dist/ZeroExtract-macOS-${arch}.dmg"
 
 python -m PyInstaller --clean --noconfirm scripts/macos/ZeroExtract.spec
 staging=$(mktemp -d)

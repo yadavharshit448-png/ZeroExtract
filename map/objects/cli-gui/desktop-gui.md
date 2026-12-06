@@ -39,6 +39,7 @@ Citations: `zeroextract/cli/gui.py:19-48`, `zeroextract/cli/gui.py:67-88`, `zero
 | Surface | Role |
 |---|---|
 | `zeroextract --gui` / `zeroextract-explorer.exe` | Interactive desktop interface |
+| `ZeroExtract.app` | Same desktop interface in a standalone macOS bundle. See the [build commands](../../_shared/commands.md#build-the-standalone-macos-app). |
 | CI `test-gui` job | Runs offscreen Qt behavioral tests |
 
 ## See

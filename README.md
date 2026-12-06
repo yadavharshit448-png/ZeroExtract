@@ -64,7 +64,19 @@ Want to unpack directly from File Explorer?
 
 ## Quick Start on macOS
 
-Install from a [source checkout](#option-2-install-from-source-python-39). With Python 3.12 available, open Terminal in the checkout and run:
+1. Download the disk image for your Mac. Check **Apple menu → About This Mac** if you are unsure whether it has an Apple chip or an Intel processor.
+
+   [Apple silicon (.dmg)](https://github.com/yadavharshit448-png/ZeroExtract/releases/latest/download/ZeroExtract-macOS-arm64.dmg) · [Intel (.dmg)](https://github.com/yadavharshit448-png/ZeroExtract/releases/latest/download/ZeroExtract-macOS-x86_64.dmg)
+
+2. Open the `.dmg`, drag **ZeroExtract** to **Applications**, then open it from Finder. The app bundles Python and the desktop GUI.
+3. Open an archive in ZeroExtract and select **Check archive** before extracting. Use an APFS drive to reclaim space inside uncompressed RAR archive parts.
+
+The disk image is tested on macOS 15. The app uses an ad-hoc signature, and macOS may ask you to approve it the first time. [Apple’s guide to opening downloaded apps](https://support.apple.com/en-us/102445)
+
+<details>
+<summary>Install with Python instead</summary>
+
+From a [source checkout](#option-2-install-from-source-python-39) with Python 3.12, run:
 
 ```bash
 python3.12 -m venv .venv
@@ -74,6 +86,8 @@ python -m zeroextract --gui
 ```
 
 For a command-line-only setup, install with `python -m pip install -e .` in the virtual environment. Try `python -m zeroextract ~/Downloads/GameArchive.zip --dry-run` to check an archive before extracting. Use an APFS drive to reclaim space inside RAR Store archive parts. Archives with filenames that differ only by letter case or equivalent Unicode spellings are rejected on macOS to prevent files from overwriting each other.
+
+</details>
 - To remove the right-click menu anytime, run **`uninstall_context_menu.bat`**.
 
 ---
@@ -262,9 +276,9 @@ python tests/smoke_executable.py dist/zeroextract.exe
 
 **Automated CI/CD Release:**
 ```bash
-python scripts/release.py 0.3.0 --dry-run
+python scripts/release.py 0.3.1 --dry-run
 # Or push a release tag (runs cross-platform CI + builds + GitHub Release):
-git tag v0.3.0 && git push origin v0.3.0
+git tag v0.3.1 && git push origin v0.3.1
 ```
 
 **PyPI Package:**

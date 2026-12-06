@@ -2,6 +2,12 @@
 
 All notable changes to ZeroExtract are documented in this file.
 
+## [v0.3.1] - 2026-12-06
+
+### Added
+- Standalone macOS desktop app with Apple silicon and Intel disk images. Drag ZeroExtract into Applications and open it from Finder.
+- Release checks install the app from each disk image and verify its signature, window launch, and archive extraction.
+
 ## [v0.3.0] - 2026-12-06
 
 ### Added

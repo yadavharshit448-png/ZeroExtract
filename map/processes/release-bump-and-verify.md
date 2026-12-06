@@ -22,7 +22,7 @@ Version drift between `pyproject.toml`, `README.md`, `docs/index.html`, and buil
 
 1. Bump or verify version references via `update_version_files()` / `verify_release_metadata()` (`scripts/release.py:44-169`).
 2. Run cross-platform `test` and `test-gui` jobs (`.github/workflows/release.yml:80-160`).
-3. Build PyInstaller Windows executables (`zeroextract.spec`) and PyPI wheel/sdist, verify exclusions, and publish release (`.github/workflows/release.yml:161-274`).
+3. Build Windows executables (`zeroextract.spec`), macOS disk images (`scripts/macos/package.sh`), and Python wheel/sdist. Verify the packaged apps and publish the release.
 
 ## If you change this
 

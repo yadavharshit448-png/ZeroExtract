@@ -38,3 +38,14 @@ python tests/smoke_executable.py dist/zeroextract.exe
 ```
 
 Outputs `dist/zeroextract.exe` (console CLI) and `dist/zeroextract-explorer.exe` (windowless Explorer launcher).
+
+## Build the Standalone macOS App
+
+Run from macOS with the Python release dependencies installed:
+
+```bash
+python -m pip install -r requirements-release.txt
+bash scripts/macos/package.sh
+```
+
+Outputs `dist/ZeroExtract.app` and a `.dmg` for the build machine's architecture. CI builds Apple silicon (`arm64`) and Intel (`x86_64`) images separately, installs each app from the image, and verifies the bundle signature, version, window launch, and ZIP/RAR smoke extraction.

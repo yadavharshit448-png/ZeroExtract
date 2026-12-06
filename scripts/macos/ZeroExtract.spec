@@ -4,6 +4,8 @@ from pathlib import Path
 import runpy
 import struct
 
+from PyInstaller.config import CONF
+
 
 root = Path(SPECPATH).resolve().parents[1]
 ico = root / "zeroextract.ico"
@@ -22,7 +24,7 @@ for index in range(struct.unpack_from("<H", ico_data, 4)[0]):
 if not images:
     raise ValueError("zeroextract.ico contains no PNG images for the macOS app icon")
 icon_payload = b"".join(images)
-icon = Path(WORKPATH) / "ZeroExtract.icns"
+icon = Path(CONF["workpath"]) / "ZeroExtract.icns"
 icon.parent.mkdir(parents=True, exist_ok=True)
 icon.write_bytes(struct.pack(">4sI", b"icns", len(icon_payload) + 8) + icon_payload)
 

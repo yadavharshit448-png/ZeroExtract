@@ -231,7 +231,7 @@ jobs:
 
       - name: Install and smoke-test the app from the disk image
         run: |
-          image="dist/ZeroExtract-${RELEASE_VERSION}-macOS-${{ matrix.arch }}.dmg"
+          image="dist/ZeroExtract-macOS-${{ matrix.arch }}.dmg"
           mountpoint="$RUNNER_TEMP/zeroextract-image"
           installation="$RUNNER_TEMP/Test Applications"
           mkdir "$mountpoint" "$installation"
@@ -245,7 +245,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: zeroextract-macos-${{ matrix.arch }}
-          path: dist/ZeroExtract-${{ env.RELEASE_VERSION }}-macOS-${{ matrix.arch }}.dmg
+          path: dist/ZeroExtract-macOS-${{ matrix.arch }}.dmg
           if-no-files-found: error
 
   build-pypi:
