@@ -43,5 +43,27 @@ app = BUNDLE(
     bundle_identifier="io.github.yadavharshit448-png.ZeroExtract",
     icon=str(icon),
     version=version,
-    info_plist={"CFBundleDisplayName": "ZeroExtract", "CFBundleVersion": version},
+    info_plist={
+        "CFBundleDisplayName": "ZeroExtract",
+        "CFBundleVersion": version,
+        "CFBundleDocumentTypes": [
+            {
+                "CFBundleTypeName": "Archive",
+                "CFBundleTypeRole": "Viewer",
+                "LSHandlerRank": "Alternate",
+                "LSItemContentTypes": ["public.zip-archive", "com.rarlab.rar-archive", "org.7-zip.7-zip-archive"],
+            },
+            {
+                "CFBundleTypeName": "Split archive",
+                "CFBundleTypeRole": "Viewer",
+                "LSHandlerRank": "Alternate",
+                # Finder requires explicit suffixes. Multipart .partN.rar uses the RAR claim above.
+                "CFBundleTypeExtensions": (
+                    [f"{part:03d}" for part in range(1, 100)]
+                    + [f"z{part:02d}" for part in range(1, 100)]
+                    + [f"r{part:02d}" for part in range(100)]
+                ),
+            },
+        ],
+    },
 )

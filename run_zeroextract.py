@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import sys
 from typing import Sequence
@@ -10,13 +11,49 @@ from typing import Sequence
 from zeroextract.cli.main import main
 
 
+def _detach_standalone_windows_console() -> bool:
+    """Detach from the new console created for an Explorer double-click."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32")
+    processes = (wintypes.DWORD * 2)()
+    count = kernel32.GetConsoleProcessList(processes, len(processes))
+    # A one-file PyInstaller build keeps its parent bootloader in the console.
+    parent_pid = os.getppid()
+    if count == 2 and set(processes) == {os.getpid(), parent_pid}:
+        kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel32.QueryFullProcessImageNameW.argtypes = (
+            wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD),
+        )
+        parent = kernel32.OpenProcess(0x1000, False, parent_pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if parent:
+            try:
+                path = ctypes.create_unicode_buffer(32768)
+                size = wintypes.DWORD(len(path))
+                if kernel32.QueryFullProcessImageNameW(parent, 0, path, ctypes.byref(size)):
+                    if Path(path.value) == Path(sys.executable):
+                        count = 1
+            finally:
+                kernel32.CloseHandle(parent)
+    if count == 1:
+        kernel32.FreeConsole()
+        return True
+    return False
+
+
 def _is_desktop_binary() -> bool:
     """Open the GUI when launched from a desktop bundle without arguments."""
     executable = Path(sys.executable)
     if executable.stem.lower() == "zeroextract-explorer":
         return True
-    if sys.platform == "darwin" and getattr(sys, "frozen", False):
-        return executable.parent.name == "MacOS"
+    if getattr(sys, "frozen", False):
+        if sys.platform == "darwin":
+            return executable.parent.name == "MacOS"
+        if sys.platform == "win32" and executable.stem.lower() == "zeroextract":
+            return _detach_standalone_windows_console()
     return sys.stdout is None and sys.stderr is None
 
 

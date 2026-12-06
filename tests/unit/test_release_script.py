@@ -211,9 +211,13 @@ async function runCase({ fetchImpl, initialCache, platform }) {
   const assetMeta = makeElem('zeroextract.exe · v0.2.1');
   const shaEl = makeElem('4a9d3d961afa2cf673264d86ad4b987ecaaca7399d251d1ce51386504fa2c7d2');
   const copyShaBtn = makeElem('Copy SHA-256');
+  const assetNames = ['zeroextract.exe', 'zeroextract-explorer.exe', 'ZeroExtract-macOS-arm64.dmg', 'ZeroExtract-macOS-x86_64.dmg'];
+  const releaseLinks = assetNames.map((name) => makeElem('', { 'data-release-download': name }));
+  const sizes = assetNames.map((name) => makeElem('', { 'data-release-size': name }));
+  const digests = assetNames.map((name) => makeElem('', { 'data-release-digest': name }));
   const platforms = ['windows', 'macos', 'linux'];
   const tabs = platforms.map((name) => makeElem('', { 'data-dl-tab': name }));
-  const panels = platforms.map((name) => makeElem('', { 'data-dl-panel': name }));
+  const panels = [...platforms, ...platforms].map((name) => makeElem('', { 'data-dl-panel': name }));
 
   const byId = {
     'download-exe-btn': dlBtn,
@@ -246,6 +250,9 @@ async function runCase({ fetchImpl, initialCache, platform }) {
       if (sel === '[data-release-version]') return [badge];
       if (sel === '[data-dl-tab]') return tabs;
       if (sel === '[data-dl-panel]') return panels;
+      if (sel === '[data-release-download]') return releaseLinks;
+      if (sel === '[data-release-size]') return sizes;
+      if (sel === '[data-release-digest]') return digests;
       return [];
     },
     createElement() { return makeElem(); },
@@ -265,7 +272,7 @@ async function runCase({ fetchImpl, initialCache, platform }) {
   sandbox.globalThis = sandbox;
   vm.runInNewContext(appSource, sandbox);
   await new Promise((r) => setTimeout(r, 20));
-  return { badge, dlBtn, dlLabel, assetMeta, shaEl, copyShaBtn, store, tabs, panels };
+  return { badge, dlBtn, dlLabel, assetMeta, shaEl, copyShaBtn, store, tabs, panels, releaseLinks, sizes, digests };
 }
 
 (async () => {
@@ -276,18 +283,25 @@ async function runCase({ fetchImpl, initialCache, platform }) {
       ok: true,
       json: () => Promise.resolve({
         tag_name: 'v0.2.9',
-        assets: [{
-          name: 'zeroextract.exe',
-          size: 50 * 1024 * 1024,
-          browser_download_url: 'https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.2.9/zeroextract.exe',
-          digest: 'sha256:' + validDigest,
-        }],
+        assets: ['zeroextract.exe', 'zeroextract-explorer.exe', 'ZeroExtract-macOS-arm64.dmg', 'ZeroExtract-macOS-x86_64.dmg'].map((name, index) => ({
+          name,
+          size: (50 + index) * 1024 * 1024,
+          browser_download_url: 'https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.2.9/' + name,
+          digest: 'sha256:' + (index === 0 ? validDigest : index.toString(16).repeat(64)),
+        })),
       }),
     }),
   });
   assert.strictEqual(c1.badge.textContent, 'v0.2.9');
   assert.strictEqual(c1.shaEl.textContent, validDigest);
   assert.strictEqual(c1.copyShaBtn.disabled, false);
+  assert.strictEqual(c1.releaseLinks[0].getAttribute('href'), c1.dlBtn.getAttribute('href'));
+  for (let index = 1; index < c1.releaseLinks.length; index++) {
+    const link = c1.releaseLinks[index];
+    assert(link.getAttribute('href').endsWith('/v0.2.9/' + link.getAttribute('data-release-download')));
+    assert(c1.sizes[index].textContent.endsWith((50 + index) + '.0 MB'));
+    assert.strictEqual(c1.digests[index].textContent, 'SHA-256 ' + index.toString(16).repeat(64));
+  }
 
   // 2. Newer release WITHOUT digest must NOT leave old v0.2.1 SHA-256 beside v0.3.0 asset
   const c2 = await runCase({
@@ -307,6 +321,8 @@ async function runCase({ fetchImpl, initialCache, platform }) {
   assert(!c2.shaEl.textContent.includes('4a9d3d96'), 'Old static SHA-256 remained beside newer binary!');
   assert.strictEqual(c2.copyShaBtn.disabled, true);
   assert.strictEqual(c2.copyShaBtn.hasAttribute('hidden'), true);
+  assert(c2.releaseLinks.slice(1).every((link) => link.hidden));
+  assert(c2.digests.slice(1).every((digest) => digest.textContent === 'SHA-256 unavailable'));
 
   // 3. Stale cache is bypassed and refreshed
   const c3 = await runCase({
@@ -341,10 +357,10 @@ async function runCase({ fetchImpl, initialCache, platform }) {
   assert.strictEqual(c4.badge.textContent, 'v0.2.1');
   assert(c4.shaEl.textContent.startsWith('4a9d3d96'));
   assert.deepStrictEqual(c4.tabs.map((tab) => tab.tabIndex), [-1, 0, -1]);
-  assert.deepStrictEqual(c4.panels.map((panel) => panel.hidden), [true, false, true]);
+  assert.deepStrictEqual(c4.panels.map((panel) => panel.hidden), [true, false, true, true, false, true]);
   c4.tabs[1].handlers.keydown({ key: 'ArrowRight', preventDefault() {} });
   assert.deepStrictEqual(c4.tabs.map((tab) => tab.tabIndex), [-1, -1, 0]);
-  assert.deepStrictEqual(c4.panels.map((panel) => panel.hidden), [true, true, false]);
+  assert.deepStrictEqual(c4.panels.map((panel) => panel.hidden), [true, true, false, true, true, false]);
   assert.strictEqual(c4.tabs[2].focused, true);
   console.log('DOCS_APP_JS_OK');
 })();

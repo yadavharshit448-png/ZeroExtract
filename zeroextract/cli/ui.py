@@ -19,8 +19,11 @@ class TerminalUI:
         stream: TextIO | None = None,
         quiet: bool = False,
         verbose: bool = False,
+        *,
+        error_stream: TextIO | None = None,
     ) -> None:
         self.stream = stream if stream is not None else sys.stdout
+        self.error_stream = error_stream if error_stream is not None else sys.stderr
         self.quiet = quiet
         self.verbose = verbose
         self._last_render_time = 0.0
@@ -92,11 +95,12 @@ class TerminalUI:
         return self.format_throughput(rate) if rate > 0 else "—", self.format_eta(eta)
 
     def render_error(self, msg: str) -> None:
-        """Renders an error message to the output stream."""
+        """Renders an error message to the error stream."""
         err_msg = f"[ERROR] {msg}\n"
         try:
-            self.stream.write(err_msg)
-            self.stream.flush()
+            if self.error_stream is not None:
+                self.error_stream.write(err_msg)
+                self.error_stream.flush()
         except Exception:
             pass
 

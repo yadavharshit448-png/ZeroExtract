@@ -19,6 +19,7 @@ Compressed RAR5 and solid 7z archives cannot safely drop consumed prefix bytes m
 
 - `validate_external_targets()` (`zeroextract/formats/external.py:31`) rejects output and `.unpack_part` path collisions before decoding.
 - `RarSparseExtractor` (`zeroextract/formats/rar_sparse.py`) and `SevenZSparseExtractor` (`zeroextract/formats/sevenz_sparse.py`) share `external.py` staging and `.<archive>.zeroextract-journal.json` resume checks.
+- Fresh solid archives with member checksums can use one decoder process. Each member is staged and checked against its archive checksum. The last member also waits for the decoder to finish successfully. Resumed jobs use individual member extraction.
 
 Citations: `zeroextract/formats/external.py:1-60`, `zeroextract/formats/rar_sparse.py:1-48`, `zeroextract/formats/sevenz_sparse.py:1-58`
 

@@ -35,6 +35,45 @@ def test_friendly_error_message_translations() -> None:
     assert "progress file" in _friendly_error_message("Resume journal malformed JSON").lower()
 
 
+def test_gui_finder_file_open_queues_until_window_is_ready(tmp_path, monkeypatch) -> None:
+    from zeroextract.cli import gui
+
+    if not gui.HAS_PYSIDE6:
+        pytest.skip("PySide6 not installed")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    app = gui.QApplication.instance() or gui.QApplication([])
+    handler = gui._FinderFileOpenHandler(app)
+    archives = [tmp_path / "startup file.zip", tmp_path / "next archive.zip"]
+    for archive in archives:
+        with zipfile.ZipFile(archive, "w"):
+            pass
+    try:
+        app.sendEvent(app, gui.QtGui.QFileOpenEvent(gui.QtCore.QUrl.fromLocalFile(str(archives[0]))))
+        handler._open_pending()
+        assert list(map(Path, handler.paths)) == [archives[0]]
+
+        settings = gui.QtCore.QSettings(str(tmp_path / "settings.ini"), gui.QtCore.QSettings.IniFormat)
+        monkeypatch.setattr(gui.QtCore, "QSettings", lambda *_: settings)
+        monkeypatch.setattr(gui.ZeroExtractWindow, "_inspect_in_background", lambda *_: None)
+        window = handler.window = gui.ZeroExtractWindow()
+        window.is_extracting = True
+        app.sendEvent(app, gui.QtGui.QFileOpenEvent(str(archives[1])))
+        handler._open_pending()
+        assert window.archive_queue == []
+
+        window.is_extracting = False
+        handler._open_pending()
+        assert list(map(Path, window.archive_queue)) == [archive.resolve() for archive in archives]
+        assert window.stack.currentIndex() == 1
+    finally:
+        handler.timer.stop()
+        app.removeEventFilter(handler)
+        if handler.window is not None:
+            handler.window.is_extracting = False
+            handler.window.close()
+        handler.deleteLater()
+
+
 def test_build_stylesheet_dark_and_light() -> None:
     from zeroextract.cli.gui import _build_stylesheet
 

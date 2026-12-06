@@ -489,7 +489,7 @@
       guiPauseBtn.textContent = guiPaused ? 'Resume Extraction' : 'Pause Extraction';
 
       if (guiStatusPill) {
-        guiStatusPill.textContent = guiPaused ? 'Paused' : 'Running';
+        guiStatusPill.textContent = guiPaused ? 'Paused' : 'Extracting in place';
         if (guiPaused) guiStatusPill.classList.add('is-paused');
         else guiStatusPill.classList.remove('is-paused');
       }
@@ -516,70 +516,48 @@
   /* ==========================================================================
    * 5. Universal Format Support Tabs (#features)
    * ========================================================================== */
-  var engineTabs = document.querySelectorAll('[data-engine]');
-  var enginePanels = document.querySelectorAll('[data-engine-panel]');
-  var reclaimTextEl = document.getElementById('cast-reclaim-text');
-
-  for (var et = 0; et < engineTabs.length; et++) {
-    engineTabs[et].addEventListener('click', function () {
-      var target = this.getAttribute('data-engine');
-      var reclaim = this.getAttribute('data-reclaim');
-      if (!target) return;
-
-      for (var i = 0; i < engineTabs.length; i++) {
-        engineTabs[i].setAttribute('aria-selected', engineTabs[i] === this ? 'true' : 'false');
-      }
-      for (var p = 0; p < enginePanels.length; p++) {
-        var panelKey = enginePanels[p].getAttribute('data-engine-panel');
-        if (panelKey === target) enginePanels[p].removeAttribute('hidden');
-        else enginePanels[p].setAttribute('hidden', '');
-      }
-      if (reclaimTextEl && reclaim) {
-        reclaimTextEl.textContent = reclaim;
-      }
+  function bindTabs(tabs, onSelect) {
+    function select(tab) {
+      tabs.forEach(function (candidate) {
+        var selected = candidate === tab;
+        candidate.setAttribute('aria-selected', String(selected));
+        candidate.tabIndex = selected ? 0 : -1;
+        var panel = document.getElementById(candidate.getAttribute('aria-controls'));
+        if (panel) panel.hidden = !selected;
+      });
+      onSelect(tab);
+    }
+    tabs.forEach(function (tab, index) {
+      tab.addEventListener('click', function () { select(tab); });
+      tab.addEventListener('keydown', function (event) {
+        var next;
+        if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
+        else if (event.key === 'ArrowLeft') next = (index + tabs.length - 1) % tabs.length;
+        else if (event.key === 'Home') next = 0;
+        else if (event.key === 'End') next = tabs.length - 1;
+        else return;
+        event.preventDefault();
+        select(tabs[next]);
+        tabs[next].focus();
+      });
     });
+    return select;
   }
+
+  var reclaimTextEl = document.getElementById('cast-reclaim-text');
+  bindTabs(document.querySelectorAll('[data-engine]'), function (tab) {
+    if (reclaimTextEl) reclaimTextEl.textContent = tab.getAttribute('data-reclaim');
+  });
 
   /* ==========================================================================
    * 6. Developer Corner CLI Presets & Clipboard Copy (#cli-surface)
    * ========================================================================== */
-  var CLI_PRESETS = {
-    extract: {
-      cmd: 'zeroextract GameArchive.zip -o D:\\Games',
-      out: '[INFO] Checking archive integrity...\n[OK] 142 files verified (0.00 GB extra space needed).\n[INFO] Extracting \'GameArchive.zip\' while freeing space...\n[OK] Extracted 142 files. Space saved: 47.8 GB.'
-    },
-    'dry-run': {
-      cmd: 'zeroextract GameArchive.zip --dry-run',
-      out: '[INFO] [Preflight] GameArchive.zip | Strategy: zip_reverse (tail_truncate+sparse) | Members: 142 | Verified: ZIP EOCD & Central Directory; all member stream decompression & CRC32 checks | Budget: within budget\n[INFO] Zero files written, archive untouched.'
-    },
-    encrypted: {
-      cmd: 'zeroextract EncryptedBackup.rar -p "my-secret" -o D:\\Restore',
-      out: '[INFO] Running 0-byte preflight verification on EncryptedBackup.rar...\n[INFO] Extracting RAR archive with source retention: EncryptedBackup.rar...\n[INFO] Successfully extracted 64 files from \'EncryptedBackup.rar\' into \'D:\\Restore\'.'
-    },
-    headroom: {
-      cmd: 'zeroextract BigDataset.7z --min-headroom 536870912 -o D:\\Data',
-      out: '[INFO] Running 0-byte preflight verification on BigDataset.7z...\n[INFO] Extracting 7z archive with source retention: BigDataset.7z...\n[INFO] Successfully extracted 18 files from \'BigDataset.7z\' into \'D:\\Data\'.'
-    }
-  };
-
-  var cliTabs = document.querySelectorAll('[data-cli]');
-  var cliCommandEl = document.getElementById('cli-command');
-  var cliOutputEl = document.getElementById('cli-output');
+  var activeCliPanel = document.getElementById('cli-panel-extract');
   var copyCliBtn = document.getElementById('copy-cli-btn');
   var cliCopyStatus = document.getElementById('cli-copy-status');
-
-  for (var ct = 0; ct < cliTabs.length; ct++) {
-    cliTabs[ct].addEventListener('click', function () {
-      var key = this.getAttribute('data-cli');
-      var preset = key && CLI_PRESETS[key];
-      if (!preset) return;
-      for (var i = 0; i < cliTabs.length; i++) {
-        cliTabs[i].setAttribute('aria-selected', cliTabs[i] === this ? 'true' : 'false');
-      }
-      if (cliCommandEl) cliCommandEl.textContent = preset.cmd;
-      if (cliOutputEl) cliOutputEl.textContent = preset.out;
-    });
-  }
+  bindTabs(document.querySelectorAll('[data-cli]'), function (tab) {
+    activeCliPanel = document.getElementById(tab.getAttribute('aria-controls'));
+  });
 
   function copyTextSafe(text, btn, statusEl) {
     if (!text) return;
@@ -626,9 +604,10 @@
     document.body.removeChild(ta);
   }
 
-  if (copyCliBtn && cliCommandEl) {
+  if (copyCliBtn) {
     copyCliBtn.addEventListener('click', function () {
-      copyTextSafe(cliCommandEl.textContent, copyCliBtn, cliCopyStatus);
+      var commandEl = activeCliPanel && activeCliPanel.querySelector('.term-cmd');
+      if (commandEl) copyTextSafe(commandEl.textContent, copyCliBtn, cliCopyStatus);
     });
   }
 
@@ -653,29 +632,10 @@
 
   var dlTabs = Array.from(document.querySelectorAll('[data-dl-tab]'));
   var dlPanels = document.querySelectorAll('[data-dl-panel]');
-  function selectDownloadTab(tab) {
+  var selectDownloadTab = bindTabs(dlTabs, function (tab) {
     var target = tab.getAttribute('data-dl-tab');
-    dlTabs.forEach(function (candidate) {
-      var selected = candidate === tab;
-      candidate.setAttribute('aria-selected', String(selected));
-      candidate.tabIndex = selected ? 0 : -1;
-    });
     dlPanels.forEach(function (panel) {
       panel.hidden = panel.getAttribute('data-dl-panel') !== target;
-    });
-  }
-  dlTabs.forEach(function (tab, index) {
-    tab.addEventListener('click', function () { selectDownloadTab(tab); });
-    tab.addEventListener('keydown', function (event) {
-      var next = index;
-      if (event.key === 'ArrowRight') next = (index + 1) % dlTabs.length;
-      else if (event.key === 'ArrowLeft') next = (index + dlTabs.length - 1) % dlTabs.length;
-      else if (event.key === 'Home') next = 0;
-      else if (event.key === 'End') next = dlTabs.length - 1;
-      else return;
-      event.preventDefault();
-      selectDownloadTab(dlTabs[next]);
-      dlTabs[next].focus();
     });
   });
 
@@ -756,13 +716,15 @@
   var drawerTitle = document.getElementById('guide-drawer-title');
   var drawerBody = document.getElementById('guide-drawer-body');
   var drawerCloseBtn = document.getElementById('close-guide-drawer');
+  var previousGuideBtn = document.getElementById('prev-guide');
+  var nextGuideBtn = document.getElementById('next-guide');
+  var guideKeys = Array.from(guideTriggers, function (trigger) { return trigger.getAttribute('data-guide'); });
+  var activeGuide = '';
   var lastGuideTrigger = null;
 
-  function openGuideDrawer(key, triggerEl) {
+  function showGuide(key) {
     var guide = TECH_GUIDES[key];
-    if (!guide || !drawerBackdrop || !drawerEl) return;
-    lastGuideTrigger = triggerEl || document.activeElement;
-
+    activeGuide = key;
     if (drawerMeta) drawerMeta.textContent = guide.meta;
     if (drawerTitle) drawerTitle.textContent = guide.title;
     if (drawerBody) {
@@ -779,7 +741,13 @@
         drawerBody.appendChild(pre);
       }
     }
+    drawerEl.scrollTop = 0;
+  }
 
+  function openGuideDrawer(key, triggerEl) {
+    if (!TECH_GUIDES[key] || !drawerBackdrop || !drawerEl) return;
+    lastGuideTrigger = triggerEl;
+    showGuide(key);
     drawerBackdrop.removeAttribute('hidden');
     document.body.classList.add('drawer-open');
     if (drawerCloseBtn && typeof drawerCloseBtn.focus === 'function') {
@@ -806,6 +774,12 @@
   if (drawerCloseBtn) {
     drawerCloseBtn.addEventListener('click', closeGuideDrawer);
   }
+  function moveGuide(offset) {
+    var index = guideKeys.indexOf(activeGuide);
+    if (index >= 0) showGuide(guideKeys[(index + offset + guideKeys.length) % guideKeys.length]);
+  }
+  if (previousGuideBtn) previousGuideBtn.addEventListener('click', function () { moveGuide(-1); });
+  if (nextGuideBtn) nextGuideBtn.addEventListener('click', function () { moveGuide(1); });
 
   if (drawerBackdrop) {
     drawerBackdrop.addEventListener('click', function (ev) {
@@ -813,8 +787,23 @@
     });
   }
 
-  /* Global Escape handler for drawers */
+  /* Keep keyboard focus in the open guide and let Escape close either drawer. */
   document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Tab' && drawerEl && drawerBackdrop && !drawerBackdrop.hasAttribute('hidden')) {
+      var focusable = drawerEl.querySelectorAll('button:not([disabled]), a[href]');
+      if (!focusable.length) {
+        ev.preventDefault();
+        return;
+      }
+      var first = focusable[0];
+      var last = focusable[focusable.length - 1];
+      var current = document.activeElement;
+      if ((ev.shiftKey && current === first) || (!ev.shiftKey && current === last) || !drawerEl.contains(current)) {
+        ev.preventDefault();
+        (ev.shiftKey ? last : first).focus();
+      }
+      return;
+    }
     if (ev.key !== 'Escape') return;
     if (drawerBackdrop && !drawerBackdrop.hasAttribute('hidden')) {
       ev.preventDefault();
@@ -834,7 +823,9 @@
   (function syncLatestRelease() {
     if (typeof window.fetch !== 'function') return;
 
-    var API_URL = 'https://api.github.com/repos/yadavharshit448-png/ZeroExtract/releases/latest';
+    var REPO = 'yadavharshit448-png/ZeroExtract';
+    var API_URL = 'https://api.github.com/repos/' + REPO + '/releases/latest';
+    var ASSET_NAMES = ['zeroextract.exe', 'zeroextract-explorer.exe', 'ZeroExtract-macOS-arm64.dmg', 'ZeroExtract-macOS-x86_64.dmg'];
     var CACHE_KEY = 'zx_latest_release_v1';
     var CACHE_TTL_MS = 10 * 60 * 1000;
 
@@ -842,78 +833,78 @@
       return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
     }
 
-    function parseReleaseRecord(data) {
-      if (!data || typeof data.tag_name !== 'string' || !data.tag_name.trim()) return null;
-      var rawTag = data.tag_name.trim();
-      var versionTag = rawTag.charAt(0) === 'v' ? rawTag : 'v' + rawTag;
-      var assets = Array.isArray(data.assets) ? data.assets : [];
-      var exeAsset = null;
-      for (var a = 0; a < assets.length; a++) {
-        if (assets[a] && assets[a].name === 'zeroextract.exe') {
-          exeAsset = assets[a];
-          break;
-        }
-      }
-      if (!exeAsset) return null;
-      if (typeof exeAsset.browser_download_url !== 'string' ||
-          exeAsset.browser_download_url.indexOf('https://github.com/') !== 0) {
-        return null;
-      }
-      var sizeBytes = typeof exeAsset.size === 'number' && exeAsset.size > 0 ? exeAsset.size : 0;
-      if (!sizeBytes) return null;
-
-      var sha256 = null;
-      if (typeof exeAsset.digest === 'string') {
-        var digest = exeAsset.digest.trim();
-        if (digest.indexOf('sha256:') === 0) {
-          var hex = digest.slice(7).toLowerCase();
-          if (/^[a-f0-9]{64}$/.test(hex)) {
-            sha256 = hex;
-          }
-        }
-      }
-
-      return {
-        versionTag: versionTag,
-        assetUrl: exeAsset.browser_download_url,
-        sizeBytes: sizeBytes,
-        sizeLabel: formatMegabytes(sizeBytes),
-        sha256: sha256
-      };
+    function parseReleaseAssets(data, tag) {
+      var base = 'https://github.com/' + REPO + '/releases/download/' + tag + '/';
+      var assets = {};
+      data.assets.forEach(function (asset) {
+        if (!asset || ASSET_NAMES.indexOf(asset.name) < 0 ||
+            asset.browser_download_url !== base + asset.name ||
+            !Number.isSafeInteger(asset.size) || asset.size <= 0) return;
+        var digest = typeof asset.digest === 'string' && /^sha256:([a-f0-9]{64})$/i.exec(asset.digest.trim());
+        assets[asset.name] = {
+          url: asset.browser_download_url,
+          sizeBytes: asset.size,
+          sizeLabel: formatMegabytes(asset.size),
+          sha256: digest ? digest[1].toLowerCase() : null
+        };
+      });
+      return assets;
     }
 
     function applyReleaseData(data) {
-      var record = parseReleaseRecord(data);
+      if (!data || typeof data.tag_name !== 'string' || !Array.isArray(data.assets)) return false;
+      var tag = data.tag_name.trim();
+      if (!/^v?\d+\.\d+\.\d+$/.test(tag)) return false;
+      var versionTag = tag.charAt(0) === 'v' ? tag : 'v' + tag;
+      var assets = parseReleaseAssets(data, tag);
+      var record = assets['zeroextract.exe'];
       if (!record) return false;
+
+      document.querySelectorAll('[data-release-download]').forEach(function (link) {
+        var asset = assets[link.getAttribute('data-release-download')];
+        link.hidden = !asset;
+        if (asset) link.setAttribute('href', asset.url);
+      });
+      document.querySelectorAll('[data-release-details]').forEach(function (details) {
+        details.hidden = !assets[details.getAttribute('data-release-details')];
+      });
+      document.querySelectorAll('[data-release-size]').forEach(function (element) {
+        var asset = assets[element.getAttribute('data-release-size')];
+        element.textContent = asset ? ' \u00B7 ' + asset.sizeLabel : ' \u00B7 Unavailable';
+      });
+      document.querySelectorAll('[data-release-digest]').forEach(function (element) {
+        var asset = assets[element.getAttribute('data-release-digest')];
+        element.textContent = asset && asset.sha256 ? 'SHA-256 ' + asset.sha256 : 'SHA-256 unavailable';
+      });
 
       var versionBadges = document.querySelectorAll('[data-release-version]');
       for (var i = 0; i < versionBadges.length; i++) {
-        versionBadges[i].textContent = record.versionTag;
+        versionBadges[i].textContent = versionTag;
       }
 
       var terminalEl = document.querySelector('[data-release-terminal]');
       if (terminalEl) {
-        terminalEl.textContent = 'zeroextract ' + record.versionTag + ' \u00B7 CLI';
+        terminalEl.textContent = 'zeroextract ' + versionTag + ' \u00B7 CLI';
       }
 
       var warpSubEl = document.querySelector('[data-release-warp-sub]');
       if (warpSubEl) {
-        warpSubEl.textContent = 'Download ZeroExtract ' + record.versionTag + ' for Windows, macOS, or Linux. 100% offline, zero telemetry.';
+        warpSubEl.textContent = 'Download ZeroExtract ' + versionTag + ' for Windows, macOS, or Linux. 100% offline, zero telemetry.';
       }
 
       var footerSummaryEl = document.querySelector('[data-release-footer-summary]');
       if (footerSummaryEl) {
-        footerSummaryEl.textContent = 'ZeroExtract ' + record.versionTag + ' \u00B7 Free & Open Source (MIT License) \u00B7 Windows, macOS & Linux.';
+        footerSummaryEl.textContent = 'ZeroExtract ' + versionTag + ' \u00B7 Free & Open Source (MIT License) \u00B7 Windows, macOS & Linux.';
       }
 
       var footerLegalEl = document.querySelector('[data-release-footer-legal]');
       if (footerLegalEl) {
-        footerLegalEl.textContent = 'ZeroExtract ' + record.versionTag + ' \u00B7 MIT License \u00B7 Copyright 2026 Harshit Yadav';
+        footerLegalEl.textContent = 'ZeroExtract ' + versionTag + ' \u00B7 MIT License \u00B7 Copyright 2026 Harshit Yadav';
       }
 
       var dlBtn = document.getElementById('download-exe-btn');
       if (dlBtn) {
-        dlBtn.setAttribute('href', record.assetUrl);
+        dlBtn.setAttribute('href', record.url);
       }
 
       var dlLabel = document.getElementById('download-exe-label');
@@ -929,7 +920,7 @@
         assetMetaEl.appendChild(codeEl);
         assetMetaEl.appendChild(
           document.createTextNode(
-            ' \u00B7 ' + record.versionTag + ' \u00B7 ' + record.sizeLabel + ' (' + record.sizeBytes.toLocaleString('en-US') + ' bytes)'
+            ' \u00B7 ' + versionTag + ' \u00B7 ' + record.sizeLabel + ' (' + record.sizeBytes.toLocaleString('en-US') + ' bytes)'
           )
         );
       }

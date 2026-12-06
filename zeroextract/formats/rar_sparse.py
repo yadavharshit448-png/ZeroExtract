@@ -13,10 +13,13 @@ from typing import Any, BinaryIO, Callable, Dict, Generator, Iterable, List, Map
 import zlib
 
 from zeroextract.formats.external import (
+    SolidDecoder,
     check_verified_completed,
     compute_file_crc32,
     extract_to_file,
+    find_decoder_on_path,
     invoke_extract_to_file,
+    parse_decoder_crc32,
     validate_external_targets,
 )
 from zeroextract.formats import rar_store
@@ -36,6 +39,8 @@ class RarFileEntry(NamedTuple):
     packed_size: int
     unpacked_size: int
     is_dir: bool
+    crc32: int | None = None
+    solid: bool = False
 
 
 def is_rar_file(path: str | os.PathLike) -> bool:
@@ -71,6 +76,7 @@ def parse_rar5_entries(f) -> List[RarFileEntry]:
     entries: List[RarFileEntry] = []
     f.seek(8)  # Skip 8-byte RAR5 signature
     guard = CorruptionGuard()
+    solid = False
 
     while True:
         pos = f.tell()
@@ -93,6 +99,13 @@ def parse_rar5_entries(f) -> List[RarFileEntry]:
         extra_size = _read_vint(f) if (hdr_flags & 0x0001) else 0
         data_size = _read_vint(f) if (hdr_flags & 0x0002) else 0
 
+        if hdr_type == 4:  # Remaining headers are encrypted.
+            return []
+
+        if hdr_type == 1:  # Archive header
+            archive_flags = _read_vint(f)
+            solid = bool(archive_flags is not None and archive_flags & 0x0004)
+
         if hdr_type == 2:  # File header
             file_flags = _read_vint(f)
             unp_size = _read_vint(f)
@@ -101,8 +114,12 @@ def parse_rar5_entries(f) -> List[RarFileEntry]:
                 raise CorruptionError("Truncated RAR5 file header.")
             if file_flags & 0x0002:  # mtime
                 f.read(4)
+            data_crc32 = None
             if file_flags & 0x0004:  # data_crc32
-                f.read(4)
+                crc_bytes = f.read(4)
+                if len(crc_bytes) != 4:
+                    raise CorruptionError("Truncated RAR5 member checksum.")
+                data_crc32 = int.from_bytes(crc_bytes, "little")
             comp_info = _read_vint(f)
             host_os = _read_vint(f)
             name_len = _read_vint(f)
@@ -117,6 +134,7 @@ def parse_rar5_entries(f) -> List[RarFileEntry]:
             if clean_name.startswith(os.sep) or (len(clean_name) > 1 and clean_name[1] == ":"):
                 clean_name = clean_name.lstrip(os.sep).split(":", 1)[-1].lstrip(os.sep)
             if ".." in Path(clean_name).parts:
+                f.seek(hdr_end + (data_size or 0))
                 continue
             is_dir = bool(file_flags & 0x0001)
 
@@ -128,6 +146,8 @@ def parse_rar5_entries(f) -> List[RarFileEntry]:
                     packed_size=data_size or 0,
                     unpacked_size=unp_size or 0,
                     is_dir=is_dir,
+                    crc32=data_crc32,
+                    solid=solid,
                 )
             )
 
@@ -174,8 +194,7 @@ class RarSparseExtractor:
             if os.path.isfile(p):
                 return p
 
-        # Check PATH
-        which = shutil.which("unrar") or shutil.which("UnRAR")
+        which = find_decoder_on_path("unrar", "UnRAR")
         if which:
             return which
 
@@ -195,32 +214,25 @@ class RarSparseExtractor:
 
     def get_entries(self, password: Optional[str] = None) -> List[RarFileEntry]:
         """Parses and returns all file entries with their byte offsets."""
-        if self.is_multi_volume:
-            entries = self._list_entries_via_unrar_lt(password=password)
-            if entries:
-                return entries
-            return self._list_entries_via_unrar(password=password)
+        if not self.is_multi_volume:
+            with self.archive_path.open("rb") as f:
+                sig = f.read(8)
+                if sig.startswith(RAR5_SIGNATURE):
+                    entries = parse_rar5_entries(f)
+                    if entries:
+                        return entries
+                elif not sig.startswith(RAR4_SIGNATURE):
+                    raise CorruptionError(f"Unsupported or invalid RAR signature: {sig!r}")
 
-        with open(self.archive_path, "rb") as f:
-            sig = f.read(8)
-            if sig.startswith(RAR5_SIGNATURE):
-                return parse_rar5_entries(f)
-            elif sig.startswith(RAR4_SIGNATURE):
-                # Fallback to listing via unrar
-                entries = self._list_entries_via_unrar_lt(password=password)
-                if entries:
-                    return entries
-                return self._list_entries_via_unrar(password=password)
-            else:
-                raise CorruptionError(f"Unsupported or invalid RAR signature: {sig[:8]!r}")
+        return self._list_entries_via_unrar_lt(password=password) or self._list_entries_via_unrar(password=password)
 
     def _list_entries_via_unrar_lt(self, password: Optional[str] = None) -> List[RarFileEntry]:
         """Lists entries with sizes and types via `unrar lt` across all volumes."""
         pwd_flag = f"-p{password}" if password is not None else "-p-"
-        cmd = [self.unrar_bin, "lt", pwd_flag, str(self.archive_path)]
+        cmd = [self.unrar_bin, "lt", "-scf", pwd_flag, "--", str(self.archive_path)]
         try:
             out = subprocess.check_output(
-                cmd, text=True, errors="replace", stderr=subprocess.DEVNULL
+                cmd, encoding="utf-8", errors="replace", stderr=subprocess.DEVNULL
             )
         except Exception:
             return []
@@ -230,6 +242,8 @@ class RarSparseExtractor:
         current_type = ""
         current_size = -1
         current_packed = 0
+        current_crc = None
+        solid = False
 
         def _flush() -> None:
             if current_name is None:
@@ -237,36 +251,42 @@ class RarSparseExtractor:
             clean = self._sanitize_entry_name(current_name)
             if clean is None:
                 return
+            is_dir = current_type.lower() == "directory"
             entries.append(
                 RarFileEntry(
                     name=clean,
                     payload_offset=0,
                     packed_size=current_packed,
-                    unpacked_size=current_size,
-                    is_dir=(current_type.lower() == "directory"),
+                    unpacked_size=0 if is_dir else current_size,
+                    is_dir=is_dir,
+                    crc32=current_crc,
+                    solid=solid,
                 )
             )
 
         for raw_line in out.splitlines():
-            line = raw_line.strip()
-            if not line:
+            if not raw_line.strip():
                 _flush()
                 current_name = None
                 current_type = ""
                 current_size = -1
                 current_packed = 0
+                current_crc = None
                 continue
-            if ":" not in line:
+            if ":" not in raw_line:
                 continue
-            key, val = line.split(":", 1)
+            key, val = raw_line.split(":", 1)
             key = key.strip().lower()
-            val = val.strip()
-            if key == "name":
+            val = val.removeprefix(" ") if key == "name" else val.strip()
+            if key == "details":
+                solid = "solid" in (field.strip().lower() for field in val.split(","))
+            elif key == "name":
                 _flush()
                 current_name = val
                 current_type = ""
                 current_size = -1
                 current_packed = 0
+                current_crc = None
             elif key == "type":
                 current_type = val
             elif key == "size":
@@ -279,6 +299,8 @@ class RarSparseExtractor:
                     current_packed = int(val)
                 except ValueError:
                     current_packed = 0
+            elif key == "crc32":
+                current_crc = parse_decoder_crc32(val)
 
         _flush()
         return entries
@@ -286,11 +308,17 @@ class RarSparseExtractor:
     def _list_entries_via_unrar(self, password: Optional[str] = None) -> List[RarFileEntry]:
         """Fall back to parsing entries via unrar vb."""
         pwd_flag = f"-p{password}" if password is not None else "-p-"
-        cmd = [self.unrar_bin, "vb", pwd_flag, str(self.archive_path)]
-        out = subprocess.check_output(cmd, text=True, errors="replace")
+        cmd = [self.unrar_bin, "vb", "-scf", pwd_flag, "--", str(self.archive_path)]
+        try:
+            out = subprocess.check_output(cmd, encoding="utf-8", errors="replace", stderr=subprocess.DEVNULL)
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode == 10:  # No files to list.
+                return []
+            if exc.returncode == 11:
+                raise CorruptionError("UnRAR could not list the archive. Check the archive password.") from None
+            raise CorruptionError(f"UnRAR could not list the archive (exit code {exc.returncode}).") from None
         entries = []
         for line in out.splitlines():
-            line = line.strip()
             if line:
                 clean = self._sanitize_entry_name(line)
                 if clean:
@@ -356,46 +384,49 @@ class RarSparseExtractor:
             raise OSError(28, f"External RAR decoding needs {remaining_unpacked} output bytes")
 
         pwd_flag = f"-p{password}" if password is not None else "-p-"
+        file_entries = [entry for entry in entries if not entry.is_dir]
+        command = None
+        if (not completed_members and not reclaim_staging and len(file_entries) > 1
+                and any(entry.solid for entry in file_entries)
+                and all(entry.crc32 is not None for entry in file_entries)):
+            command = [self.unrar_bin, "p", "-inul", pwd_flag, "--", str(self.archive_path)]
         bytes_done = 0
         files_extracted = 0
 
-        for entry in entries:
-            if cancel_event is not None and cancel_event.is_set():
-                raise InterruptedError("Extraction cancelled by user.")
+        with SolidDecoder(command, len(file_entries), cancel_event) as batch:
+            for entry in entries:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise InterruptedError("Extraction cancelled by user.")
 
-            target = rar_store.target_for(out_dir, entry.name)
-            if entry.is_dir:
-                target.mkdir(parents=True, exist_ok=True)
-                continue
+                target = rar_store.target_for(out_dir, entry.name)
+                if entry.is_dir:
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
 
-            if entry.name in verified_skip:
                 bytes_done += entry.unpacked_size
                 files_extracted += 1
+                if entry.name in verified_skip:
+                    if progress_cb:
+                        progress_cb(entry.name, bytes_done, total_unpacked, total_packed)
+                    continue
+
+                crc_val = batch.try_extract(
+                    target, entry.unpacked_size, entry.crc32,
+                    reclaim_staging_paths=reclaim_staging, on_staging=on_member_staging,
+                )
+                if crc_val is None:
+                    cmd = [self.unrar_bin, "p", "-inul", pwd_flag, "--", str(self.archive_path), entry.name]
+                    crc_val = invoke_extract_to_file(
+                        extract_to_file, cmd, target, entry.unpacked_size, cancel_event,
+                        reclaim_staging_paths=reclaim_staging, on_staging=on_member_staging,
+                    )
+                if crc_val is None and target.exists():
+                    crc_val = compute_file_crc32(target)
+                if on_member_committed:
+                    on_member_committed(entry.name, entry.unpacked_size, int(crc_val or 0))
                 if progress_cb:
                     progress_cb(entry.name, bytes_done, total_unpacked, total_packed)
-                continue
-
-            cmd = [self.unrar_bin, "p", "-inul", pwd_flag, "--", str(self.archive_path), entry.name]
-            crc_val = invoke_extract_to_file(
-                extract_to_file,
-                cmd,
-                target,
-                entry.unpacked_size,
-                cancel_event,
-                reclaim_staging_paths=reclaim_staging,
-                on_staging=on_member_staging,
-            )
-            if crc_val is None and target.exists():
-                crc_val = compute_file_crc32(target)
-
-            bytes_done += entry.unpacked_size
-            files_extracted += 1
-
-            if progress_cb:
-                progress_cb(entry.name, bytes_done, total_unpacked, total_packed)
-            if on_member_committed:
-                on_member_committed(entry.name, entry.unpacked_size, int(crc_val or 0))
-            if on_member_extracted:
-                on_member_extracted(entry.name)
+                if on_member_extracted:
+                    on_member_extracted(entry.name)
 
         return files_extracted

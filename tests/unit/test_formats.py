@@ -610,6 +610,23 @@ class TestChunkedSparseExtractor:
 class TestRarSupport:
     """Unit tests for RAR format detection and sparse parsing."""
 
+    def test_rar5_encrypted_headers_use_password_for_external_listing(self, tmp_path, monkeypatch) -> None:
+        from zeroextract.formats import rar_sparse
+
+        archive = tmp_path / "encrypted.rar"
+        # RAR5 encryption header followed by opaque encrypted headers.
+        archive.write_bytes(rar_sparse.RAR5_SIGNATURE + bytes(4) + b"\x02\x04\x00" + b"ciphertext")
+        extractor = rar_sparse.RarSparseExtractor(archive)
+        monkeypatch.setattr(extractor, "_unrar_bin", "unrar")
+
+        def list_archive(command, **kwargs):
+            assert command == ["unrar", "lt", "-scf", "-ptest-password", "--", str(archive)]
+            return "Name: payload.txt\nType: File\nSize: 12\nPacked size: 16\n"
+
+        monkeypatch.setattr(rar_sparse.subprocess, "check_output", list_archive)
+        entry, = extractor.get_entries(password="test-password")
+        assert (entry.name, entry.unpacked_size, entry.packed_size) == ("payload.txt", 12, 16)
+
     def test_is_rar_file_detection(self, tmp_path: Path) -> None:
         from zeroextract.formats.rar_sparse import is_rar_file
 

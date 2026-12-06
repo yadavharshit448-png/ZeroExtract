@@ -375,6 +375,20 @@ def _parse_drop_paths(raw_data: str) -> list[str]:
 def _friendly_error_message(raw_error: str) -> str:
     """Converts technical extraction errors into plain-English guidance."""
     lower = raw_error.lower()
+    for missing, package, winget, brew, apt in (
+        ("no rar extraction tool found", "UnRAR", "RARLab.WinRAR", "unrar", "unrar"),
+        ("no 7-zip extraction tool found", "7-Zip", "7zip.7zip", "sevenzip", "7zip"),
+    ):
+        if missing in lower:
+            if sys.platform == "win32":
+                command = f"winget install --exact --id {winget}"
+            elif sys.platform == "darwin":
+                command = f"brew install {brew}"
+            elif sys.platform.startswith("linux"):
+                command = f"sudo apt install {apt} (Debian or Ubuntu)"
+            else:
+                return f"Install {package} for your operating system, then try again."
+            return f"Install {package} to open this archive, then try again.\n\n{command}"
     if lower.startswith(("output already exists:", "output collision:")):
         path = raw_error.split(":", 1)[1].strip()
         return f"A destination file already exists. Choose a different output folder for this archive.\n\n{path}"
@@ -615,13 +629,6 @@ def _build_stylesheet(dark: bool) -> str:
             border: 1px solid {t['warning_border']};
             border-radius: 10px;
         }}
-        QLabel#AppMark {{
-            background-color: {t['accent']};
-            color: {t['accent_text']};
-            border-radius: 8px;
-            font-size: 17px;
-            font-weight: 700;
-        }}
         QLabel#AppTitle {{
             font-size: 16px;
             font-weight: 700;
@@ -793,6 +800,46 @@ def _resolve_icon_path() -> Path | None:
 
 
 if HAS_PYSIDE6:
+    class _FinderFileOpenHandler(QtCore.QObject):
+        """Batch Finder requests, including those delivered during startup."""
+
+        def __init__(self, app: QApplication) -> None:
+            super().__init__(app)
+            self.paths: list[str] = []
+            self.window: ZeroExtractWindow | None = None
+            self.timer = QTimer(self)
+            self.timer.setInterval(100)
+            self.timer.timeout.connect(self._open_pending)
+            app.installEventFilter(self)
+
+        def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
+            if event.type() != QtCore.QEvent.Type.FileOpen:
+                return super().eventFilter(watched, event)
+            url = event.url()
+            if not url.isEmpty() and not url.isLocalFile():
+                return False
+            path = event.file() if url.isEmpty() else url.toLocalFile()
+            if path and Path(path).is_file():
+                self.paths.append(path)
+                if not self.timer.isActive():
+                    self.timer.start()
+                return True
+            return False
+
+        def _open_pending(self) -> None:
+            window = self.window
+            if window is None or window.is_extracting or window.is_checking_archive or window.dialog_open:
+                return
+            self.timer.stop()
+            paths, self.paths = self.paths, []
+            window.load_archives(paths, append=window.stack.currentIndex() == 1)
+            if window.isMinimized():
+                window.showNormal()
+            else:
+                window.show()
+            window.raise_()
+            window.activateWindow()
+
     class _ArchiveDrawing(QWidget):
         """Draw a scalable archive symbol using the current theme."""
 
@@ -1009,10 +1056,15 @@ if HAS_PYSIDE6:
 
             title_lbl = QLabel("ZeroExtract")
             title_lbl.setObjectName("AppTitle")
-            mark = QLabel("Z")
+            mark = QLabel()
             mark.setObjectName("AppMark")
             mark.setAlignment(Qt.AlignCenter)
             mark.setFixedSize(30, 30)
+            icon = self.windowIcon()
+            if not icon.isNull():
+                mark.setPixmap(icon.pixmap(QtCore.QSize(30, 30), self.devicePixelRatioF()))
+            else:
+                mark.hide()
             top_lay.addWidget(mark)
             top_lay.addWidget(title_lbl)
             top_lay.addStretch(1)
@@ -2334,11 +2386,14 @@ def launch_gui(
     if app is None:
         app = QApplication(sys.argv[:1])
 
+    finder_handler = _FinderFileOpenHandler(app) if sys.platform == "darwin" else None
     win = ZeroExtractWindow(
         initial_archive=initial_archive,
         open_extract_dialog=open_extract_dialog,
         explorer_queue=explorer_queue,
     )
+    if finder_handler is not None:
+        finder_handler.window = win
     win.show()
     if owns_app:
         return int(app.exec())

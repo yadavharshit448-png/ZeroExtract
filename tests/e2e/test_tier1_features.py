@@ -1514,7 +1514,7 @@ class TestF13InteractiveTerminalUi(unittest.TestCase):
             self.skipTest("Requires Milestone M4 (zeroextract.cli.ui).")
 
         buf = io.StringIO()
-        ui = TerminalUI(stream=buf)
+        ui = TerminalUI(error_stream=buf)
         ui.render_error("Test formatted error message")
         output = buf.getvalue()
         self.assertIn("Test formatted error message", output)

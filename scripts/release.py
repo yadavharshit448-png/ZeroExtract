@@ -73,8 +73,9 @@ def update_version_files(
                 (r"(ZeroExtract )v\d+\.\d+\.\d+", rf"\g<1>{vtag}", "docs copy/footer version"),
                 (r"(<code>zeroextract\.exe</code> · )v\d+\.\d+\.\d+", rf"\g<1>{vtag}", "docs trust-strip version"),
                 (
-                    r"https://github\.com/yadavharshit448-png/ZeroExtract/releases/download/v\d+\.\d+\.\d+/zeroextract\.exe",
-                    f"https://github.com/yadavharshit448-png/ZeroExtract/releases/download/{vtag}/zeroextract.exe",
+                    r"(https://github\.com/yadavharshit448-png/ZeroExtract/releases/download/)v\d+\.\d+\.\d+"
+                    r"(/(?:zeroextract(?:-explorer)?\.exe|ZeroExtract-macOS-(?:arm64|x86_64)\.dmg))",
+                    rf"\g<1>{vtag}\g<2>",
                     "docs fallback download URL",
                 ),
             ],

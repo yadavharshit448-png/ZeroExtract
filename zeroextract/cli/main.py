@@ -367,6 +367,14 @@ def _execute_from_preflight(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     try:
+        external_total = report.total_uncompressed_bytes
+
+        def external_progress(name: str, done: int, total: int, _packed: int) -> None:
+            nonlocal external_total
+            external_total = total
+            if done < total:
+                ui.render_progress(current_bytes=done, total_bytes=total, current_member=name)
+
         if report.strategy == "external_rar":
             if report.is_multi_volume:
                 ui.render_info(
@@ -379,16 +387,9 @@ def _execute_from_preflight(
                 volumes=report.volumes if report.is_multi_volume else None,
             )
 
-            def rar_progress(name: str, done: int, total_unp: int, total_pk: int) -> None:
-                ui.render_progress(
-                    current_bytes=done,
-                    total_bytes=max(1, total_unp),
-                    current_member=name,
-                )
-
             extracted_count = rar_ext.extract(
                 out_dir,
-                progress_cb=rar_progress,
+                progress_cb=external_progress,
                 password=password,
                 on_space_saved=on_space_saved,
                 cancel_event=cancel_event,
@@ -400,26 +401,20 @@ def _execute_from_preflight(
                 reclaim_staging=journal.active_staging,
                 on_member_staging=lambda stage_p: journal.record_staging(stage_p, flush=True),
             )
+            journal.close(success=True)
+            ui.render_progress(current_bytes=external_total, total_bytes=external_total, force=True)
             ui.render_info(
                 f"Successfully extracted {extracted_count} files from '{archive_path.name}' into '{out_dir}'."
             )
-            journal.close(success=True)
             return 0
 
         if report.strategy == "external_7z":
             ui.render_info(f"Extracting 7z archive with source retention: {archive_path.name}...")
             sevenz_ext = SevenZSparseExtractor(archive_path)
 
-            def sevenz_progress(name: str, done: int, total_unp: int, total_pk: int) -> None:
-                ui.render_progress(
-                    current_bytes=done,
-                    total_bytes=max(1, total_unp),
-                    current_member=name,
-                )
-
             extracted_count = sevenz_ext.extract(
                 out_dir,
-                progress_cb=sevenz_progress,
+                progress_cb=external_progress,
                 password=password,
                 on_space_saved=on_space_saved,
                 cancel_event=cancel_event,
@@ -430,10 +425,11 @@ def _execute_from_preflight(
                 reclaim_staging=journal.active_staging,
                 on_member_staging=lambda stage_p: journal.record_staging(stage_p, flush=True),
             )
+            journal.close(success=True)
+            ui.render_progress(current_bytes=external_total, total_bytes=external_total, force=True)
             ui.render_info(
                 f"Successfully extracted {extracted_count} files from '{archive_path.name}' into '{out_dir}'."
             )
-            journal.close(success=True)
             return 0
 
         # Single-file ZIP / ZIP64 reverse extraction

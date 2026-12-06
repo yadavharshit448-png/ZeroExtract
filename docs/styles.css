@@ -475,6 +475,11 @@ code {
 }
 
 /* Mobile Drawer */
+.nav-menu-btn[aria-expanded="false"] .nav-menu-close-icon,
+.nav-menu-btn[aria-expanded="true"] .nav-menu-open-icon {
+  display: none;
+}
+
 .mobile-drawer {
   position: fixed;
   inset: var(--nav-h) 0 0 0;
@@ -2365,7 +2370,10 @@ code {
   color: #7dd3fc;
   padding: 0;
   font-size: 12.5px;
-  overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: nowrap;
 }
 
 .dl-cli-hint {
@@ -2655,6 +2663,12 @@ code {
   margin: 0;
 }
 
+.guide-drawer-nav {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+}
+
 .guide-drawer-code {
   margin: 0;
   padding: 16px;
@@ -2846,6 +2860,19 @@ code {
 
   .footer-wordmark {
     font-size: clamp(38px, 12.4vw, 60px);
+  }
+}
+
+@media (max-width: 420px) {
+  .dl-platform-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    border-radius: 20px;
+  }
+
+  .dl-tab {
+    min-height: 44px;
+    padding-inline: 4px;
   }
 }
 

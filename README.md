@@ -61,6 +61,7 @@ Want to unpack directly from File Explorer?
   - **Extract Here (No Extra Space)**
   - **Test archive (Dry-Run)**
 - Or drag and drop any archive file directly onto **`zeroextract.bat`**.
+- To remove the right-click menu, run **`uninstall_context_menu.bat`**.
 
 ## Quick Start on macOS
 
@@ -69,7 +70,7 @@ Want to unpack directly from File Explorer?
    [Apple silicon (.dmg)](https://github.com/yadavharshit448-png/ZeroExtract/releases/latest/download/ZeroExtract-macOS-arm64.dmg) · [Intel (.dmg)](https://github.com/yadavharshit448-png/ZeroExtract/releases/latest/download/ZeroExtract-macOS-x86_64.dmg)
 
 2. Open the `.dmg`, drag **ZeroExtract** to **Applications**, then open it from Finder. The app bundles Python and the desktop GUI.
-3. Open an archive in ZeroExtract and select **Check archive** before extracting. Use an APFS drive to reclaim space inside uncompressed RAR archive parts.
+3. Open an archive in ZeroExtract or choose **Open With → ZeroExtract** in Finder. Select **Check archive** before extracting. Use an APFS drive to reclaim space inside uncompressed RAR archive parts.
 
 The disk image is tested on macOS 15. The app uses ad-hoc signing and has no Apple notarization. If macOS blocks the first launch, verify that you got the app from the official GitHub release before deciding whether to approve it under **System Settings → Privacy & Security → Open Anyway**. [Apple’s guide to opening downloaded apps](https://support.apple.com/en-us/102445)
 
@@ -88,7 +89,27 @@ python -m zeroextract --gui
 For a command-line-only setup, install with `python -m pip install -e .` in the virtual environment. Try `python -m zeroextract ~/Downloads/GameArchive.zip --dry-run` to check an archive before extracting. Use an APFS drive to reclaim space inside RAR Store archive parts. Archives with filenames that differ only by letter case or equivalent Unicode spellings are rejected on macOS to prevent files from overwriting each other.
 
 </details>
-- To remove the right-click menu anytime, run **`uninstall_context_menu.bat`**.
+
+## Quick Start on Linux
+
+Install Python 3.9 or later, Git, and `pipx` with your package manager. Then run:
+
+```bash
+pipx ensurepath
+pipx install git+https://github.com/yadavharshit448-png/ZeroExtract.git
+```
+
+Open a new terminal if `zeroextract` is unavailable after installation. Check an archive with `zeroextract GameArchive.zip --dry-run`.
+
+If you prefer to install in a Python virtual environment, run:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install git+https://github.com/yadavharshit448-png/ZeroExtract.git
+```
+
+On Debian or Ubuntu, install `python3-venv` if the `venv` command is unavailable. Both install methods keep ZeroExtract in its own Python environment.
 
 ---
 

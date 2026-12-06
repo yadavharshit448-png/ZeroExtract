@@ -359,7 +359,7 @@ class TestResumeAndRecovery:
         cancel_ev = threading.Event()
         cancel_ev.set()
         buf = io.StringIO()
-        ui = TerminalUI(stream=buf, quiet=False)
+        ui = TerminalUI(stream=buf, error_stream=buf, quiet=False)
         code = extract_single_archive(
             archive_path_str=str(zp),
             output_dir_str=str(out_dir),
@@ -432,7 +432,7 @@ class TestResumeAndRecovery:
 
         # Normal resume MUST fail safely without mutating remaining archive or retiring journal
         buf = io.StringIO()
-        ui = TerminalUI(stream=buf, quiet=False)
+        ui = TerminalUI(stream=buf, error_stream=buf, quiet=False)
         code = extract_single_archive(
             archive_path_str=str(zp),
             output_dir_str=str(out_dir),
@@ -536,7 +536,7 @@ class TestResumeAndRecovery:
             no_verify=False,
             chunk_size=65536,
             min_headroom=0,
-            ui=TerminalUI(stream=buf, quiet=False),
+            ui=TerminalUI(stream=buf, error_stream=buf, quiet=False),
             recover=False,
         )
         assert code_no_rec == 1
@@ -657,7 +657,7 @@ class TestResumeAndRecovery:
             no_verify=False,
             chunk_size=65536,
             min_headroom=0,
-            ui=TerminalUI(stream=buf, quiet=False),
+            ui=TerminalUI(stream=buf, error_stream=buf, quiet=False),
         )
         assert code == 1
         assert zp.read_bytes() == orig_arch

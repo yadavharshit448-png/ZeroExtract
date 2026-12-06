@@ -1,11 +1,14 @@
-"""Extract a single external-decoder stream while retaining the source archive."""
+"""Extract external-decoder streams while retaining the source archive."""
 
 from __future__ import annotations
 
+from contextlib import ExitStack, contextmanager
 import inspect
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import tempfile
 from typing import Any, Callable, Iterable, Mapping
 import zlib
@@ -15,6 +18,21 @@ from zeroextract.safety.journal import durable_replace
 from zeroextract.safety.paths import collision_key
 
 
+def find_decoder_on_path(*names: str) -> str | None:
+    """Search PATH, then standard Homebrew locations for Finder launches."""
+    for name in names:
+        executable = shutil.which(name)
+        if executable:
+            return executable
+    if sys.platform == "darwin":
+        for directory in ("/opt/homebrew/bin", "/usr/local/bin"):
+            for name in names:
+                executable = shutil.which(name, path=directory)
+                if executable:
+                    return executable
+    return None
+
+
 def compute_file_crc32(path: Path) -> int:
     """Computes streaming CRC32 of an existing regular file."""
     crc = 0
@@ -22,6 +40,12 @@ def compute_file_crc32(path: Path) -> int:
         while blk := fh.read(1024 * 1024):
             crc = zlib.crc32(blk, crc)
     return crc & 0xFFFFFFFF
+
+
+def parse_decoder_crc32(value: str) -> int | None:
+    if len(value) == 8 and all(char in "0123456789abcdefABCDEF" for char in value):
+        return int(value, 16)
+    return None
 
 
 def validate_external_targets(
@@ -140,22 +164,14 @@ def check_verified_completed(
     return True
 
 
-def extract_to_file(
-    command,
+@contextmanager
+def _staged_output(
     target: Path,
-    size,
-    cancel,
     *,
     reclaim_staging_paths: Iterable[str | os.PathLike] | None = None,
-    on_staging: Optional[Callable[[Path], None]] = None,
-) -> int:
-    """Streams an external decoder into an atomic staging file and commits ``target``.
-
-    If ``target.name + '.unpack_part'`` already exists on disk, it is unlinked and
-    replaced only when its normalized path is present in ``reclaim_staging_paths``
-    (session-owned staging recovered from a valid journal). Unowned staging files
-    are never overwritten and raise an actionable ``FileExistsError``.
-    """
+    on_staging: Callable[[Path], None] | None = None,
+):
+    """Commit only after the caller has verified the staged payload."""
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists():
         raise FileExistsError(target)
@@ -172,26 +188,9 @@ def extract_to_file(
         stage.unlink()
     if on_staging is not None:
         on_staging(stage)
-    running_crc = 0
-    with stage.open("xb") as out, tempfile.TemporaryFile() as errors:
+    with stage.open("xb") as out:
         try:
-            with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=errors) as proc:
-                try:
-                    written = 0
-                    while data := proc.stdout.read1(1024 * 1024):
-                        if cancel and cancel.is_set():
-                            raise InterruptedError("Extraction cancelled")
-                        written += len(data)
-                        if written > size:
-                            raise ValueError(f"Decoder exceeded declared size of {target}")
-                        out.write(data)
-                        running_crc = zlib.crc32(data, running_crc)
-                except BaseException:
-                    proc.kill()
-                    raise
-                if proc.wait() or written != size:
-                    errors.seek(0)
-                    raise ValueError(f"Decoder failed for {target}: {errors.read(2048)!r}")
+            yield out
             out.flush()
             os.fsync(out.fileno())
         except BaseException:
@@ -200,7 +199,107 @@ def extract_to_file(
                 stage.unlink()
             raise
     durable_replace(stage, target)
+
+
+@contextmanager
+def _decoder_process(command):
+    with tempfile.TemporaryFile() as errors:
+        with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors) as proc:
+            try:
+                yield proc, errors
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
+
+def extract_to_file(
+    command,
+    target: Path,
+    size,
+    cancel,
+    *,
+    reclaim_staging_paths: Iterable[str | os.PathLike] | None = None,
+    on_staging: Callable[[Path], None] | None = None,
+) -> int:
+    """Decode and commit a single member without overwriting unowned staging."""
+    running_crc = 0
+    with _staged_output(target, reclaim_staging_paths=reclaim_staging_paths, on_staging=on_staging) as out:
+        with _decoder_process(command) as (proc, errors):
+            written = 0
+            while data := proc.stdout.read1(1024 * 1024):
+                if cancel and cancel.is_set():
+                    raise InterruptedError("Extraction cancelled")
+                written += len(data)
+                if written > size:
+                    raise ValueError(f"Decoder exceeded declared size of {target}")
+                out.write(data)
+                running_crc = zlib.crc32(data, running_crc)
+            if proc.wait() or written != size:
+                errors.seek(0)
+                raise ValueError(f"Decoder failed for {target}: {errors.read(2048)!r}")
     return running_crc & 0xFFFFFFFF
+
+
+class _BatchMismatch(Exception):
+    """The decoder's concatenated output did not match the listing."""
+
+
+class SolidDecoder:
+    """Decode a fresh solid archive in one pass, verifying each output before commit."""
+
+    def __init__(self, command: list[str] | None, file_count: int, cancel) -> None:
+        self.command = command
+        self.remaining = file_count
+        self.cancel = cancel
+        self._stack = ExitStack()
+        self._proc = None
+
+    def __enter__(self):
+        if self.command is not None:
+            self._proc, self._errors = self._stack.enter_context(_decoder_process(self.command))
+        return self
+
+    def __exit__(self, *exc_info):
+        return self._stack.__exit__(*exc_info)
+
+    def try_extract(
+        self, target: Path, size: int, expected_crc: int | None, *,
+        reclaim_staging_paths=None, on_staging=None,
+    ) -> int | None:
+        """Return the committed CRC, or let the caller use individual extraction."""
+        proc = self._proc
+        if proc is None:
+            return None
+        try:
+            with _staged_output(target, reclaim_staging_paths=reclaim_staging_paths, on_staging=on_staging) as out:
+                crc = 0
+                remaining = size
+                while remaining:
+                    if self.cancel is not None and self.cancel.is_set():
+                        raise InterruptedError("Extraction cancelled")
+                    data = proc.stdout.read1(min(remaining, 1024 * 1024))
+                    if not data:
+                        raise _BatchMismatch
+                    remaining -= len(data)
+                    out.write(data)
+                    crc = zlib.crc32(data, crc)
+                if self.cancel is not None and self.cancel.is_set():
+                    raise InterruptedError("Extraction cancelled")
+                if crc != expected_crc:
+                    raise _BatchMismatch
+                if self.remaining == 1:
+                    if proc.stdout.read1(1):
+                        raise _BatchMismatch
+                    if proc.wait():
+                        self._errors.seek(0)
+                        raise ValueError(f"Decoder failed for {target}: {self._errors.read(2048)!r}")
+        except _BatchMismatch:
+            # Keep earlier verified commits. Retry this and later members individually.
+            self._stack.close()
+            self._proc = None
+            return None
+        self.remaining -= 1
+        return crc
 
 
 def invoke_extract_to_file(
@@ -211,7 +310,7 @@ def invoke_extract_to_file(
     cancel: Any,
     *,
     reclaim_staging_paths: Iterable[str | os.PathLike] | None = None,
-    on_staging: Optional[Callable[[Path], None]] = None,
+    on_staging: Callable[[Path], None] | None = None,
 ) -> int:
     """Invokes ``extract_fn`` while remaining compatible with 4-arg test doubles."""
     sig_target = getattr(extract_fn, "side_effect", None)

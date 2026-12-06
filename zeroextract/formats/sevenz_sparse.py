@@ -12,10 +12,13 @@ import threading
 from typing import Any, Callable, Dict, Iterable, List, Mapping, NamedTuple, Optional
 
 from zeroextract.formats.external import (
+    SolidDecoder,
     check_verified_completed,
     compute_file_crc32,
     extract_to_file,
+    find_decoder_on_path,
     invoke_extract_to_file,
+    parse_decoder_crc32,
     validate_external_targets,
 )
 from zeroextract.formats.rar_store import target_for
@@ -36,6 +39,7 @@ class SevenZFileEntry(NamedTuple):
     is_dir: bool
     encrypted: bool = False
     block_index: int = -1
+    crc32: int | None = None
 
 
 def is_7z_file(path: str | os.PathLike) -> bool:
@@ -71,20 +75,17 @@ def _parse_int(value: str, default: int = 0) -> int:
 def parse_7z_slt_output(output: str) -> List[SevenZFileEntry]:
     """Parses `7z l -slt` technical listing stdout into SevenZFileEntry objects."""
     entries: List[SevenZFileEntry] = []
+    output = output.replace("\r\n", "\n")
     # Technical listing separates archive header and each member by blank lines after '----------'
     marker_idx = output.find("----------")
     body = output[marker_idx + len("----------"):] if marker_idx != -1 else output
 
-    stanzas = [s.strip() for s in body.strip().split("\n\n") if s.strip()]
-    if not stanzas and body.strip():
-        stanzas = [s.strip() for s in body.strip().split("\r\n\r\n") if s.strip()]
-
-    for stanza in stanzas:
+    for stanza in body.split("\n\n"):
         fields: Dict[str, str] = {}
         for line in stanza.splitlines():
             if " = " in line:
                 k, v = line.split(" = ", 1)
-                fields[k.strip()] = v.strip()
+                fields[k.strip()] = v if k == "Path" else v.strip()
 
         raw_path = fields.get("Path")
         if not raw_path:
@@ -102,6 +103,7 @@ def parse_7z_slt_output(output: str) -> List[SevenZFileEntry]:
         offset = _parse_int(fields.get("Offset", "0"))
         block_index = _parse_int(fields.get("Block", "-1"), default=-1)
         encrypted = fields.get("Encrypted", "-") == "+"
+        crc32 = 0 if size == 0 else parse_decoder_crc32(fields.get("CRC", ""))
 
         entries.append(
             SevenZFileEntry(
@@ -112,6 +114,7 @@ def parse_7z_slt_output(output: str) -> List[SevenZFileEntry]:
                 is_dir=is_dir,
                 encrypted=encrypted,
                 block_index=block_index,
+                crc32=crc32,
             )
         )
 
@@ -139,7 +142,7 @@ class SevenZSparseExtractor:
             if os.path.isfile(p):
                 return p
 
-        which = shutil.which("7z") or shutil.which("7zz") or shutil.which("7za")
+        which = find_decoder_on_path("7z", "7zz", "7za")
         if which:
             return which
 
@@ -159,8 +162,8 @@ class SevenZSparseExtractor:
     def get_entries(self, password: Optional[str] = None) -> List[SevenZFileEntry]:
         """Lists all entries in the 7z archive via `7z l -slt`."""
         pwd_arg = f"-p{password}" if password is not None else "-p"
-        cmd = [self.sevenz_bin, "l", "-slt", pwd_arg, str(self.archive_path)]
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+        cmd = [self.sevenz_bin, "l", "-slt", "-sccUTF-8", pwd_arg, "--", str(self.archive_path)]
+        res = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace")
         if res.returncode != 0:
             err = (res.stderr or res.stdout).strip()
             if "Wrong password" in err or "encrypted" in err.lower():
@@ -232,39 +235,44 @@ class SevenZSparseExtractor:
             raise OSError(28, f"External 7z decoding needs {remaining_unpacked} output bytes")
 
         pwd_arg = f"-p{password}" if password is not None else "-p"
+        blocks = [entry.block_index for entry in file_entries if entry.block_index >= 0 and entry.size > 0]
+        command = None
+        if (not completed_members and not reclaim_staging and len(blocks) > len(set(blocks))
+                and all(entry.crc32 is not None for entry in file_entries)):
+            command = [self.sevenz_bin, "x", "-so", "-bso0", "-bsp0", pwd_arg, "--", str(self.archive_path)]
         done = 0
-        for entry in entries:
-            if cancel_event is not None and cancel_event.is_set():
-                raise InterruptedError("Extraction cancelled by user.")
-            dest = target_for(out_dir, entry.name)
-            if entry.is_dir:
-                dest.mkdir(parents=True, exist_ok=True)
-                continue
-            if entry.name in verified_skip:
+        with SolidDecoder(command, len(file_entries), cancel_event) as batch:
+            for entry in entries:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise InterruptedError("Extraction cancelled by user.")
+                dest = target_for(out_dir, entry.name)
+                if entry.is_dir:
+                    dest.mkdir(parents=True, exist_ok=True)
+                    continue
                 done += entry.size
+                if entry.name in verified_skip:
+                    if progress_cb:
+                        progress_cb(entry.name, done, total_unpacked, total_packed)
+                    continue
+                crc_val = batch.try_extract(
+                    dest, entry.size, entry.crc32,
+                    reclaim_staging_paths=reclaim_staging, on_staging=on_member_staging,
+                )
+                if crc_val is None:
+                    cmd = [self.sevenz_bin, "x", "-so", "-spd", pwd_arg, "--",
+                           str(self.archive_path), entry.name]
+                    crc_val = invoke_extract_to_file(
+                        extract_to_file, cmd, dest, entry.size, cancel_event,
+                        reclaim_staging_paths=reclaim_staging, on_staging=on_member_staging,
+                    )
+                if crc_val is None and dest.exists():
+                    crc_val = compute_file_crc32(dest)
+                if on_member_committed:
+                    on_member_committed(entry.name, entry.size, int(crc_val or 0))
                 if progress_cb:
                     progress_cb(entry.name, done, total_unpacked, total_packed)
-                continue
-            cmd = [self.sevenz_bin, "x", "-so", "-spd", pwd_arg, "--",
-                   str(self.archive_path), entry.name]
-            crc_val = invoke_extract_to_file(
-                extract_to_file,
-                cmd,
-                dest,
-                entry.size,
-                cancel_event,
-                reclaim_staging_paths=reclaim_staging,
-                on_staging=on_member_staging,
-            )
-            if crc_val is None and dest.exists():
-                crc_val = compute_file_crc32(dest)
-            done += entry.size
-            if progress_cb:
-                progress_cb(entry.name, done, total_unpacked, total_packed)
-            if on_member_committed:
-                on_member_committed(entry.name, entry.size, int(crc_val or 0))
-            if on_member_extracted:
-                on_member_extracted(entry.name)
+                if on_member_extracted:
+                    on_member_extracted(entry.name)
         return len(file_entries)
 
 

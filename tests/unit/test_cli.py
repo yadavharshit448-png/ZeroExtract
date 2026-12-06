@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stderr
 import io
 from pathlib import Path
 import tempfile
@@ -60,10 +61,12 @@ class TestTerminalUI(unittest.TestCase):
         self.assertIn("--:--", ui.format_eta(-5.0))
 
     def test_render_error(self) -> None:
-        buf = io.StringIO()
-        ui = TerminalUI(stream=buf)
-        ui.render_error("Critical error message")
-        self.assertIn("Critical error message", buf.getvalue())
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            TerminalUI(stream=stdout, quiet=True).render_error("Critical error message")
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertIn("Critical error message", stderr.getvalue())
 
 
 class TestCLIMain(unittest.TestCase):
