@@ -10,10 +10,13 @@ from typing import Sequence
 from zeroextract.cli.main import main
 
 
-def _is_explorer_gui_binary() -> bool:
-    """Returns True when launched via the windowless zeroextract-explorer binary."""
-    if Path(sys.executable).stem.lower() == "zeroextract-explorer":
+def _is_desktop_binary() -> bool:
+    """Open the GUI when launched from a desktop bundle without arguments."""
+    executable = Path(sys.executable)
+    if executable.stem.lower() == "zeroextract-explorer":
         return True
+    if sys.platform == "darwin" and getattr(sys, "frozen", False):
+        return executable.parent.name == "MacOS"
     return sys.stdout is None and sys.stderr is None
 
 
@@ -30,7 +33,7 @@ def dispatch(argv: Sequence[str] | None = None) -> int:
     """Dispatches CLI or Windows Explorer invocations cleanly."""
     args = list(sys.argv[1:] if argv is None else argv)
     if not args:
-        if _is_explorer_gui_binary():
+        if _is_desktop_binary():
             return main(["--gui"])
         return main([])
 
