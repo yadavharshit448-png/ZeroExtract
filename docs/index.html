@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=20261206-2">
+  <link rel="stylesheet" href="./styles.css?v=20261206-3">
   <script src="./app.js?v=20261206" defer></script>
 </head>
 <body>
@@ -836,12 +836,13 @@
                 </div>
               </div>
 
-              <div id="download-macos" class="dl-panel" data-dl-panel="macos" role="tabpanel" aria-labelledby="download-tab-macos" hidden>
+              <div id="download-macos" class="dl-panel" data-dl-panel="macos" role="tabpanel" aria-labelledby="download-tab-macos" aria-describedby="macos-preview-notice" hidden>
+                <p id="macos-preview-notice" class="dl-cli-hint dl-preview-note"><strong>Early macOS preview.</strong> We’ve tested it on macOS 15, and you may run into issues on your Mac. macOS may block the first launch because the app hasn’t been notarized by Apple.</p>
                 <div class="warp-actions">
                   <a class="btn btn-light btn-lg" data-release-download="ZeroExtract-macOS-arm64.dmg" href="https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.3.2/ZeroExtract-macOS-arm64.dmg">Apple silicon</a>
                   <a class="btn btn-inv-ghost btn-lg" data-release-download="ZeroExtract-macOS-x86_64.dmg" href="https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.3.2/ZeroExtract-macOS-x86_64.dmg">Intel Mac</a>
                 </div>
-                <p class="dl-cli-hint">Open the disk image and drag ZeroExtract into Applications. Tested on macOS 15. <a href="https://github.com/yadavharshit448-png/ZeroExtract#quick-start-on-macos">macOS setup guide</a></p>
+                <p class="dl-cli-hint">Open the disk image and drag ZeroExtract into Applications. <a href="https://github.com/yadavharshit448-png/ZeroExtract#quick-start-on-macos">macOS setup guide</a></p>
               </div>
 
               <div id="download-linux" class="dl-panel" data-dl-panel="linux" role="tabpanel" aria-labelledby="download-tab-linux" hidden>

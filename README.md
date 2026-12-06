@@ -65,6 +65,9 @@ Want to unpack directly from File Explorer?
 
 ## Quick Start on macOS
 
+> [!WARNING]
+> **macOS support is in early preview.** We’ve tested it on macOS 15, and you may run into issues on your Mac. macOS may block the first launch because the app hasn’t been notarized by Apple.
+
 1. Download the disk image for your Mac. Check **Apple menu → About This Mac** if you are unsure whether it has an Apple chip or an Intel processor.
 
    [Apple silicon (.dmg)](https://github.com/yadavharshit448-png/ZeroExtract/releases/latest/download/ZeroExtract-macOS-arm64.dmg) · [Intel (.dmg)](https://github.com/yadavharshit448-png/ZeroExtract/releases/latest/download/ZeroExtract-macOS-x86_64.dmg)
@@ -72,7 +75,7 @@ Want to unpack directly from File Explorer?
 2. Open the `.dmg`, drag **ZeroExtract** to **Applications**, then open it from Finder. The app bundles Python and the desktop GUI.
 3. Open an archive in ZeroExtract or choose **Open With → ZeroExtract** in Finder. Select **Check archive** before extracting. Use an APFS drive to reclaim space inside uncompressed RAR archive parts.
 
-The disk image is tested on macOS 15. The app uses ad-hoc signing and has no Apple notarization. If macOS blocks the first launch, verify that you got the app from the official GitHub release before deciding whether to approve it under **System Settings → Privacy & Security → Open Anyway**. [Apple’s guide to opening downloaded apps](https://support.apple.com/en-us/102445)
+If macOS blocks the first launch, verify that you got the app from the official GitHub release before deciding whether to approve it under **System Settings → Privacy & Security → Open Anyway**. [Apple’s guide to opening downloaded apps](https://support.apple.com/en-us/102445)
 
 <details>
 <summary>Install with Python instead</summary>

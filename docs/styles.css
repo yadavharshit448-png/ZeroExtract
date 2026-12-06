@@ -2391,6 +2391,14 @@ code {
   color: var(--inv-ink);
 }
 
+.dl-preview-note {
+  margin-bottom: 12px;
+}
+
+.dl-preview-note strong {
+  color: var(--inv-ink);
+}
+
 .trust-strip {
   display: flex;
   flex-direction: column;
