@@ -3,7 +3,8 @@ include run_zeroextract.py zeroextract.spec zeroextract.ico
 recursive-include zeroextract *.py
 recursive-include scripts *.py
 include scripts/macos/ZeroExtract.spec scripts/macos/package.sh
-recursive-include docs *.html *.css *.js *.svg
+recursive-include docs *.html *.css *.js *.svg *.webp *.woff2
+include docs/assets/space-grotesk-OFL.txt
 recursive-include tests *.py
 prune Promo Raw
 prune demo
