@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import queue
 import re
+import site
 import subprocess
 import sys
 import threading
@@ -376,14 +377,17 @@ def _friendly_error_message(raw_error: str) -> str:
     """Converts technical extraction errors into plain-English guidance."""
     lower = raw_error.lower()
     for missing, package, winget, brew, apt in (
-        ("no rar extraction tool found", "UnRAR", "RARLab.WinRAR", "unrar", "unrar"),
+        ("no rar extraction tool found", "UnRAR", "RARLab.WinRAR", None, "unrar"),
         ("no 7-zip extraction tool found", "7-Zip", "7zip.7zip", "sevenzip", "7zip"),
     ):
         if missing in lower:
             if sys.platform == "win32":
                 command = f"winget install --exact --id {winget}"
             elif sys.platform == "darwin":
-                command = f"brew install {brew}"
+                command = (
+                    f"brew install {brew}" if brew else
+                    "Get the macOS download from https://www.rarlab.com/download.htm and put unrar in /usr/local/bin."
+                )
             elif sys.platform.startswith("linux"):
                 command = f"sudo apt install {apt} (Debian or Ubuntu)"
             else:
@@ -792,7 +796,10 @@ def _resolve_icon_path() -> Path | None:
         Path(meipass) / "zeroextract.ico" if meipass else None,
         Path(__file__).resolve().parent.parent.parent / "zeroextract.ico",
         Path(sys.executable).resolve().parent / "zeroextract.ico",
+        Path(sys.prefix) / "share" / "zeroextract" / "zeroextract.ico",
     ]
+    if site.USER_BASE:
+        candidates.append(Path(site.USER_BASE) / "share" / "zeroextract" / "zeroextract.ico")
     for p in candidates:
         if p is not None and p.exists():
             return p

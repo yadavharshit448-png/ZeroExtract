@@ -229,7 +229,10 @@ class RarSparseExtractor:
     def _list_entries_via_unrar_lt(self, password: Optional[str] = None) -> List[RarFileEntry]:
         """Lists entries with sizes and types via `unrar lt` across all volumes."""
         pwd_flag = f"-p{password}" if password is not None else "-p-"
-        cmd = [self.unrar_bin, "lt", "-scf", pwd_flag, "--", str(self.archive_path)]
+        cmd = [self.unrar_bin, "lt", "-scf", pwd_flag]
+        if self.is_multi_volume:
+            cmd.append("-v")
+        cmd.extend(["--", str(self.archive_path)])
         try:
             out = subprocess.check_output(
                 cmd, encoding="utf-8", errors="replace", stderr=subprocess.DEVNULL
@@ -243,26 +246,39 @@ class RarSparseExtractor:
         current_size = -1
         current_packed = 0
         current_crc = None
+        current_ratio = ""
         solid = False
+        pending: RarFileEntry | None = None
 
         def _flush() -> None:
+            nonlocal pending
             if current_name is None:
                 return
             clean = self._sanitize_entry_name(current_name)
             if clean is None:
                 return
             is_dir = current_type.lower() == "directory"
-            entries.append(
-                RarFileEntry(
-                    name=clean,
-                    payload_offset=0,
-                    packed_size=current_packed,
-                    unpacked_size=0 if is_dir else current_size,
-                    is_dir=is_dir,
-                    crc32=current_crc,
-                    solid=solid,
-                )
+            entry = RarFileEntry(
+                name=clean,
+                payload_offset=0,
+                packed_size=current_packed,
+                unpacked_size=0 if is_dir else current_size,
+                is_dir=is_dir,
+                crc32=current_crc,
+                solid=solid,
             )
+            if current_ratio.startswith("<"):
+                if pending is None or (pending.name, pending.unpacked_size) != (entry.name, entry.unpacked_size):
+                    raise CorruptionError(f"Incomplete split RAR member: {entry.name}")
+                entry = entry._replace(packed_size=pending.packed_size + entry.packed_size)
+            elif pending is not None:
+                raise CorruptionError(f"Incomplete split RAR member: {pending.name}")
+
+            if current_ratio.endswith(">"):
+                pending = entry
+            else:
+                pending = None
+                entries.append(entry)
 
         for raw_line in out.splitlines():
             if not raw_line.strip():
@@ -272,6 +288,7 @@ class RarSparseExtractor:
                 current_size = -1
                 current_packed = 0
                 current_crc = None
+                current_ratio = ""
                 continue
             if ":" not in raw_line:
                 continue
@@ -287,6 +304,7 @@ class RarSparseExtractor:
                 current_size = -1
                 current_packed = 0
                 current_crc = None
+                current_ratio = ""
             elif key == "type":
                 current_type = val
             elif key == "size":
@@ -301,8 +319,12 @@ class RarSparseExtractor:
                     current_packed = 0
             elif key == "crc32":
                 current_crc = parse_decoder_crc32(val)
+            elif key == "ratio":
+                current_ratio = val
 
         _flush()
+        if pending is not None:
+            raise CorruptionError(f"Incomplete split RAR member: {pending.name}")
         return entries
 
     def _list_entries_via_unrar(self, password: Optional[str] = None) -> List[RarFileEntry]:

@@ -58,7 +58,8 @@ def test_update_version_files_and_exe_metadata(tmp_path: Path) -> None:
     assert "zeroextract v99.0.1" in html
     assert "ZeroExtract v99.0.1" in html
     assert "<code>zeroextract.exe</code> · v99.0.1" in html
-    assert "https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v99.0.1/zeroextract.exe" in html
+    for asset in ("zeroextract.exe", "zeroextract-explorer.exe", "ZeroExtract-macOS-arm64.dmg", "ZeroExtract-macOS-x86_64.dmg"):
+        assert f"https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v99.0.1/{asset}" in html
 
     fake_exe = root / "zeroextract.exe"
     payload = b"MZ" + (b"\x00" * (2 * 1024 * 1024 + 123))

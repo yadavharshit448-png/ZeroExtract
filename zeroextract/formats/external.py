@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from typing import Any, Callable, Iterable, Mapping
 import zlib
 
@@ -202,12 +203,27 @@ def _staged_output(
 
 
 @contextmanager
-def _decoder_process(command):
+def _decoder_process(command, cancel=None):
     with tempfile.TemporaryFile() as errors:
         with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors) as proc:
+            settled = threading.Event()
+
+            def stop_on_cancel() -> None:
+                while not settled.wait(0.1):
+                    if cancel.is_set():
+                        proc.kill()
+                        return
+
+            watcher = None
+            if cancel is not None:
+                watcher = threading.Thread(target=stop_on_cancel, daemon=True)
+                watcher.start()
             try:
                 yield proc, errors
             finally:
+                settled.set()
+                if watcher is not None:
+                    watcher.join()
                 if proc.poll() is None:
                     proc.kill()
 
@@ -224,7 +240,7 @@ def extract_to_file(
     """Decode and commit a single member without overwriting unowned staging."""
     running_crc = 0
     with _staged_output(target, reclaim_staging_paths=reclaim_staging_paths, on_staging=on_staging) as out:
-        with _decoder_process(command) as (proc, errors):
+        with _decoder_process(command, cancel) as (proc, errors):
             written = 0
             while data := proc.stdout.read1(1024 * 1024):
                 if cancel and cancel.is_set():
@@ -234,7 +250,10 @@ def extract_to_file(
                     raise ValueError(f"Decoder exceeded declared size of {target}")
                 out.write(data)
                 running_crc = zlib.crc32(data, running_crc)
-            if proc.wait() or written != size:
+            returncode = proc.wait()
+            if cancel and cancel.is_set():
+                raise InterruptedError("Extraction cancelled")
+            if returncode or written != size:
                 errors.seek(0)
                 raise ValueError(f"Decoder failed for {target}: {errors.read(2048)!r}")
     return running_crc & 0xFFFFFFFF
@@ -256,11 +275,22 @@ class SolidDecoder:
 
     def __enter__(self):
         if self.command is not None:
-            self._proc, self._errors = self._stack.enter_context(_decoder_process(self.command))
+            self._proc, self._errors = self._stack.enter_context(_decoder_process(self.command, self.cancel))
         return self
 
     def __exit__(self, *exc_info):
         return self._stack.__exit__(*exc_info)
+
+    def _check_cancelled(self) -> None:
+        if self.cancel is not None and self.cancel.is_set():
+            raise InterruptedError("Extraction cancelled")
+
+    def _check_decoder_exit(self, target: Path) -> None:
+        returncode = self._proc.wait()
+        self._check_cancelled()
+        if returncode:
+            self._errors.seek(0)
+            raise ValueError(f"Decoder failed for {target}: {self._errors.read(2048)!r}")
 
     def try_extract(
         self, target: Path, size: int, expected_crc: int | None, *,
@@ -275,24 +305,21 @@ class SolidDecoder:
                 crc = 0
                 remaining = size
                 while remaining:
-                    if self.cancel is not None and self.cancel.is_set():
-                        raise InterruptedError("Extraction cancelled")
+                    self._check_cancelled()
                     data = proc.stdout.read1(min(remaining, 1024 * 1024))
                     if not data:
+                        self._check_decoder_exit(target)
                         raise _BatchMismatch
                     remaining -= len(data)
                     out.write(data)
                     crc = zlib.crc32(data, crc)
-                if self.cancel is not None and self.cancel.is_set():
-                    raise InterruptedError("Extraction cancelled")
+                self._check_cancelled()
                 if crc != expected_crc:
                     raise _BatchMismatch
                 if self.remaining == 1:
                     if proc.stdout.read1(1):
                         raise _BatchMismatch
-                    if proc.wait():
-                        self._errors.seek(0)
-                        raise ValueError(f"Decoder failed for {target}: {self._errors.read(2048)!r}")
+                    self._check_decoder_exit(target)
         except _BatchMismatch:
             # Keep earlier verified commits. Retry this and later members individually.
             self._stack.close()

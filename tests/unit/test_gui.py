@@ -114,6 +114,8 @@ def test_pyside6_window_hero_workspace_theme_and_extraction_smoke(
         assert win.stack.currentIndex() == 0
         assert win.theme_preference == "system"
         assert win.log_drawer.isVisible() is False
+        mark = win.findChild(gui_mod.QLabel, "AppMark")
+        assert mark is not None and not mark.pixmap().isNull()
 
         # 2. Drop a temporary ZIP into the window without requesting a file move.
         mime = gui_mod.QtCore.QMimeData()

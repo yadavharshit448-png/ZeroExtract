@@ -98,6 +98,41 @@ class TestRarMultiVolume(unittest.TestCase):
 
         self.assertEqual([e.name for e in entries], ["setup.exe", "data.bin"])
 
+    def test_unrar_listing_combines_split_pieces_and_keeps_later_members(self) -> None:
+        ext = RarSparseExtractor(self.volumes[0], volumes=self.volumes)
+        ext._unrar_bin = "unrar"
+        listing = """Details: RAR 5, solid, volume 1
+
+        Name: split.bin
+        Type: File
+        Size: 12
+ Packed size: 2
+       Ratio: -->
+  Pack-CRC32: 12345678
+
+Details: RAR 5, solid, volume 2
+
+        Name: split.bin
+        Type: File
+        Size: 12
+ Packed size: 4
+       Ratio: <--
+       CRC32: 00000000
+
+        Name: another.bin
+        Type: File
+        Size: 3
+ Packed size: 1
+       Ratio: 33%
+       CRC32: 87654321
+"""
+        with patch("zeroextract.formats.rar_sparse.subprocess.check_output", return_value=listing) as call:
+            first, second = ext.get_entries()
+        self.assertIn("-v", call.call_args.args[0])
+        self.assertEqual((first.name, first.packed_size, first.unpacked_size, first.crc32), ("split.bin", 6, 12, 0))
+        self.assertEqual((second.name, second.crc32), ("another.bin", 0x87654321))
+        self.assertTrue(first.solid and second.solid)
+
     def test_external_decoder_retains_all_volumes(self) -> None:
         with patch.object(RarSparseExtractor, "_find_unrar", return_value="unrar"):
             ext = RarSparseExtractor(self.volumes[0], volumes=self.volumes)

@@ -45,6 +45,14 @@ def main(app: Path, expected_version: str, expected_arch: str) -> None:
     assert metadata["CFBundleShortVersionString"] == expected_version
     assert metadata["CFBundleVersion"] == expected_version
     assert (contents / "Resources" / metadata["CFBundleIconFile"]).is_file()
+    document_types = metadata["CFBundleDocumentTypes"]
+    assert all(document_type["LSHandlerRank"] == "Alternate" for document_type in document_types)
+    assert {"public.zip-archive", "com.rarlab.rar-archive", "org.7-zip.7-zip-archive"} <= {
+        uti for document_type in document_types for uti in document_type.get("LSItemContentTypes", ())
+    }
+    assert {"001", "002", "z01", "z02", "r00", "r01"} <= {
+        extension for document_type in document_types for extension in document_type.get("CFBundleTypeExtensions", ())
+    }
     binary = contents / "MacOS" / metadata["CFBundleExecutable"]
     arch = subprocess.check_output(["lipo", "-archs", binary], text=True).strip()
     assert arch == expected_arch, f"Expected {expected_arch}, got {arch}"

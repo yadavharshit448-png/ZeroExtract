@@ -627,6 +627,22 @@ class TestRarSupport:
         entry, = extractor.get_entries(password="test-password")
         assert (entry.name, entry.unpacked_size, entry.packed_size) == ("payload.txt", 12, 16)
 
+    @pytest.mark.parametrize("tool,prefix", [("unrar", "/opt/homebrew/bin"), ("7zz", "/usr/local/bin")])
+    def test_finder_decoder_lookup_with_restricted_path(self, tool, prefix, monkeypatch) -> None:
+        from types import SimpleNamespace
+
+        from zeroextract.formats import external
+
+        monkeypatch.setattr(external, "sys", SimpleNamespace(platform="darwin"))
+
+        def which(name, *, path=None):
+            if (name, path) == (tool, prefix):
+                return f"{prefix}/{tool}"
+            return None
+
+        monkeypatch.setattr(external.shutil, "which", which)
+        assert external.find_decoder_on_path(tool) == f"{prefix}/{tool}"
+
     def test_is_rar_file_detection(self, tmp_path: Path) -> None:
         from zeroextract.formats.rar_sparse import is_rar_file
 
@@ -702,12 +718,11 @@ class TestDirectZipContractAndExternalRecovery:
         sz_dummy.write_bytes(b"7z\xbc\xaf\x27\x1c\x00\x04" + b"\x00" * 32)
 
         monkeypatch.setattr("zeroextract.formats.rar_sparse.os.path.isfile", lambda _p: False)
-        monkeypatch.setattr("zeroextract.formats.rar_sparse.shutil.which", lambda _n: None)
+        monkeypatch.setattr("zeroextract.formats.external.shutil.which", lambda _n, **_kwargs: None)
         with pytest.raises(RuntimeError, match="WinRAR / UnRAR"):
             RarSparseExtractor(rar_dummy)._find_unrar()
 
         monkeypatch.setattr("zeroextract.formats.sevenz_sparse.os.path.isfile", lambda _p: False)
-        monkeypatch.setattr("zeroextract.formats.sevenz_sparse.shutil.which", lambda _n: None)
         with pytest.raises(RuntimeError, match="7-Zip"):
             SevenZSparseExtractor(sz_dummy)._find_7z()
 

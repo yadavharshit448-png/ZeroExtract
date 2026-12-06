@@ -49,3 +49,6 @@ zeroextract = "zeroextract.cli.main:main"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["zeroextract*"]
+
+[tool.setuptools.data-files]
+"share/zeroextract" = ["zeroextract.ico"]

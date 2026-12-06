@@ -2320,6 +2320,10 @@ code {
   align-items: center;
 }
 
+.warp-main {
+  min-width: 0;
+}
+
 .dl-platform-tabs {
   display: inline-flex;
   flex-wrap: wrap;
@@ -2743,6 +2747,10 @@ code {
 
   .ssd-stage {
     padding: 18px;
+  }
+
+  .dl-cli-code {
+    flex-basis: 100%;
   }
 
   .ssd-bar-shell {
