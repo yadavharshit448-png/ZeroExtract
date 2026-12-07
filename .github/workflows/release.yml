@@ -195,13 +195,17 @@ jobs:
           python -m PyInstaller --clean --noconfirm zeroextract-cli.spec
           python tests/smoke_executable.py dist/zeroextract.exe
           python tests/smoke_windows_cli.py dist/zeroextract-cli.exe "$env:RELEASE_VERSION"
+          python scripts/windows/package_portable.py dist dist/ZeroExtract-Windows-portable.zip
           python scripts/release.py "$env:RELEASE_VERSION" --verify-metadata --exe dist/zeroextract.exe
 
       - name: Upload Windows Artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: zeroextract-windows-x64
-          path: dist/*.exe
+          path: |
+            dist/*.exe
+            dist/ZeroExtract-Windows-portable.zip
+          if-no-files-found: error
 
   build-macos:
     name: Build macOS Desktop App (${{ matrix.arch }})
