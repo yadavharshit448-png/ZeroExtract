@@ -144,3 +144,71 @@ def test_resume_after_interrupted_batch(tmp_path, monkeypatch):
     assert archive.stat().st_size == 0
     assert all((out / f"{i}.txt").read_bytes() == bytes([i]) * 100 for i in range(4))
     resumed.close(success=True)
+
+
+def test_resume_after_checkpoint_before_truncation(tmp_path, monkeypatch):
+    archive, extractor, entries, journal, journal_path = setup_batch(tmp_path)
+    out = tmp_path / "out"
+    original = archive.read_bytes()
+    monkeypatch.setattr(extractor.truncator, "truncate_tail", lambda *_: (_ for _ in ()).throw(OSError("truncate failed")))
+    with pytest.raises(OSError):
+        extractor.extract_all(out, journal_path=journal_path,
+                              on_batch_start=journal.begin_zip_batch,
+                              on_batch_committed=journal.commit_zip_batch)
+    assert archive.read_bytes() == original
+    state = TransactionJournal.validate_existing_file(journal_path)
+    assert state["pending_zip_batch"] == []
+    assert len(state["completed_members"]) == len(entries)
+    journal.close()
+    resumed = TransactionJournal(archive, journal_path)
+    resumed.load_or_create()
+    ZipReverseExtractor(archive, entries=entries).extract_all(
+        out, journal_path=journal_path, completed_members=resumed.completed_members,
+        on_batch_start=resumed.begin_zip_batch, on_batch_committed=resumed.commit_zip_batch,
+    )
+    assert archive.stat().st_size == 0
+    assert all((out / f"{i}.txt").read_bytes() == bytes([i]) * 100 for i in range(4))
+    resumed.close(success=True)
+
+
+def test_hard_stop_during_stage_can_resume_without_deleting_it(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    archive = tmp_path / "input.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("large.bin", b"x" * (2 * 1024 * 1024))
+    original = archive.read_bytes()
+    output = tmp_path / "out"
+    journal_path = tmp_path / "journal.json"
+    script = '''
+import os, sys
+from zeroextract.formats.zip_reverse import ZipReverseExtractor
+from zeroextract.safety.journal import TransactionJournal
+archive, output, journal_path = sys.argv[1:]
+ex = ZipReverseExtractor(archive, chunk_size=65536)
+ex.scan_central_directory()
+journal = TransactionJournal(archive, journal_path)
+journal.load_or_create()
+ex.extract_all(output, journal_path=journal_path,
+    on_batch_start=journal.begin_zip_batch, on_batch_committed=journal.commit_zip_batch,
+    on_bytes_progress=lambda *_: os._exit(73))
+'''
+    proc = subprocess.run([sys.executable, "-c", script, str(archive), str(output), str(journal_path)])
+    assert proc.returncode == 73
+    assert archive.read_bytes() == original
+    leftovers = list(output.glob(".zeroextract-*.unpack_part"))
+    assert len(leftovers) == 1
+    original_stage = leftovers[0].read_bytes()
+    resumed = TransactionJournal(archive, journal_path)
+    state = resumed.load_or_create()
+    assert state["pending_zip_batch"]
+    resumed.resolve_zip_batch([])
+    ZipReverseExtractor(archive).extract_all(
+        output, journal_path=journal_path,
+        on_batch_start=resumed.begin_zip_batch, on_batch_committed=resumed.commit_zip_batch,
+    )
+    assert (output / "large.bin").read_bytes() == b"x" * (2 * 1024 * 1024)
+    assert leftovers[0].read_bytes() == original_stage
+    resumed.close(success=True)

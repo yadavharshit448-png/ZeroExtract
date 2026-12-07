@@ -11,6 +11,7 @@ from dataclasses import dataclass
 import io
 import logging
 import os
+import secrets
 from pathlib import Path
 import struct
 import sys
@@ -721,6 +722,7 @@ class ZipReverseExtractor:
         on_space_saved: Optional[Callable[[int], None]] = None,
         *,
         no_replace: bool = False,
+        unique_stage: bool = False,
     ) -> str:
         """Extracts a single entry, validates CRC32, and atomically stages the file."""
         out_root = Path(output_dir).resolve()
@@ -738,7 +740,7 @@ class ZipReverseExtractor:
         if entry.compression_method == 99 and is_encrypted:
             return self._extract_aes_entry(
                 entry, target, on_bytes_progress=on_bytes_progress,
-                cancel_event=cancel_event, no_replace=no_replace,
+                cancel_event=cancel_event, no_replace=no_replace, unique_stage=unique_stage,
             )
 
         if entry.compression_method not in (0, 8):
@@ -757,7 +759,12 @@ class ZipReverseExtractor:
         else:
             f = archive_file
 
-        temp_target = target.with_name(target.name + ".unpack_part")
+        if unique_stage and not no_replace:
+            raise ValueError("Unique ZIP stages require no-replace publication")
+        temp_target = target.with_name(
+            f".zeroextract-{secrets.token_hex(16)}.unpack_part" if unique_stage
+            else target.name + ".unpack_part"
+        )
         owns_stage = False
         try:
             f.seek(entry.local_header_offset)
@@ -906,6 +913,7 @@ class ZipReverseExtractor:
         cancel_event: Optional[threading.Event] = None,
         *,
         no_replace: bool = False,
+        unique_stage: bool = False,
     ) -> str:
         """Extracts an AES-encrypted ZIP entry via pyzipper if installed."""
         if self.archive_path is None:
@@ -919,7 +927,12 @@ class ZipReverseExtractor:
 
         assert self.password is not None
         target.parent.mkdir(parents=True, exist_ok=True)
-        temp_target = target.with_name(target.name + ".unpack_part")
+        if unique_stage and not no_replace:
+            raise ValueError("Unique ZIP stages require no-replace publication")
+        temp_target = target.with_name(
+            f".zeroextract-{secrets.token_hex(16)}.unpack_part" if unique_stage
+            else target.name + ".unpack_part"
+        )
         owns_stage = False
         try:
             with pyzipper.AESZipFile(self.archive_path, "r") as azf:
@@ -1074,7 +1087,7 @@ class ZipReverseExtractor:
                             dest_path = self.extract_entry(
                                 member, out_root, archive_file=arch_file, enable_sparse=False,
                                 on_bytes_progress=on_bytes_progress, cancel_event=cancel_event,
-                                on_space_saved=on_space_saved, no_replace=True,
+                                on_space_saved=on_space_saved, no_replace=True, unique_stage=True,
                             )
                             extracted_paths.append(dest_path)
                         on_batch_committed(batch)
