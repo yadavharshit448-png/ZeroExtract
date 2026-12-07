@@ -25,7 +25,8 @@ def _archive(data):
     streams = (b'\x06\x00\x01\x09' + _number(len(packed)) + b'\x00\x07\x0b\x01\x00'
                + b'\x01\x21\x21\x01' + prop + b'\x0c' + _number(len(data))
                + b'\x0a\x01' + struct.pack('<I', crc) + b'\x00\x00')
-    header = b'\x01\x04' + streams + b'\x05\x00\x00\x00'
+    name = b'\x00' + 'data.bin\x00'.encode('utf-16-le')
+    header = b'\x01\x04' + streams + b'\x05\x01\x11' + _number(len(name)) + name + b'\x00\x00'
     start = struct.pack('<QQI', len(packed), len(header), zlib.crc32(header))
     return b'7z\xbc\xaf\x27\x1c\x00\x04' + struct.pack('<I', zlib.crc32(start)) + start + packed + header
 
@@ -99,3 +100,42 @@ def test_encoded_header_with_lzma1(tmp_path):
         result = io.BytesIO()
         decode_stream(src, stream, result)
     assert result.getvalue() == b'hello world'
+
+
+def _rewrite_plain_header(blob, edit):
+    data = bytearray(blob)
+    off, size, _ = struct.unpack_from('<QQI', data, 12)
+    start = 32 + off
+    header = bytearray(data[start:start + size])
+    edit(header)
+    data[start:start + size] = header
+    struct.pack_into('<I', data, 28, zlib.crc32(header))
+    struct.pack_into('<I', data, 8, zlib.crc32(data[12:32]))
+    return data
+
+
+def test_maps_file_and_rejects_traversal(tmp_path):
+    from zeroextract.formats.sevenz_index import read_archive_index
+    archive = tmp_path / 'map.7z'
+    archive.write_bytes(_archive(b'example'))
+    [member] = read_archive_index(archive)
+    assert member.name == 'data.bin' and not member.is_dir and member.stream.size == 7
+    def traverse(header):
+        name = 'data.bin'.encode('utf-16-le')
+        pos = header.index(name)
+        header[pos:pos + len(name)] = '../x.bin'.encode('utf-16-le')
+    archive.write_bytes(_rewrite_plain_header(_archive(b'example'), traverse))
+    with pytest.raises((Unsupported7z, ValueError)):
+        read_archive_index(archive)
+
+
+def test_rejects_stream_overlapping_header(tmp_path):
+    archive = tmp_path / 'overlap.7z'
+    blob = bytearray(_archive(b'example'))
+    # Change PackPos from zero to the next-header offset; repair both CRCs.
+    offset = struct.unpack_from('<Q', blob, 12)[0]
+    assert offset < 128
+    blob = _rewrite_plain_header(blob, lambda header: header.__setitem__(3, offset))
+    archive.write_bytes(blob)
+    with pytest.raises(Unsupported7z, match='overlap'):
+        read_stream_index(archive)

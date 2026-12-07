@@ -26,6 +26,13 @@ class Stream:
     properties: bytes
 
 
+@dataclass(frozen=True)
+class Member:
+    name: str
+    stream: Stream | None
+    is_dir: bool
+
+
 class _Reader:
     def __init__(self, data):
         self.data = data
@@ -190,11 +197,11 @@ def decode_stream(source, stream, output, max_size=None):
         raise Unsupported7z('Stream size or CRC mismatch')
 
 
-def read_stream_index(path):
-    """Return verified independent stream metadata; no names or reclaim rights.
+def read_archive_index(path):
+    """Map files to independently decodable streams, without reclaim rights.
 
-    The caller must independently establish file-to-stream mapping, exclusions,
-    durability and crash recovery before any destructive operation.
+    Reclamation still requires output and filesystem validation, durable
+    checkpoints, concurrent modification protection and crash recovery.
     """
     path = Path(path)
     with path.open('rb') as f:
@@ -214,10 +221,15 @@ def read_stream_index(path):
             raise Unsupported7z('Invalid next header CRC')
         r = _Reader(header)
         marker = r.byte()
+        protected = [(32 + offset, 32 + offset + size)]
         if marker == 0x17:
             encoded = _streams(r, length)
             if len(encoded) != 1 or r.pos != len(header):
                 raise Unsupported7z('Unsupported encoded header')
+            header_range = (encoded[0].offset, encoded[0].offset + encoded[0].packed_size)
+            if header_range[0] < protected[0][1] and protected[0][0] < header_range[1]:
+                raise Unsupported7z('Encoded header overlaps next header')
+            protected.append(header_range)
             import io
             decoded = io.BytesIO()
             decode_stream(f, encoded[0], decoded, 16 * 1024 * 1024)
@@ -227,6 +239,87 @@ def read_stream_index(path):
             raise Unsupported7z('Missing header')
         r.expect(4)
         streams = _streams(r, length)
-        # This index is deliberately not a complete 7z parser and grants no
-        # permission to reclaim any bytes, including when a stream is valid.
-        return streams
+        r.expect(5)
+        count = r.number()
+        if count > 100000:
+            raise Unsupported7z('Too many files')
+        properties = {}
+        while True:
+            kind = r.byte()
+            if kind == 0:
+                break
+            size = r.number()
+            data = r.take(size)
+            if kind in properties and kind != 0x19:
+                raise Unsupported7z('Duplicate file property')
+            properties[kind] = data
+        r.expect(0)
+        if r.pos != len(r.data):
+            raise Unsupported7z('Trailing header data')
+        if any(k not in (0x0e, 0x0f, 0x11, 0x12, 0x13, 0x14, 0x15, 0x19) for k in properties):
+            raise Unsupported7z('Unsupported file metadata')
+        def bits(data, n):
+            if len(data) != (n + 7) // 8:
+                raise Unsupported7z('Invalid file bitset')
+            return [bool(data[i // 8] & (0x80 >> (i % 8))) for i in range(n)]
+        empty = bits(properties[0x0e], count) if 0x0e in properties else [False] * count
+        empty_count = sum(empty)
+        empty_file = bits(properties[0x0f], empty_count) if 0x0f in properties else [False] * empty_count
+        names_data = properties.get(0x11, b'')
+        if not names_data or names_data[0] != 0:
+            raise Unsupported7z('External or missing file names')
+        try:
+            names = names_data[1:].decode('utf-16-le').split('\x00')
+        except UnicodeError as exc:
+            raise Unsupported7z('Invalid file names') from exc
+        if not names or names.pop() != '' or len(names) != count:
+            raise Unsupported7z('Invalid file name count')
+        attrs = properties.get(0x15)
+        if attrs is not None:
+            ar = _Reader(attrs)
+            defined_flag = ar.byte()
+            if defined_flag == 1:
+                defined = [True] * count
+            elif defined_flag == 0:
+                defined = bits(ar.take((count + 7) // 8), count)
+            else:
+                raise Unsupported7z('Invalid attributes')
+            if ar.byte() != 0:
+                raise Unsupported7z('External attributes')
+            for present in defined:
+                if present:
+                    value = struct.unpack('<I', ar.take(4))[0]
+                    # Reparse points and Unix special file modes are not regular files.
+                    unix_mode = value >> 16
+                    if value & 0x400 or (unix_mode and unix_mode & 0xf000 not in (0, 0x4000, 0x8000)):
+                        raise Unsupported7z('Special file or link')
+            if ar.pos != len(attrs):
+                raise Unsupported7z('Invalid attribute length')
+        if count - empty_count != len(streams):
+            raise Unsupported7z('File and stream count mismatch')
+        for stream in streams:
+            a, b = stream.offset, stream.offset + stream.packed_size
+            if any(a < q and p < b for p, q in protected):
+                raise Unsupported7z('Packed stream overlaps header')
+        result = []
+        stream_iter, empty_iter = iter(streams), iter(empty_file)
+        for name, is_empty in zip(names, empty):
+            if is_empty:
+                result.append(Member(name, None, not next(empty_iter)))
+            else:
+                result.append(Member(name, next(stream_iter), False))
+        # Apply the existing cross-platform traversal and collision policy.
+        from zeroextract.formats.external import validate_external_targets
+        from zeroextract.formats.rar_store import target_for
+        from zeroextract.safety.exceptions import CorruptionError
+        root = Path.cwd().resolve()
+        try:
+            validate_external_targets(result, root, target_for)
+        except (ValueError, OSError, CorruptionError) as exc:
+            raise Unsupported7z('Unsafe or colliding member paths') from exc
+        return result
+
+
+def read_stream_index(path):
+    """Return independent streams only; file mapping is available separately."""
+    return [member.stream for member in read_archive_index(path) if member.stream is not None]
