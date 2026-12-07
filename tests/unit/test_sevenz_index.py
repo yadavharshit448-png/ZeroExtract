@@ -139,3 +139,61 @@ def test_rejects_stream_overlapping_header(tmp_path):
     archive.write_bytes(blob)
     with pytest.raises(Unsupported7z, match='overlap'):
         read_stream_index(archive)
+
+
+def test_native_extract_publishes_verified_data_and_keeps_source(tmp_path):
+    import hashlib
+    from zeroextract.formats.sevenz_native import extract_native, plan_native
+    payload = b'hello verified native extraction' * 20000
+    archive = tmp_path / 'source.7z'
+    archive.write_bytes(_archive(payload))
+    source = archive.read_bytes()
+    out = tmp_path / 'out'
+    progress, commits = [], []
+    assert plan_native(archive, out).total_size == len(payload)
+    assert extract_native(archive, out, progress_cb=lambda *v: progress.append(v),
+                          on_member_committed=lambda *v: commits.append(v)) == 1
+    assert (out / 'data.bin').read_bytes() == payload
+    assert archive.read_bytes() == source
+    assert progress[-1][1] == len(payload)
+    assert commits == [('data.bin', len(payload), zlib.crc32(payload), hashlib.sha256(payload).hexdigest())]
+
+
+def test_native_corruption_does_not_publish(tmp_path):
+    from zeroextract.formats.sevenz_native import extract_native
+    from zeroextract.safety.exceptions import CorruptionError
+    archive = tmp_path / 'source.7z'
+    blob = bytearray(_archive(b'check this block' * 3000))
+    blob[35] ^= 1
+    archive.write_bytes(blob)
+    out = tmp_path / 'out'
+    with pytest.raises(CorruptionError):
+        extract_native(archive, out)
+    assert not (out / 'data.bin').exists()
+    assert not (out / 'data.bin.unpack_part').exists()
+
+
+def test_native_cancellation_does_not_publish(tmp_path):
+    import threading
+    from zeroextract.formats.sevenz_native import extract_native
+    archive = tmp_path / 'source.7z'
+    archive.write_bytes(_archive(b'x' * (3 * 1024 * 1024)))
+    event = threading.Event()
+    out = tmp_path / 'out'
+    with pytest.raises(InterruptedError):
+        extract_native(archive, out, cancel_event=event, progress_cb=lambda *_: event.set())
+    assert not (out / 'data.bin').exists()
+    assert not (out / 'data.bin.unpack_part').exists()
+    assert archive.exists()
+
+
+def test_native_existing_output_is_not_overwritten(tmp_path):
+    from zeroextract.formats.sevenz_native import extract_native
+    archive = tmp_path / 'source.7z'
+    archive.write_bytes(_archive(b'data'))
+    out = tmp_path / 'out'
+    out.mkdir()
+    (out / 'data.bin').write_bytes(b'existing')
+    with pytest.raises(FileExistsError):
+        extract_native(archive, out)
+    assert (out / 'data.bin').read_bytes() == b'existing'

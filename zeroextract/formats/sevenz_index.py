@@ -143,7 +143,7 @@ def _streams(r, archive_size):
     return streams
 
 
-def decode_stream(source, stream, output, max_size=None):
+def decode_stream(source, stream, output, max_size=None, *, cancel_event=None, progress_cb=None):
     """Decode one independent stream, validating size, end marker and CRC.
 
     Output must be disposable staging; it can contain partial data on failure.
@@ -170,20 +170,27 @@ def decode_stream(source, stream, output, max_size=None):
         decoder = None
     remaining, total, crc = stream.packed_size, 0, 0
     while remaining:
+        if cancel_event is not None and cancel_event.is_set():
+            raise InterruptedError('Extraction cancelled')
         data = source.read(min(remaining, 1024 * 1024))
         if not data:
             raise Unsupported7z('Truncated packed stream')
         remaining -= len(data)
         if decoder:
             try:
-                data = decoder.decompress(data, max_length=stream.size - total + 1)
+                data = decoder.decompress(data, max_length=min(1024 * 1024, stream.size - total + 1))
                 while not decoder.needs_input and not decoder.eof:
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise InterruptedError('Extraction cancelled')
                     total += len(data)
                     if total > stream.size:
                         raise Unsupported7z('Excess unpacked data')
-                    output.write(data)
+                    if output.write(data) != len(data):
+                        raise OSError('Short output write')
                     crc = zlib.crc32(data, crc)
-                    data = decoder.decompress(b'', max_length=stream.size - total + 1)
+                    if progress_cb is not None:
+                        progress_cb(len(data))
+                    data = decoder.decompress(b'', max_length=min(1024 * 1024, stream.size - total + 1))
             except (lzma.LZMAError, EOFError) as exc:
                 raise Unsupported7z('Invalid compressed stream') from exc
             if decoder.eof and (decoder.unused_data or remaining):
@@ -191,8 +198,11 @@ def decode_stream(source, stream, output, max_size=None):
         total += len(data)
         if total > stream.size:
             raise Unsupported7z('Excess unpacked data')
-        output.write(data)
+        if output.write(data) != len(data):
+            raise OSError('Short output write')
         crc = zlib.crc32(data, crc)
+        if progress_cb is not None:
+            progress_cb(len(data))
     if (decoder and stream.method == b'\x21' and not decoder.eof) or total != stream.size or crc & 0xffffffff != stream.crc32:
         raise Unsupported7z('Stream size or CRC mismatch')
 
