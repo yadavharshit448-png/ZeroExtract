@@ -168,6 +168,7 @@ class TransactionJournal:
         self._chunk_progress: dict[str, int] = {}
         self._planned_entries: list[dict[str, Any]] = []
         self._planned_entries_json = "[]"
+        self._pending_zip_batch: list[str] = []
         self._active_staging: list[str] = []
         self._is_open = True
         self._ops_count = 0
@@ -223,7 +224,7 @@ class TransactionJournal:
                 f"Resume journal{src_note} has invalid 'completed_members' structure."
             )
 
-        for list_key in ("unlinked_volumes", "unlink_intent", "active_staging"):
+        for list_key in ("unlinked_volumes", "unlink_intent", "active_staging", "pending_zip_batch"):
             raw_list = data.get(list_key, [])
             if not isinstance(raw_list, list) or not all(isinstance(x, str) for x in raw_list):
                 raise JournalError(
@@ -251,6 +252,7 @@ class TransactionJournal:
         validated.setdefault("unlinked_volumes", [])
         validated.setdefault("unlink_intent", [])
         validated.setdefault("active_staging", [])
+        validated.setdefault("pending_zip_batch", [])
         validated.setdefault("chunk_progress", {})
         validated.setdefault("planned_entries", [])
         return validated
@@ -352,6 +354,7 @@ class TransactionJournal:
             self._chunk_progress = dict(data["chunk_progress"])
             self._planned_entries = copy.deepcopy(data["planned_entries"])
             self._planned_entries_json = json.dumps(self._planned_entries)
+            self._pending_zip_batch = list(data["pending_zip_batch"])
             self._active_staging = list(data.get("active_staging", []))
             return JournalState(data)
 
@@ -371,6 +374,48 @@ class TransactionJournal:
     def get_planned_entries(self) -> list[dict[str, Any]]:
         """Returns planned archive entries from journal."""
         return copy.deepcopy(self._planned_entries)
+
+    def begin_zip_batch(self, entries: Sequence[Any]) -> None:
+        """Durably declare entries before publishing any output in a batch."""
+        if self._pending_zip_batch:
+            raise JournalError("Resolve the previous ZIP batch before beginning another.")
+        self._pending_zip_batch = [self.entry_record_id(e.filename, e.local_header_offset) for e in entries]
+        self._flush()
+
+    def commit_zip_batch(self, entries: Sequence[Any]) -> None:
+        """Durably record a fully published batch before truncating its source."""
+        ids = [self.entry_record_id(e.filename, e.local_header_offset) for e in entries]
+        if ids != self._pending_zip_batch:
+            raise JournalError("ZIP batch completion does not match its durable intent.")
+        for entry, key in zip(entries, ids):
+            self._completed_members[key] = {
+                "filename": entry.filename,
+                "local_header_offset": int(entry.local_header_offset),
+                "uncompressed_size": int(entry.uncompressed_size),
+                "crc32": int(entry.crc32) & 0xFFFFFFFF,
+            }
+        self._pending_zip_batch = []
+        self._flush()
+
+    def resolve_zip_batch(self, verified_entries: Sequence[Any]) -> None:
+        """Record caller-verified published outputs and release the old intent.
+
+        The caller must verify every accepted output and ensure the archive still
+        contains all unaccepted pending entries before invoking this method.
+        """
+        allowed = set(self._pending_zip_batch)
+        ids = [self.entry_record_id(e.filename, e.local_header_offset) for e in verified_entries]
+        if not allowed or len(ids) != len(set(ids)) or not set(ids).issubset(allowed):
+            raise JournalError("Invalid ZIP batch recovery entries.")
+        for entry, key in zip(verified_entries, ids):
+            self._completed_members[key] = {
+                "filename": entry.filename,
+                "local_header_offset": int(entry.local_header_offset),
+                "uncompressed_size": int(entry.uncompressed_size),
+                "crc32": int(entry.crc32) & 0xFFFFFFFF,
+            }
+        self._pending_zip_batch = []
+        self._flush()
 
     def record_chunk_progress(self, member_name: str, chunk_offset: int) -> None:
         """Records byte progress for an in-flight sparse chunked extraction.
@@ -552,6 +597,7 @@ class TransactionJournal:
             "unlinked_volumes": sorted(self._unlinked_volumes),
             "unlink_intent": sorted(self._unlink_intent),
             "active_staging": list(self._active_staging),
+            "pending_zip_batch": list(self._pending_zip_batch),
             "chunk_progress": self._chunk_progress,
             "planned_entries": getattr(self, "_planned_entries", []),
         }
