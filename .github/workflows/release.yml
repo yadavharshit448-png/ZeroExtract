@@ -192,7 +192,9 @@ jobs:
           RELEASE_VERSION: ${{ needs.validate-release.outputs.release_version }}
         run: |
           python -m PyInstaller --clean --noconfirm zeroextract.spec
+          python -m PyInstaller --clean --noconfirm zeroextract-cli.spec
           python tests/smoke_executable.py dist/zeroextract.exe
+          python tests/smoke_windows_cli.py dist/zeroextract-cli.exe "$env:RELEASE_VERSION"
           python scripts/release.py "$env:RELEASE_VERSION" --verify-metadata --exe dist/zeroextract.exe
 
       - name: Upload Windows Artifact
@@ -239,6 +241,9 @@ jobs:
           trap 'hdiutil detach "$mountpoint"' EXIT
           test "$(readlink "$mountpoint/Applications")" = /Applications
           ditto "$mountpoint/ZeroExtract.app" "$installation/ZeroExtract.app"
+          # Unmount before launching the copy so GUI processes cannot hold the image busy.
+          hdiutil detach "$mountpoint"
+          trap - EXIT
           python tests/smoke_macos_app.py "$installation/ZeroExtract.app" "$RELEASE_VERSION" "${{ matrix.arch }}"
 
       - name: Upload the macOS disk image
@@ -329,6 +334,12 @@ jobs:
           pattern: zeroextract-macos-*
           merge-multiple: true
           path: dist-release/
+
+      - name: Generate SHA-256 checksums
+        run: |
+          cd dist-release
+          sha256sum * > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@da05d552573ad5aba039eaac05058a918a7bf631 # v2.2.2
