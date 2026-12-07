@@ -1,0 +1,101 @@
+import io
+import lzma
+import struct
+import zlib
+
+import pytest
+
+from zeroextract.formats.sevenz_index import Unsupported7z, decode_stream, read_stream_index
+
+
+def _number(n):
+    if n < 128:
+        return bytes([n])
+    for width in range(1, 8):
+        if n < (1 << (7 + 7 * width)):
+            prefix = (0xff << (8 - width)) & 0xff
+            return bytes([prefix | (n >> (8 * width))]) + (n & ((1 << (8 * width)) - 1)).to_bytes(width, 'little')
+    return b'\xff' + n.to_bytes(8, 'little')
+
+
+def _archive(data):
+    prop = b'\x10'
+    packed = lzma.compress(data, format=lzma.FORMAT_RAW, filters=[{'id': lzma.FILTER_LZMA2, 'dict_size': 1 << 20}])
+    crc = zlib.crc32(data)
+    streams = (b'\x06\x00\x01\x09' + _number(len(packed)) + b'\x00\x07\x0b\x01\x00'
+               + b'\x01\x21\x21\x01' + prop + b'\x0c' + _number(len(data))
+               + b'\x0a\x01' + struct.pack('<I', crc) + b'\x00\x00')
+    header = b'\x01\x04' + streams + b'\x05\x00\x00\x00'
+    start = struct.pack('<QQI', len(packed), len(header), zlib.crc32(header))
+    return b'7z\xbc\xaf\x27\x1c\x00\x04' + struct.pack('<I', zlib.crc32(start)) + start + packed + header
+
+
+def test_independent_stream_decode_and_corruption(tmp_path):
+    payload = b'Independent block test' * 30000
+    archive = tmp_path / 'test.7z'
+    archive.write_bytes(_archive(payload))
+    [stream] = read_stream_index(archive)
+    out = io.BytesIO()
+    with archive.open('rb') as src:
+        decode_stream(src, stream, out)
+    assert out.getvalue() == payload
+    with archive.open('r+b') as f:
+        f.seek(stream.offset + 3)
+        byte = f.read(1)
+        f.seek(-1, 1)
+        f.write(bytes([byte[0] ^ 1]))
+    with archive.open('rb') as src, pytest.raises(Unsupported7z):
+        decode_stream(src, stream, io.BytesIO())
+
+
+def test_invalid_header_crc_is_rejected(tmp_path):
+    archive = tmp_path / 'bad.7z'
+    blob = bytearray(_archive(b'data'))
+    blob[12] ^= 1
+    archive.write_bytes(blob)
+    with pytest.raises(Unsupported7z, match='CRC'):
+        read_stream_index(archive)
+
+
+def test_rejects_non_independent_folders(tmp_path):
+    blob = bytearray(_archive(b'test payload'))
+    next_offset = struct.unpack_from('<Q', blob, 12)[0]
+    header_offset = 32 + next_offset
+    header = bytearray(blob[header_offset:])
+    marker = header.index(b'\x07\x0b\x01\x00')
+    header[marker + 2] = 2
+    blob[header_offset:] = header
+    struct.pack_into('<I', blob, 28, zlib.crc32(header))
+    struct.pack_into('<I', blob, 8, zlib.crc32(blob[12:32]))
+    archive = tmp_path / 'solid.7z'
+    archive.write_bytes(blob)
+    with pytest.raises(Unsupported7z, match='independent'):
+        read_stream_index(archive)
+
+
+def test_rejects_output_budget(tmp_path):
+    archive = tmp_path / 'test.7z'
+    archive.write_bytes(_archive(b'hello'))
+    [stream] = read_stream_index(archive)
+    with archive.open('rb') as src, pytest.raises(Unsupported7z, match='limit'):
+        decode_stream(src, stream, io.BytesIO(), max_size=4)
+
+
+def test_encoded_header_with_lzma1(tmp_path):
+    plain = _archive(b'hello world')
+    offset, size, _ = struct.unpack_from('<QQI', plain, 12)
+    header = plain[32 + offset:32 + offset + size]
+    packed_header = lzma.compress(header, format=lzma.FORMAT_RAW, filters=[{'id': lzma.FILTER_LZMA1, 'dict_size': 4096, 'lc': 3, 'lp': 0, 'pb': 2}])
+    stream_info = (b'\x17\x06' + _number(offset) + b'\x01\x09' + _number(len(packed_header))
+                   + b'\x00\x07\x0b\x01\x00\x01\x23\x03\x01\x01\x05\x5d\x00\x10\x00\x00'
+                   + b'\x0c' + _number(len(header)) + b'\x0a\x01' + struct.pack('<I', zlib.crc32(header))
+                   + b'\x00\x00')
+    start = struct.pack('<QQI', offset + len(packed_header), len(stream_info), zlib.crc32(stream_info))
+    blob = plain[:8] + struct.pack('<I', zlib.crc32(start)) + start + plain[32:32 + offset] + packed_header + stream_info
+    archive = tmp_path / 'encoded.7z'
+    archive.write_bytes(blob)
+    [stream] = read_stream_index(archive)
+    with archive.open('rb') as src:
+        result = io.BytesIO()
+        decode_stream(src, stream, result)
+    assert result.getvalue() == b'hello world'
