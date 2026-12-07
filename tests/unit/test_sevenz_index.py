@@ -197,3 +197,18 @@ def test_native_existing_output_is_not_overwritten(tmp_path):
     with pytest.raises(FileExistsError):
         extract_native(archive, out)
     assert (out / 'data.bin').read_bytes() == b'existing'
+
+
+def test_native_preflight_rejects_insufficient_space_before_output(tmp_path, monkeypatch):
+    import errno
+    import shutil
+    from zeroextract.formats.sevenz_native import extract_native
+    archive = tmp_path / 'source.7z'
+    archive.write_bytes(_archive(b'data'))
+    usage = shutil.disk_usage(tmp_path)
+    monkeypatch.setattr(shutil, 'disk_usage', lambda _: usage._replace(free=0))
+    out = tmp_path / 'out'
+    with pytest.raises(OSError) as error:
+        extract_native(archive, out)
+    assert error.value.errno == errno.ENOSPC
+    assert not out.exists()
