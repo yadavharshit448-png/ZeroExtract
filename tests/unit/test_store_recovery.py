@@ -1183,8 +1183,10 @@ def test_compressed_zip_out_of_space_write_preserves_source_and_journal_and_resu
     zp = tmp_path / "comp_enospc.zip"
     out_dir = tmp_path / "out_comp"
     members = {
-        "first.bin": b"FIRST_COMPRESSED_" * 4096,
-        "second.bin": b"SECOND_COMPRESSED_" * 4096,
+        # Each member exceeds the 8 MiB batch budget, so the first is
+        # checkpointed and reclaimed before the second write fails.
+        "first.bin": b"FIRST_COMPRESSED_" * 550000,
+        "second.bin": b"SECOND_COMPRESSED_" * 550000,
     }
     create_simple_zip(zp, members, compression=zipfile.ZIP_DEFLATED)
     orig_sha = hashlib.sha256(zp.read_bytes()).hexdigest()
@@ -1204,7 +1206,7 @@ def test_compressed_zip_out_of_space_write_preserves_source_and_journal_and_resu
     def enospc_on_second_member(file, mode="r", *args, **kwargs):
         fh = real_open(file, mode, *args, **kwargs)
         s = str(file)
-        if "unpack_part" in s and "w" in mode:
+        if "unpack_part" in s and ("w" in mode or "x" in mode):
             write_seen_files.add(Path(s).name)
             if len(write_seen_files) >= 2:
                 def fail_write(_data):

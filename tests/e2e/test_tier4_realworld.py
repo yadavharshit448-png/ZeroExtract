@@ -292,7 +292,7 @@ class TestScenario2_PowerCutAndResumption(unittest.TestCase):
         """Forcibly terminate extraction process at a deterministic ZIP checkpoint and verify resume (T3).
 
         1. Starts extracting a multi-member game archive in a child process.
-        2. Waits deterministically until 5 members are durably extracted, journaled, and truncated.
+        2. Waits deterministically until a batch is durably extracted, journaled, and truncated.
         3. Kills the process, verifies the sidecar journal exists and is valid, and archive shrunk.
         4. Restarts extraction: verifies second run completes cleanly with exit code 0.
         5. Verifies all files match expected SHA256 checksums and no temp/journal files remain.
@@ -310,9 +310,9 @@ class TestScenario2_PowerCutAndResumption(unittest.TestCase):
             extract_dir.mkdir(parents=True, exist_ok=True)
             ready_flag = temp_path / "zip_checkpoint.flag"
 
-            # Generate 25 distinct files so checkpointing happens well before completion
+            # Exceed the 32-member batch limit so the checkpoint is genuinely mid-archive.
             file_dict: dict[str, bytes] = {}
-            for i in range(25):
+            for i in range(65):
                 file_dict[f"Assets/Level_{i:02d}/data_chunk.bin"] = (
                     f"CHUNK_PAYLOAD_{i:02d}_MAGIC_SIGNATURE_".encode("ascii") * 1500
                 )
@@ -321,7 +321,7 @@ class TestScenario2_PowerCutAndResumption(unittest.TestCase):
             create_simple_zip(archive_path, file_dict)
             orig_size = archive_path.stat().st_size
 
-            # Step 1: Run CLI in subprocess and kill deterministically after 5 tail truncations
+            # Step 1: Kill deterministically after the first batch has been truncated.
             driver = (
                 "import sys, time\n"
                 "from pathlib import Path\n"
@@ -334,7 +334,7 @@ class TestScenario2_PowerCutAndResumption(unittest.TestCase):
                 "    def hooked_progress(entry, freed, cum_freed, done_count, total_count):\n"
                 "        if orig_on_progress:\n"
                 "            orig_on_progress(entry, freed, cum_freed, done_count, total_count)\n"
-                "        if done_count >= 5:\n"
+                "        if done_count >= 32:\n"
                 "            flag.write_text(str(done_count), encoding='utf-8')\n"
                 "            time.sleep(15)\n"
                 "    kwargs['on_progress'] = hooked_progress\n"
@@ -382,7 +382,7 @@ class TestScenario2_PowerCutAndResumption(unittest.TestCase):
             self.assertTrue(sidecar_path.exists(), "Sidecar journal must exist at mid-extraction kill")
             journal_data = json.loads(sidecar_path.read_text(encoding="utf-8"))
             self.assertIsInstance(journal_data, dict)
-            self.assertGreaterEqual(len(journal_data.get("completed_members", {})), 5)
+            self.assertGreaterEqual(len(journal_data.get("completed_members", {})), 32)
             self.assertLess(archive_path.stat().st_size, orig_size)
             self.assertGreater(archive_path.stat().st_size, 0)
 
