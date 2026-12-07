@@ -7,6 +7,7 @@ archive volumes, enabling seamless crash recovery and resumption.
 from __future__ import annotations
 
 import ctypes
+import copy
 import errno
 import json
 import os
@@ -166,6 +167,7 @@ class TransactionJournal:
         self._unlink_intent: set[str] = set()
         self._chunk_progress: dict[str, int] = {}
         self._planned_entries: list[dict[str, Any]] = []
+        self._planned_entries_json = "[]"
         self._active_staging: list[str] = []
         self._is_open = True
         self._ops_count = 0
@@ -348,23 +350,27 @@ class TransactionJournal:
             self._unlinked_volumes = set(data["unlinked_volumes"])
             self._unlink_intent = set(data["unlink_intent"])
             self._chunk_progress = dict(data["chunk_progress"])
-            self._planned_entries = list(data["planned_entries"])
+            self._planned_entries = copy.deepcopy(data["planned_entries"])
+            self._planned_entries_json = json.dumps(self._planned_entries)
             self._active_staging = list(data.get("active_staging", []))
             return JournalState(data)
 
         # New journal file initialization
         state = self._build_state_dict()
         self._flush()
-        return JournalState(state)
+        return JournalState(copy.deepcopy(state))
 
     def set_planned_entries(self, entries: list[dict[str, Any]]) -> None:
         """Stores planned archive entries in journal for crash resilience."""
-        self._planned_entries = entries
+        planned = copy.deepcopy(entries)
+        encoded = json.dumps(planned)
+        self._planned_entries = planned
+        self._planned_entries_json = encoded
         self._flush()
 
     def get_planned_entries(self) -> list[dict[str, Any]]:
         """Returns planned archive entries from journal."""
-        return self._planned_entries
+        return copy.deepcopy(self._planned_entries)
 
     def record_chunk_progress(self, member_name: str, chunk_offset: int) -> None:
         """Records byte progress for an in-flight sparse chunked extraction.
@@ -561,7 +567,10 @@ class TransactionJournal:
 
         tmp_p = self._journal_p.with_name(self._journal_p.name + ".tmp")
         state = self._build_state_dict()
-        raw_json = json.dumps(state)
+        # The manifest is immutable between set_planned_entries calls. Avoid
+        # repeatedly encoding it for every durable completion checkpoint.
+        state.pop("planned_entries")
+        raw_json = json.dumps(state)[:-1] + ', "planned_entries": ' + self._planned_entries_json + '}'
 
         try:
             with open(tmp_p, "w", encoding="utf-8") as f:
