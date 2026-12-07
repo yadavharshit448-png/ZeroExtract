@@ -2,6 +2,7 @@ import hashlib
 import lzma
 import os
 import struct
+import sys
 import zlib
 from pathlib import Path
 
@@ -39,6 +40,8 @@ def create_archive(path):
 
 @pytest.fixture
 def case(tmp_path):
+    if not (sys.platform == 'win32' or sys.platform.startswith('linux')):
+        pytest.skip('reclaim worker supports Windows and Linux')
     archive = tmp_path / 'input.7z'
     values = create_archive(archive)
     root = tmp_path / 'out'
