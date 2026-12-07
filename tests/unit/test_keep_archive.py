@@ -1,6 +1,7 @@
 """Behavior of archive-preserving ZIP extraction through the real CLI."""
 
 import hashlib
+from pathlib import Path
 import zipfile
 
 import pytest
@@ -76,3 +77,24 @@ def test_atomic_output_promotion_preserves_existing_file(tmp_path):
             target.write_bytes(b"existing")
     assert target.read_bytes() == b"existing"
     assert sorted(tmp_path.iterdir()) == [target]
+
+
+@pytest.mark.parametrize("split_format", ["pkware", "numbered"])
+def test_keep_split_zip_preserves_every_part(tmp_path, split_format):
+    from tests.fixtures.archive_builder import create_multi_part_zip
+
+    source = tmp_path / "split.zip"
+    content = b"x" * 50_000
+    volumes = create_multi_part_zip(
+        source, {"folder/file.txt": content}, max_volume_size=16384, split_format=split_format,
+        compression=zipfile.ZIP_STORED,
+    )
+    before = {part: part.read_bytes() for part in map(Path, volumes)}
+    assert len(before) > 1
+    output = tmp_path / "out"
+    args = [str(volumes[-1]), "-o", str(output), "--keep-archive"]
+    assert main([*args, "--dry-run"]) == 0
+    assert not output.exists()
+    assert main(args) == 0
+    assert (output / "folder/file.txt").read_bytes() == content
+    assert all(part.read_bytes() == data for part, data in before.items())

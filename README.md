@@ -50,7 +50,7 @@ Instead of forcing you to uninstall games just to make temporary room, ZeroExtra
 ### 2. Unpack Any Archive in 3 Clicks
 1. **Drop your archive** (`.zip`, `.rar`, `.7z`, or the first split part like `.part1.rar` / `.z01` / `.zip.001`) onto the window, or click **Open archive**.
 2. Choose your destination folder (or click **Extract beside archive**).
-3. Use **Compare disk space** to see how much room each mode needs. For single ZIP files, select **Keep original archive** if you want to save the download. Click **Check archive** to verify files without changing anything, or click **Extract files** to start.
+3. Use **Compare disk space** to see how much room each mode needs. For ZIP files, select **Keep original archive** if you want to save the download. Click **Check archive** to verify files without changing anything, or click **Extract files** to start.
 
 ### 3. Optional: Add to Windows Right-Click Menu
 Want to unpack directly from File Explorer?
@@ -232,7 +232,7 @@ zeroextract "D:\Downloads\GameArchive.7z" -p "secret" -o "D:\Games\GameArchive"
 | `--gui` | | Launch the PySide6 desktop GUI |
 | `--extract-dialog` | | With `--gui`, open the Choose Where to Extract dialog immediately |
 | `--dry-run` | | Run unified preflight + budget simulation without modifying files |
-| `--keep-archive` | | Extract without changing the original archive. Single ZIPs use free space for all extracted files and do not need a resume file. If stopped, use a new destination to extract again. |
+| `--keep-archive` | | Extract without changing the original archive. Single and split ZIPs use free space for all extracted files and do not need a resume file. If stopped, use a new destination to extract again. |
 | `--no-verify` | | Skip the 0-byte preflight integrity verification pass |
 | `--recover` | | Attempt safe Local File Header recovery on EOCD-less ZIPs without a journal |
 | `--min-headroom` | | Minimum free disk space cushion in bytes (default: `10485760` / 10 MiB) |

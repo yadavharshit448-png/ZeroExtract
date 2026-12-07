@@ -239,6 +239,7 @@ def _preflight_multipart_zip(
     cushion: int,
     verify_streams: bool,
     check_output_collisions: bool,
+    keep_archive: bool = False,
 ) -> PreflightReport:
     from zeroextract.formats.multi_volume import MultiVolumeStreamer
 
@@ -249,6 +250,7 @@ def _preflight_multipart_zip(
         verify_streams=verify_streams,
         check_output_collisions=check_output_collisions,
         journal_path=zip_journal,
+        keep_archive=keep_archive,
     )
     state = plan_info["state"]
     vols = plan_info["volumes"]
@@ -279,9 +281,11 @@ def _preflight_multipart_zip(
         peak_allocation_by_filesystem=dict(budget.peak_by_filesystem),
         filesystem_budgets=_fs_budgets_from_list(budget.filesystem_budgets),
         first_over_budget=fob,
-        reclamation_mode="member_volume_unlink" if safe_recl else "retain_until_complete",
-        journal_path=str(j_path),
-        lock_target=str(j_path if safe_recl else first_existing),
+        reclamation_mode=(
+            "retain_source" if keep_archive else "member_volume_unlink" if safe_recl else "retain_until_complete"
+        ),
+        journal_path=None if keep_archive else str(j_path),
+        lock_target=str(j_path),
         warnings=warnings,
         errors=errors,
     )
@@ -815,8 +819,6 @@ def run_preflight(
 
     # 5C. Multipart ZIP
     if is_multi:
-        if keep_archive:
-            return _cannot_keep(first_vol, out_dir, "Keeping the archive is unavailable for split ZIPs.")
         try:
             return _preflight_multipart_zip(
                 arch_target=first_vol,
@@ -825,6 +827,7 @@ def run_preflight(
                 cushion=min_headroom,
                 verify_streams=not no_verify,
                 check_output_collisions=check_output_collisions,
+                keep_archive=keep_archive,
             )
         except Exception as exc:
             return PreflightReport(

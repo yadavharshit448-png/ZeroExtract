@@ -351,6 +351,7 @@ def _execute_from_preflight(
             return 1
 
     if report.strategy == "multipart_zip":
+        keep_archive = report.reclamation_mode == "retain_source"
         vol_sizes = [Path(v).stat().st_size if Path(v).exists() else 0 for v in report.volumes]
         streamer = MultiVolumeStreamer(first_volume_path=str(archive_path))
         try:
@@ -367,10 +368,15 @@ def _execute_from_preflight(
                 verify_streams=not no_verify,
                 cancel_event=cancel_event,
                 journal_path=report.journal_path,
+                keep_archive=keep_archive,
             )
-            ui.render_info(f"Extraction complete for '{archive_path.name}'.")
+            kept = " All archive parts were kept." if keep_archive else ""
+            ui.render_info(f"Extraction complete for '{archive_path.name}'.{kept}")
             return 0
         except (InterruptedError, KeyboardInterrupt):
+            if keep_archive:
+                ui.render_info("Extraction stopped. The original archive parts are unchanged.")
+                return 130
             j_note = (
                 f"keep extracted files in '{out_dir}', remaining archive parts, and '{report.journal_path}' together to resume."
                 if report.journal_path

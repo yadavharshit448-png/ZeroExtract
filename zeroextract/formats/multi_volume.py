@@ -421,6 +421,7 @@ class MultiVolumeStreamer:
         verify_streams: bool = True,
         check_output_collisions: bool = True,
         journal_path: str | os.PathLike | None = None,
+        keep_archive: bool = False,
     ) -> dict[str, Any]:
         """Validates multipart ZIP layout, Central Directory dependency map, and disk budget without mutating files."""
         from zeroextract.formats import rar_store
@@ -441,6 +442,8 @@ class MultiVolumeStreamer:
             raise CorruptionError(f"Restart journal cannot be a symlink: {journal_p}")
 
         reconciled_publishing: str | None = None
+        if keep_archive and resume:
+            raise CorruptionError("Resume the existing in-place extraction to finish this archive.")
         if resume:
             state = rar_store.load_manifest(journal_p)
             if state.get("version") != 1 or state.get("format") != "multipart_zip":
@@ -737,7 +740,11 @@ class MultiVolumeStreamer:
                 verified_items.append("full member stream decompression & CRC32 checks")
             else:
                 verified_items.append("member stream decompression skipped (--no-verify)")
-            if safe_reclamation:
+            if keep_archive:
+                safe_reclamation = False
+                unsafe_reasons = []
+                verified_items.append("keep all source volumes")
+            elif safe_reclamation:
                 verified_items.append("member-level volume reclamation safety & persistence")
             else:
                 verified_items.append("full volume retention fallback (layout/dependencies unsafe for progressive unlink)")
@@ -982,6 +989,7 @@ class MultiVolumeStreamer:
         verify_streams: bool = True,
         cancel_event: Optional[threading.Event] = None,
         journal_path: str | os.PathLike | None = None,
+        keep_archive: bool = False,
     ) -> list[str]:
         """Streams through volumes, extracts members, and unlinks each volume safely when no longer needed."""
         from zeroextract.formats import rar_store
@@ -993,6 +1001,7 @@ class MultiVolumeStreamer:
             verify_streams=verify_streams,
             check_output_collisions=True,
             journal_path=journal_path,
+            keep_archive=keep_archive,
         )
         budget = plan_info["budget"]
         dest_label = rar_store._filesystem_label(rar_store._existing_ancestor(out_path))
@@ -1135,22 +1144,19 @@ class MultiVolumeStreamer:
                             sync_parent(target_file)
                         else:
                             target_file.parent.mkdir(parents=True, exist_ok=True)
+                            if keep_archive:
+                                from zeroextract.safety.publish import staged_new_file
+
+                                with zf.open(info) as src, staged_new_file(target_file) as f_out:
+                                    self._copy_verified_zip_member(src, f_out, info, cancel_event)
+                                extracted_files.append(str(target_file))
+                                continue
                             tmp_target = target_file.with_name(target_file.name + ".unpack_part")
                             if tmp_target.exists():
                                 tmp_target.unlink()
                             try:
-                                running_crc = 0
                                 with zf.open(info) as src, tmp_target.open("xb") as f_out:
-                                    while chunk := src.read(1024 * 1024):
-                                        if cancel_event is not None and cancel_event.is_set():
-                                            raise InterruptedError("Extraction cancelled by user.")
-                                        if f_out.write(chunk) != len(chunk):
-                                            raise OSError("Short output write")
-                                        running_crc = zlib.crc32(chunk, running_crc)
-                                    if f_out.tell() != info.file_size:
-                                        raise CorruptArchiveError(f"Incorrect size for {info.filename}")
-                                    if (running_crc & 0xFFFFFFFF) != info.CRC:
-                                        raise ZipChecksumError(f"CRC32 mismatch for {info.filename}")
+                                    self._copy_verified_zip_member(src, f_out, info, cancel_event)
                                     f_out.flush()
                                     sync_file(f_out.fileno())
                                 durable_replace(tmp_target, target_file)
@@ -1165,7 +1171,7 @@ class MultiVolumeStreamer:
         finally:
             reader.close()
 
-        if not safe_reclamation:
+        if not safe_reclamation and not keep_archive:
             for v_i in range(len(volumes)):
                 if v_i not in unlinked_volumes:
                     vp = Path(volumes[v_i].path)
@@ -1177,6 +1183,20 @@ class MultiVolumeStreamer:
                             on_volume_done(str(vp), v_i)
 
         return extracted_files
+
+    @staticmethod
+    def _copy_verified_zip_member(src, output, info: zipfile.ZipInfo, cancel_event) -> None:
+        crc = 0
+        while chunk := src.read(1024 * 1024):
+            if cancel_event is not None and cancel_event.is_set():
+                raise InterruptedError("Extraction cancelled by user.")
+            if output.write(chunk) != len(chunk):
+                raise OSError("Short output write")
+            crc = zlib.crc32(chunk, crc)
+        if output.tell() != info.file_size:
+            raise CorruptArchiveError(f"Incorrect size for {info.filename}")
+        if (crc & 0xFFFFFFFF) != info.CRC:
+            raise ZipChecksumError(f"CRC32 mismatch for {info.filename}")
 
     def _extract_member_from_reader(
         self,
