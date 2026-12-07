@@ -19,6 +19,8 @@ User-facing GUI labels intentionally avoid internal terminology. Use this table 
 
 | User / GUI Copy | Code / CLI Equivalent | Owning File |
 |---|---|---|
+| "Keep original archive" | archive-preserving extraction via `--keep-archive` |
+| "Compare disk space" | shared preflight for both extraction modes |
 | "Check archive" | `run_gui_preflight()` / `PreflightShield.inspect()` | `zeroextract/cli/gui.py` |
 | "Test without changing files" | `--dry-run` (`run_preflight()`) | `zeroextract/app/preflight.py` |
 | "Fix damaged ZIP" | `--recover` (EOCD-less LFH scan) | `zeroextract/formats/zip_reverse.py` |

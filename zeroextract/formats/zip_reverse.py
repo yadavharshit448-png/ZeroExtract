@@ -21,6 +21,7 @@ import zlib
 from zeroextract.fs.sparse import SparseError, SparsePuncher
 from zeroextract.fs.truncator import ReverseTruncator, TruncateError
 from zeroextract.safety.journal import TransactionJournal, durable_replace, sync_parent, sync_file
+from zeroextract.safety.publish import publish_new_file
 from zeroextract.safety.paths import collision_key
 
 logger = logging.getLogger(__name__)
@@ -718,6 +719,8 @@ class ZipReverseExtractor:
         on_bytes_progress: Optional[Callable[[int, str], None]] = None,
         cancel_event: Optional[threading.Event] = None,
         on_space_saved: Optional[Callable[[int], None]] = None,
+        *,
+        no_replace: bool = False,
     ) -> str:
         """Extracts a single entry, validates CRC32, and atomically stages the file."""
         out_root = Path(output_dir).resolve()
@@ -734,7 +737,8 @@ class ZipReverseExtractor:
 
         if entry.compression_method == 99 and is_encrypted:
             return self._extract_aes_entry(
-                entry, target, on_bytes_progress=on_bytes_progress
+                entry, target, on_bytes_progress=on_bytes_progress,
+                cancel_event=cancel_event, no_replace=no_replace,
             )
 
         if entry.compression_method not in (0, 8):
@@ -754,6 +758,7 @@ class ZipReverseExtractor:
             f = archive_file
 
         temp_target = target.with_name(target.name + ".unpack_part")
+        owns_stage = False
         try:
             f.seek(entry.local_header_offset)
             lfh_buf = _read_exact(f, 30)
@@ -799,7 +804,8 @@ class ZipReverseExtractor:
             if sys.platform == "win32" and len(target_str) >= 260 and not target_str.startswith("\\\\?\\"):
                 target_str = "\\\\?\\" + os.path.abspath(target_str)
 
-            with open(target_str, "wb") as out_f:
+            with open(target_str, "xb" if no_replace else "wb") as out_f:
+                owns_stage = True
                 while remaining_comp > 0:
                     if cancel_event is not None and cancel_event.is_set():
                         raise InterruptedError("Extraction cancelled by user.")
@@ -866,7 +872,9 @@ class ZipReverseExtractor:
                 )
 
             # Atomic commit
-            if temp_target.exists():
+            if no_replace:
+                publish_new_file(temp_target, target)
+            elif temp_target.exists():
                 durable_replace(temp_target, target)
 
             # Preserve timestamp if available
@@ -879,8 +887,8 @@ class ZipReverseExtractor:
 
             return str(target)
 
-        except Exception:
-            if temp_target.exists():
+        except BaseException:
+            if (owns_stage or not no_replace) and temp_target.exists():
                 try:
                     temp_target.unlink()
                 except OSError:
@@ -895,6 +903,9 @@ class ZipReverseExtractor:
         entry: ZipEntry,
         target: Path,
         on_bytes_progress: Optional[Callable[[int, str], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
+        *,
+        no_replace: bool = False,
     ) -> str:
         """Extracts an AES-encrypted ZIP entry via pyzipper if installed."""
         if self.archive_path is None:
@@ -909,16 +920,28 @@ class ZipReverseExtractor:
         assert self.password is not None
         target.parent.mkdir(parents=True, exist_ok=True)
         temp_target = target.with_name(target.name + ".unpack_part")
-        with pyzipper.AESZipFile(self.archive_path, "r") as azf:
-            azf.setpassword(self.password.encode("utf-8"))
-            with azf.open(entry.filename) as src, open(temp_target, "wb") as dst:
-                while chunk := src.read(self.chunk_size):
-                    dst.write(chunk)
-                    if on_bytes_progress is not None:
-                        on_bytes_progress(len(chunk), entry.filename)
-                dst.flush()
-                sync_file(dst.fileno())
-        durable_replace(temp_target, target)
+        owns_stage = False
+        try:
+            with pyzipper.AESZipFile(self.archive_path, "r") as azf:
+                azf.setpassword(self.password.encode("utf-8"))
+                access = "xb" if no_replace else "wb"
+                with azf.open(entry.filename) as src, temp_target.open(access) as dst:
+                    owns_stage = True
+                    while chunk := src.read(self.chunk_size):
+                        if cancel_event is not None and cancel_event.is_set():
+                            raise InterruptedError("Extraction cancelled by user.")
+                        dst.write(chunk)
+                        if on_bytes_progress is not None:
+                            on_bytes_progress(len(chunk), entry.filename)
+                    dst.flush()
+                    sync_file(dst.fileno())
+            if no_replace:
+                publish_new_file(temp_target, target)
+            else:
+                durable_replace(temp_target, target)
+        finally:
+            if owns_stage and temp_target.exists():
+                temp_target.unlink()
         return str(target)
 
     def extract_all(
@@ -932,6 +955,9 @@ class ZipReverseExtractor:
         completed_members: Optional[set[str] | Mapping[str, Any]] = None,
         on_entry_extracted: Optional[Callable[[ZipEntry], None]] = None,
         journal_path: Optional[str | os.PathLike] = None,
+        on_batch_start: Optional[Callable[[list[ZipEntry]], None]] = None,
+        on_batch_committed: Optional[Callable[[list[ZipEntry]], None]] = None,
+        batch_min_headroom: int = 0,
     ) -> list[str]:
         """Extracts entries strictly tail-to-head and truncates archive in lockstep.
 
@@ -1006,6 +1032,71 @@ class ZipReverseExtractor:
                         f"is missing or modified at '{target}' and is no longer present in the archive."
                     )
 
+            if (on_batch_start is None) != (on_batch_committed is None):
+                raise ValueError("Both ZIP batch journal callbacks are required")
+            if on_batch_start is not None and on_batch_committed is not None:
+                from zeroextract.fs.headroom import HeadroomMonitor
+
+                monitor = HeadroomMonitor()
+                idx = 0
+                while idx < total_count:
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise InterruptedError("Extraction cancelled by user.")
+                    entry = entries[idx]
+                    rec_id = TransactionJournal.entry_record_id(entry.filename, entry.local_header_offset)
+                    if rec_id in verified_completed:
+                        batch = [entry]
+                        extracted_paths.append(str(_sanitize_path(entry.filename, out_root)))
+                    else:
+                        batch = []
+                        budget = 0
+                        try:
+                            free = monitor.get_free_space(out_root)
+                            journal_reserve = 2 * Path(journal_path).stat().st_size if journal_path else 0
+                        except OSError:
+                            free = 0
+                            journal_reserve = 0
+                        while idx + len(batch) < total_count and len(batch) < 32:
+                            candidate = entries[idx + len(batch)]
+                            candidate_id = TransactionJournal.entry_record_id(candidate.filename, candidate.local_header_offset)
+                            if candidate_id in verified_completed:
+                                break
+                            needed = candidate.uncompressed_size + 4096
+                            if batch and (budget + needed > 8 * 1024 * 1024 or
+                                          free < batch_min_headroom + journal_reserve + budget + needed):
+                                break
+                            batch.append(candidate)
+                            budget += needed
+                        on_batch_start(batch)
+                        for member in batch:
+                            if cancel_event is not None and cancel_event.is_set():
+                                raise InterruptedError("Extraction cancelled by user.")
+                            dest_path = self.extract_entry(
+                                member, out_root, archive_file=arch_file, enable_sparse=False,
+                                on_bytes_progress=on_bytes_progress, cancel_event=cancel_event,
+                                on_space_saved=on_space_saved, no_replace=True,
+                            )
+                            extracted_paths.append(dest_path)
+                        on_batch_committed(batch)
+                        for member in batch:
+                            if on_entry_extracted is not None:
+                                on_entry_extracted(member)
+                            if on_member_extracted is not None:
+                                on_member_extracted(member.filename)
+
+                    arch_file.seek(0, io.SEEK_END)
+                    curr_size = arch_file.tell()
+                    offset = batch[-1].local_header_offset
+                    freed = self.truncator.truncate_tail(arch_file, offset) if curr_size > offset else 0
+                    cumulative_freed += freed
+                    if freed > 0 and on_space_saved is not None:
+                        on_space_saved(freed)
+                    for member in batch:
+                        idx += 1
+                        if on_progress is not None:
+                            on_progress(member, freed if member is batch[-1] else 0, cumulative_freed, idx, total_count)
+                return extracted_paths
+
             for idx, entry in enumerate(entries):
                 if cancel_event is not None and cancel_event.is_set():
                     raise InterruptedError("Extraction cancelled by user.")
@@ -1057,6 +1148,9 @@ class ZipReverseExtractor:
         completed_members: Optional[set[str] | Mapping[str, Any]] = None,
         on_entry_extracted: Optional[Callable[[ZipEntry], None]] = None,
         journal_path: Optional[str | os.PathLike] = None,
+        on_batch_start: Optional[Callable[[list[ZipEntry]], None]] = None,
+        on_batch_committed: Optional[Callable[[list[ZipEntry]], None]] = None,
+        batch_min_headroom: int = 0,
     ) -> list[str]:
         """Convenience method for extraction with optional archive_path override."""
         if archive_path is not None:
@@ -1073,4 +1167,7 @@ class ZipReverseExtractor:
             completed_members=completed_members,
             on_entry_extracted=on_entry_extracted,
             journal_path=journal_path,
+            on_batch_start=on_batch_start,
+            on_batch_committed=on_batch_committed,
+            batch_min_headroom=batch_min_headroom,
         )

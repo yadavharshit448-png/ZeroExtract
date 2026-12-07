@@ -63,6 +63,11 @@ def create_parser() -> argparse.ArgumentParser:
         help="Simulate extraction without writing files or modifying archive.",
     )
     parser.add_argument(
+        "--keep-archive",
+        action="store_true",
+        help="Keep the original archive and use free disk space for all extracted files.",
+    )
+    parser.add_argument(
         "--no-verify",
         action="store_true",
         help="Skip 0-byte preflight archive verification pass.",
@@ -201,6 +206,7 @@ def extract_single_archive(
     on_space_saved: Callable[[int], None] | None = None,
     recover: bool = False,
     extract_here: bool = False,
+    keep_archive: bool = False,
 ) -> int:
     """Executes the unified preflight and zero-extra-space extraction pipeline."""
     normalized_path = _normalize_path(archive_path_str)
@@ -219,6 +225,7 @@ def extract_single_archive(
         min_headroom=min_headroom,
         recover=recover,
         check_output_collisions=True,
+        keep_archive=keep_archive,
     )
 
     if dry_run:
@@ -248,6 +255,9 @@ def extract_single_archive(
     lock_path = Path(report.lock_target or report.archive_path)
     with _acquire_archive_lock(lock_path) as lock_acquired:
         if not lock_acquired:
+            if keep_archive:
+                ui.render_error("Another ZeroExtract process is extracting this archive. Try again when it is finished.")
+                return 1
             ui.render_info(
                 f"Another ZeroExtract process is already extracting "
                 f"'{Path(report.archive_path).name}'; skipping duplicate launch."
@@ -284,6 +294,29 @@ def _execute_from_preflight(
 
     archive_path = Path(report.archive_path)
     out_dir = Path(report.output_dir)
+
+    if report.strategy == "zip_retain":
+        try:
+            from zeroextract.app.retain import extract_retained_zip
+
+            count = extract_retained_zip(
+                archive_path, out_dir, chunk_size=chunk_size, cushion=min_headroom,
+                password=password, recover=any("(--recover)" in item for item in report.verified_items),
+                cancel_event=cancel_event,
+                progress=lambda name, done: ui.render_progress(
+                    current_bytes=done,
+                    total_bytes=max(1, report.total_uncompressed_bytes),
+                    current_member=name,
+                ),
+            )
+        except (InterruptedError, KeyboardInterrupt):
+            ui.render_info("Extraction stopped. The original archive is unchanged.")
+            return 130
+        except Exception as exc:
+            ui.render_error(f"Extraction failed: {exc}")
+            return 1
+        ui.render_info(f"Extracted {count} file(s) into '{out_dir}'. The archive was kept.")
+        return 0
 
     if report.strategy == "rar4_store":
         store_journal = Path(report.journal_path) if report.journal_path else rar_store.sidecar(archive_path)
@@ -598,6 +631,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return launch_gui(
             initial_archive=initial_arch,
             open_extract_dialog=getattr(args, "extract_dialog", False),
+            initial_keep_archive=args.keep_archive,
         )
 
     if not args.archive:
@@ -631,6 +665,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             password=args.password,
             recover=args.recover,
             extract_here=getattr(args, "extract_here", False),
+            keep_archive=args.keep_archive,
         )
         if code != 0:
             exit_code = code

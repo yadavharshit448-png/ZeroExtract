@@ -287,6 +287,72 @@ def _preflight_multipart_zip(
     )
 
 
+def _retained_budget(
+    archive: Path,
+    output: Path,
+    strategy: str,
+    members: list[tuple[str, int, bool]],
+    cushion: int,
+    verified: list[str],
+) -> PreflightReport:
+    """Budget for extraction that writes only to the destination filesystem."""
+    from zeroextract.formats.rar_store import _existing_ancestor, inspect_fs_capabilities
+    from zeroextract.fs.headroom import HeadroomMonitor
+
+    caps = inspect_fs_capabilities(output)
+    if not caps["persistence_supported"]:
+        raise PermissionError(caps["reason"] or f"Destination '{output}' is not writable")
+    label = caps["filesystem"]
+    available = HeadroomMonitor().get_free_space(_existing_ancestor(output))
+    payload = 0
+    allocated = 0
+    first_over = None
+    for step, (name, size, is_dir) in enumerate(members, start=1):
+        payload += 0 if is_dir else size
+        allocated += (0 if is_dir else size) + 4096
+        required = allocated + cushion
+        if required > available and first_over is None:
+            first_over = BudgetExceedance(
+                step, name, archive.name, label, required, available, required - available,
+                "Extracted files must fit while the archive stays intact",
+            )
+    required = allocated + cushion
+    if required > available and first_over is None:
+        first_over = BudgetExceedance(
+            0, "<root>", archive.name, label, required, available, required - available,
+        )
+    return PreflightReport(
+        ok=first_over is None,
+        strategy=strategy,
+        archive_path=str(archive),
+        output_dir=str(output),
+        volumes=[str(archive)],
+        member_count=len(members),
+        total_uncompressed_bytes=payload,
+        verified_items=verified,
+        required_by_filesystem={label: required},
+        available_by_filesystem={label: available},
+        peak_allocation_by_filesystem={label: allocated},
+        filesystem_budgets=[
+            FilesystemBudget(label, caps["st_dev"], available, required, allocated)
+        ],
+        first_over_budget=first_over,
+        reclamation_mode="retain_source",
+        lock_target=str(archive),
+        errors=[_format_over_budget_error(first_over)] if first_over is not None else [],
+    )
+
+
+def _cannot_keep(archive: Path, output: Path, message: str) -> PreflightReport:
+    return PreflightReport(
+        ok=False,
+        strategy="invalid",
+        archive_path=str(archive),
+        output_dir=str(output),
+        errors=[message],
+    )
+
+
 def run_preflight(
     archive_path: str | os.PathLike,
     output_dir: str | os.PathLike | None = None,
@@ -298,6 +364,7 @@ def run_preflight(
     min_headroom: int = 10 * 1024 * 1024,
     recover: bool = False,
     check_output_collisions: bool = True,
+    keep_archive: bool = False,
 ) -> PreflightReport:
     """Unified non-mutating preflight validation and budget inspector for CLI, GUI, and --dry-run."""
     from zeroextract.formats import rar_store
@@ -355,6 +422,11 @@ def run_preflight(
         arch_norm if arch_norm.name.endswith(rar_store.SUFFIX) else rar_store.sidecar(arch_norm)
     ).resolve()
     if store_journal.exists() and matches_rar_store_sidecar_candidate(arch_norm):
+        if keep_archive:
+            return _cannot_keep(
+                arch_norm, _resolve_output_dir(arch_norm, output_dir, extract_here),
+                "Resume the existing in-place extraction to finish this archive.",
+            )
         try:
             manifest_root = None
             if output_dir is None and not extract_here:
@@ -391,6 +463,11 @@ def run_preflight(
         arch_norm if arch_norm.name.endswith(ZIP_JOURNAL_SUFFIX) else zip_journal_sidecar(arch_norm)
     ).resolve()
     if zip_journal.exists() and matches_multipart_zip_sidecar_candidate(arch_norm):
+        if keep_archive:
+            return _cannot_keep(
+                arch_norm, _resolve_output_dir(arch_norm, output_dir, extract_here),
+                "Resume the existing in-place extraction to finish this archive.",
+            )
         try:
             resolved_out = None if (output_dir is None and not extract_here) else _resolve_output_dir(
                 arch_norm, output_dir, extract_here
@@ -450,7 +527,7 @@ def run_preflight(
             )
 
     if arch_resolved.stat().st_size == 0:
-        if out_dir.exists() and any(out_dir.iterdir()):
+        if not keep_archive and out_dir.exists() and any(out_dir.iterdir()):
             return PreflightReport(
                 ok=True,
                 strategy="already_extracted",
@@ -490,7 +567,7 @@ def run_preflight(
     is_7z = is_7z_file(first_vol)
 
     # 5A. Multi-volume RAR -> try verified RAR4 Store first, else external_rar
-    if is_rar and is_multi and password is None:
+    if is_rar and is_multi and password is None and not keep_archive:
         first_store_journal = rar_store.sidecar(first_vol).resolve()
         batch_sz = min(rar_store.BATCH, max(rar_store.ALIGN, (chunk_size // rar_store.ALIGN) * rar_store.ALIGN))
         try:
@@ -738,6 +815,8 @@ def run_preflight(
 
     # 5C. Multipart ZIP
     if is_multi:
+        if keep_archive:
+            return _cannot_keep(first_vol, out_dir, "Keeping the archive is unavailable for split ZIPs.")
         try:
             return _preflight_multipart_zip(
                 arch_target=first_vol,
@@ -759,15 +838,18 @@ def run_preflight(
                 errors=[str(exc)],
             )
 
-    # 5D. Single-file ZIP / ZIP64 reverse extraction
+    # 5D. Single-file ZIP / ZIP64
     journal_file, is_resumption = TransactionJournal.resolve_journal_path(first_vol, out_dir)
+    if keep_archive and is_resumption:
+        return _cannot_keep(first_vol, out_dir, "Resume the existing in-place extraction to finish this archive.")
     try:
         dest_caps = rar_store.inspect_fs_capabilities(out_dir)
         if not dest_caps["persistence_supported"]:
             raise PermissionError(dest_caps["reason"] or f"Destination '{out_dir}' is not writable")
-        arch_caps = rar_store.inspect_fs_capabilities(first_vol)
-        if not arch_caps["persistence_supported"]:
-            raise PermissionError(arch_caps["reason"] or f"Archive '{first_vol}' is on a read-only filesystem")
+        if not keep_archive:
+            arch_caps = rar_store.inspect_fs_capabilities(first_vol)
+            if not arch_caps["persistence_supported"]:
+                raise PermissionError(arch_caps["reason"] or f"Archive '{first_vol}' is on a read-only filesystem")
 
         verified_items: list[str] = []
         warnings: list[str] = []
@@ -947,6 +1029,16 @@ def run_preflight(
                 stage = dest.with_name(dest.name + ".unpack_part")
                 if check_output_collisions and not is_resumption and stage.exists():
                     raise FileExistsError(f"Output already exists: {stage}")
+
+        if keep_archive:
+            return _retained_budget(
+                first_vol,
+                out_dir,
+                "zip_retain",
+                [(entry.filename, entry.uncompressed_size, entry.is_dir) for entry in entries],
+                min_headroom,
+                verified_items,
+            )
 
         # Simulate tail-to-head truncation after durable member completion per st_dev
         existing_dest = rar_store._existing_ancestor(out_dir)

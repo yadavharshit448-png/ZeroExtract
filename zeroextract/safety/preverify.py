@@ -42,6 +42,7 @@ class PreflightShield:
         min_headroom: int = 10 * 1024 * 1024,
         recover: bool = False,
         check_output_collisions: bool = True,
+        keep_archive: bool = False,
     ) -> PreflightReport:
         """Runs unified non-destructive validation, strategy selection, and budget simulation."""
         from zeroextract.app.preflight import run_preflight
@@ -56,6 +57,7 @@ class PreflightShield:
             min_headroom=min_headroom,
             recover=recover,
             check_output_collisions=check_output_collisions,
+            keep_archive=keep_archive,
         )
 
     def verify_archive(

@@ -74,6 +74,7 @@ def run_gui_preflight(
     no_verify: bool = False,
     recover: bool = False,
     check_output_collisions: bool = True,
+    keep_archive: bool = False,
 ) -> PreflightReport:
     """Routes GUI inspection, testing, and dry-run through the shared preflight engine."""
     return run_preflight(
@@ -86,6 +87,7 @@ def run_gui_preflight(
         min_headroom=10 * 1024 * 1024,
         recover=recover,
         check_output_collisions=check_output_collisions,
+        keep_archive=keep_archive,
     )
 
 
@@ -883,6 +885,7 @@ if HAS_PYSIDE6:
         archive_started = Signal(str, str, int, int)
         extract_done = Signal(int, str, str, bool, list)
         test_done = Signal(bool, str, str, list, list)
+        space_comparison_done = Signal(object, str)
 
     class _ExtractOptionsDialog(QDialog):
         """Plain-English Extraction Path and Options dialog."""
@@ -979,6 +982,7 @@ if HAS_PYSIDE6:
             initial_archive: str | None = None,
             open_extract_dialog: bool = False,
             explorer_queue: Any = None,
+            initial_keep_archive: bool = False,
         ) -> None:
             super().__init__()
             self.setWindowTitle(f"ZeroExtract v{__version__}")
@@ -995,6 +999,7 @@ if HAS_PYSIDE6:
             self.theme_preference = self.settings.value("appearance", "system", type=str)
             self.dark_mode = False
             self.last_extract_here = False
+            self.last_keep_archive = False
             self.run_destinations: dict[str, str] = {}
             self.last_failed_archive = ""
             self.archive_queue: list[str] = []
@@ -1020,6 +1025,7 @@ if HAS_PYSIDE6:
             self.signals = _WorkerSignals()
             self._connect_signals()
             self._build_ui()
+            self.keep_archive_check.setChecked(initial_keep_archive)
             self._refresh_theme()
             QApplication.styleHints().colorSchemeChanged.connect(self._refresh_theme)
 
@@ -1046,6 +1052,7 @@ if HAS_PYSIDE6:
             self.signals.archive_started.connect(self._on_archive_started)
             self.signals.extract_done.connect(self._on_extract_done)
             self.signals.test_done.connect(self._on_test_done)
+            self.signals.space_comparison_done.connect(self._on_space_comparison_done)
 
         def _build_ui(self) -> None:
             central = QWidget()
@@ -1263,6 +1270,17 @@ if HAS_PYSIDE6:
             extract_here_btn.clicked.connect(self.extract_here)
             dest_row.addWidget(extract_here_btn)
             hdr_lay.addLayout(dest_row)
+
+            mode_row = QHBoxLayout()
+            self.keep_archive_check = QCheckBox("Keep original archive")
+            self.keep_archive_check.setToolTip("Use free disk space for all extracted files.")
+            self.keep_archive_check.toggled.connect(lambda _: self._on_dry_run_changed(self.chk_dry.isChecked()))
+            mode_row.addWidget(self.keep_archive_check)
+            mode_row.addStretch(1)
+            self.compare_space_btn = QPushButton("Compare disk space")
+            self.compare_space_btn.clicked.connect(self.compare_disk_space)
+            mode_row.addWidget(self.compare_space_btn)
+            hdr_lay.addLayout(mode_row)
 
             # Unmistakable In-Place Warning Banner
             warn_banner = self.source_warning = QFrame()
@@ -1519,7 +1537,7 @@ if HAS_PYSIDE6:
 
         def _on_dry_run_changed(self, dry_run: bool) -> None:
             self.extract_btn.setText("Run test" if dry_run else "Extract files")
-            self.source_warning.setVisible(not dry_run)
+            self.source_warning.setVisible(not dry_run and not self.keep_archive_check.isChecked())
 
         def _toggle_advanced(self) -> None:
             vis = self.adv_btn.isChecked()
@@ -1866,6 +1884,66 @@ if HAS_PYSIDE6:
             self.chk_verify.setChecked(True)
             self.test_archive()
 
+        def compare_disk_space(self) -> None:
+            if self.is_extracting or self.is_checking_archive or not self.current_archive:
+                return
+
+            archive = self.current_archive
+            destination = self.dest_edit.text().strip()
+            password = self.password_value or None
+            recover = self.chk_recover.isChecked()
+            self.compare_space_btn.setEnabled(False)
+            self.footer_status.setText("Estimating disk space needed…")
+
+            def _estimate() -> None:
+                lines = []
+                for keep, title in ((False, "Reclaim archive space"), (True, "Keep original archive")):
+                    try:
+                        report = run_gui_preflight(
+                            archive, output_dir=destination or None, password=password,
+                            no_verify=True, recover=recover, keep_archive=keep,
+                        )
+                    except (OSError, ValueError) as exc:
+                        lines.append(f"{title} — {exc}")
+                        continue
+                    if not keep and report.reclamation_mode == "retain_source" and report.filesystem_budgets:
+                        lines.append(f"{title} — unavailable for this archive")
+                    elif report.filesystem_budgets:
+                        for budget in report.filesystem_budgets:
+                            required = _format_bytes_human(budget.required_bytes)
+                            available = _format_bytes_human(budget.available_bytes)
+                            label = f" on {budget.filesystem}" if len(report.filesystem_budgets) > 1 else ""
+                            shortage = max(0, budget.required_bytes - budget.available_bytes)
+                            note = f" · short by {_format_bytes_human(shortage)}" if shortage else ""
+                            lines.append(f"{title}{label} — {required} needed · {available} free{note}")
+                        if not report.ok and report.first_over_budget is None and report.errors:
+                            lines.append(report.errors[0])
+                    else:
+                        lines.append(f"{title} — {report.errors[0] if report.errors else 'estimate unavailable'}")
+                self.signals.space_comparison_done.emit(
+                    (archive, destination, password, recover), "\n".join(lines),
+                )
+
+            threading.Thread(target=_estimate, daemon=True).start()
+
+        def _on_space_comparison_done(self, selection: tuple, comparison: str) -> None:
+            self.compare_space_btn.setEnabled(True)
+            if self.is_extracting or self.is_checking_archive:
+                return
+            current_selection = (
+                self.current_archive, self.dest_edit.text().strip(),
+                self.password_value or None, self.chk_recover.isChecked(),
+            )
+            if selection != current_selection:
+                self.footer_status.setText("Disk space estimate skipped because the selection changed.")
+                return
+            self.footer_status.setText("Disk space estimate ready.")
+            dialog = QMessageBox(self)
+            dialog.setWindowTitle("Disk space needed")
+            dialog.setTextFormat(Qt.PlainText)
+            dialog.setText(comparison)
+            dialog.exec()
+
         def test_archive(self) -> None:
             if self.is_extracting or self.is_checking_archive or not self.current_archive:
                 return
@@ -1877,6 +1955,7 @@ if HAS_PYSIDE6:
             out_p = self.dest_edit.text().strip() or None
             pwd_val = self.password_value or None
             use_recover = self.chk_recover.isChecked()
+            keep_archive = self.keep_archive_check.isChecked()
             self.footer_status.setText(f"Checking '{Path(arch_p).name}'...")
 
             def _worker() -> None:
@@ -1888,6 +1967,7 @@ if HAS_PYSIDE6:
                         no_verify=False,
                         recover=use_recover,
                         check_output_collisions=False,
+                        keep_archive=keep_archive,
                     )
                 except (OSError, ValueError) as exc:
                     self.signals.test_done.emit(False, arch_p, "Archive check failed.", [], [str(exc)])
@@ -2004,7 +2084,8 @@ if HAS_PYSIDE6:
                 destinations = dict.fromkeys(targets, requested)
             destination = destinations[targets[0]]
             is_dry = self.chk_dry.isChecked()
-            if not is_dry and not resume and not self._confirm_extraction(
+            keep_archive = self.last_keep_archive if resume else self.keep_archive_check.isChecked()
+            if not is_dry and not resume and not keep_archive and not self._confirm_extraction(
                 targets, destination, extract_here, list(destinations.values()),
             ):
                 return
@@ -2019,6 +2100,7 @@ if HAS_PYSIDE6:
                     no_verify=True,
                     recover=self.chk_recover.isChecked(),
                     check_output_collisions=False,
+                    keep_archive=keep_archive,
                 )
                 if not probe.ok and any("password" in e.lower() or "encrypted" in e.lower() for e in probe.errors):
                     pwd, ok = QInputDialog.getText(
@@ -2037,6 +2119,7 @@ if HAS_PYSIDE6:
             self.last_failed_archive = ""
             self.last_output_dir = destination
             self.last_extract_here = extract_here
+            self.last_keep_archive = keep_archive
             self.active_destination = destination
 
             self.prog_header_lbl.setText("Testing archive" if is_dry else "Extracting files")
@@ -2048,6 +2131,7 @@ if HAS_PYSIDE6:
             self.run_archive_label.setText(Path(targets[0]).name)
             self.current_file_lbl.setText("Checking archive and available space")
             self.progress_details.show()
+            self.pause_btn.setText("Stop extraction" if keep_archive else "Pause extraction")
             self.pause_btn.setEnabled(True)
             self.footer_status.setText("Testing archive…" if is_dry else "Preparing extraction…")
             self.outcome_card.setVisible(False)
@@ -2057,13 +2141,13 @@ if HAS_PYSIDE6:
             threading.Thread(
                 target=self._extraction_worker,
                 args=(destinations, extract_here, self.password_value or None,
-                      is_dry, not self.chk_verify.isChecked(), self.chk_recover.isChecked()),
+                      is_dry, not self.chk_verify.isChecked(), self.chk_recover.isChecked(), keep_archive),
                 daemon=True,
             ).start()
 
         def _extraction_worker(
             self, destinations: dict[str, str], use_extract_here: bool, pwd_val: str | None,
-            is_dry: bool, no_ver: bool, use_recover: bool,
+            is_dry: bool, no_ver: bool, use_recover: bool, keep_archive: bool,
         ) -> None:
             from zeroextract.cli.main import extract_single_archive
 
@@ -2145,6 +2229,7 @@ if HAS_PYSIDE6:
                         on_space_saved=None if is_dry else lambda _delta: sample_reclaimed(),
                         recover=use_recover,
                         extract_here=use_extract_here,
+                        keep_archive=keep_archive,
                     )
                     if not is_dry:
                         change = sample_reclaimed(force=True)
@@ -2168,7 +2253,7 @@ if HAS_PYSIDE6:
                 return
             self.cancel_event.set()
             self.pause_btn.setEnabled(False)
-            self.footer_status.setText("Pausing and saving your place…")
+            self.footer_status.setText("Stopping extraction…" if self.last_keep_archive else "Pausing and saving your place…")
 
         # --- Signal Slots ---
         def _append_log(self, level: str, message: str) -> None:
@@ -2248,9 +2333,19 @@ if HAS_PYSIDE6:
                     self.outcome_title.setText("Your files are ready")
                     multiple_folders = len(set(self.run_destinations.values())) > 1
                     label = "Last output folder" if multiple_folders else "Output folder"
-                    self.outcome_body.setText(f"{label}: {out_p}")
+                    message = f"{label}: {out_p}"
+                    if self.last_keep_archive:
+                        message += "\nOriginal archive kept."
+                    self.outcome_body.setText(message)
                     self.open_folder_btn.setVisible(True)
                     self.footer_status.setText("Extraction complete")
+            elif final_code == 130 and self.last_keep_archive and not self._can_resume_kept_archive(last_arch, out_p):
+                self.last_failed_archive = last_arch if last_arch in self.run_destinations else ""
+                self.prog_header_lbl.setText("Extraction stopped")
+                self.outcome_title.setText("Original archive kept")
+                self.outcome_body.setText("Files that finished remain in the destination. Choose a new folder to extract again.")
+                self.back_btn.setVisible(True)
+                self.footer_status.setText("Extraction stopped")
             elif final_code == 130:
                 if last_arch in self.archive_queue:
                     remaining_index = self.archive_queue.index(last_arch)
@@ -2271,6 +2366,13 @@ if HAS_PYSIDE6:
                 self.view_log_err_btn.setVisible(True)
                 self.back_btn.setVisible(True)
                 self.footer_status.setText("Extraction stopped")
+
+        @staticmethod
+        def _can_resume_kept_archive(archive: str, destination: str) -> bool:
+            journal_name, retained = _resolve_pause_journal_info(archive, destination)
+            if not retained or journal_name is None:
+                return False
+            return any((root / journal_name).is_file() for root in (Path(archive).parent, Path(destination)))
 
         def _open_last_output(self) -> None:
             target = self.last_output_dir or self.dest_edit.text().strip()
@@ -2379,6 +2481,7 @@ def launch_gui(
     initial_archive: str | None = None,
     open_extract_dialog: bool = False,
     explorer_queue=None,
+    initial_keep_archive: bool = False,
 ) -> int:
     """Launches the ZeroExtract PySide6 Desktop Graphical User Interface."""
     if not HAS_PYSIDE6:
@@ -2398,6 +2501,7 @@ def launch_gui(
         initial_archive=initial_archive,
         open_extract_dialog=open_extract_dialog,
         explorer_queue=explorer_queue,
+        initial_keep_archive=initial_keep_archive,
     )
     if finder_handler is not None:
         finder_handler.window = win
