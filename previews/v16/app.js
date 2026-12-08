@@ -370,10 +370,10 @@
       return h - Math.floor(h);
     }
 
-    // Uniform consistent green shade across every tile for Pixels and Lego Pieces
-    var UNIFORM_PIXEL = { top: '#86EFAC', side: '#22C55E', press: '#34D399' };
-    var UNIFORM_LEGO = { top: '#22C55E', stud: '#4ADE80', side: '#15803D', rim: '#86EFAC' };
-    var MC_GREENS = ['#5BB530', '#4EA527', '#6EC53F', '#3F8E1E', '#7CD14B', '#54AD2B'];
+    // Uniform rich green shade across every tile for Pixels and Lego Pieces (with gradients & 3D bevel depth)
+    var UNIFORM_PIXEL = { topA: '#4ADE80', topB: '#22C55E', side: '#15803D', pressA: '#22C55E', pressB: '#16A34A' };
+    var UNIFORM_LEGO = { topA: '#34D399', topB: '#16A34A', studA: '#6EE7B7', studB: '#22C55E', side: '#14532D', rim: '#DCFCE7' };
+    var MC_GREENS = ['#65D130', '#4EB324', '#82E648', '#3B8E19', '#56BF2B', '#74DC3C'];
 
     function buildMcSprites() {
       mcSprites = [];
@@ -394,9 +394,11 @@
             oc.fillRect(px * sub, py * sub, sub, sub);
           }
         }
-        oc.strokeStyle = 'rgba(20, 83, 45, 0.32)';
+        oc.strokeStyle = 'rgba(20, 83, 45, 0.36)';
         oc.lineWidth = 1;
         oc.strokeRect(0.5, 0.5, inner - 1, inner - 1);
+        oc.fillStyle = 'rgba(255, 255, 255, 0.22)';
+        oc.fillRect(1, 1, inner - 2, 2);
         mcSprites.push(off);
       }
     }
@@ -451,9 +453,9 @@
       ctx2d.clearRect(0, 0, w, h);
 
       // Calm green baseplate
-      if (activeStyle === 'lego') ctx2d.fillStyle = '#DCFCE7';
+      if (activeStyle === 'lego') ctx2d.fillStyle = '#86EFAC';
       else if (activeStyle === 'mc-grass') ctx2d.fillStyle = '#2B461A';
-      else ctx2d.fillStyle = '#ECFDF5';
+      else ctx2d.fillStyle = '#BBF7D0';
       ctx2d.fillRect(0, 0, w, h);
 
       var gap = activeStyle === 'mc-grass' ? 1 : 4;
@@ -471,7 +473,7 @@
           if (activeStyle === 'lego') {
             var lp = UNIFORM_LEGO;
             roundRectPath(ctx2d, x, y + 2, box, box, 5);
-            ctx2d.fillStyle = 'rgba(20, 83, 45, 0.22)';
+            ctx2d.fillStyle = 'rgba(5, 46, 22, 0.34)';
             ctx2d.fill();
 
             if (maxDepth - drop > 0.4) {
@@ -480,10 +482,13 @@
               ctx2d.fill();
             }
 
+            var lGrad = ctx2d.createLinearGradient(x, y + drop, x + box, y + drop + box);
+            lGrad.addColorStop(0, lp.topA);
+            lGrad.addColorStop(1, lp.topB);
             roundRectPath(ctx2d, x, y + drop, box, box, 5);
-            ctx2d.fillStyle = lp.top;
+            ctx2d.fillStyle = lGrad;
             ctx2d.fill();
-            ctx2d.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+            ctx2d.strokeStyle = 'rgba(255, 255, 255, 0.42)';
             ctx2d.lineWidth = 1;
             ctx2d.stroke();
 
@@ -491,25 +496,28 @@
             var cy = y + drop + box * 0.5;
             var sr = box * 0.25;
             ctx2d.beginPath();
-            ctx2d.arc(cx, cy + 2.2 - p * 1.1, sr, 0, Math.PI * 2);
+            ctx2d.arc(cx, cy + 2.4 - p * 1.2, sr, 0, Math.PI * 2);
             ctx2d.fillStyle = lp.side;
             ctx2d.fill();
 
+            var sGrad = ctx2d.createRadialGradient(cx - sr * 0.3, cy - 0.8 + p * 0.5 - sr * 0.3, sr * 0.1, cx, cy - 0.5 + p * 0.5, sr);
+            sGrad.addColorStop(0, lp.studA);
+            sGrad.addColorStop(1, lp.studB);
             ctx2d.beginPath();
             ctx2d.arc(cx, cy - 0.6 + p * 0.5, sr, 0, Math.PI * 2);
-            ctx2d.fillStyle = lp.stud;
+            ctx2d.fillStyle = sGrad;
             ctx2d.fill();
 
             ctx2d.beginPath();
-            ctx2d.arc(cx - sr * 0.22, cy - 0.9 + p * 0.5 - sr * 0.22, sr * 0.48, 0, Math.PI * 2);
+            ctx2d.arc(cx - sr * 0.24, cy - 0.9 + p * 0.5 - sr * 0.24, sr * 0.44, 0, Math.PI * 2);
             ctx2d.fillStyle = lp.rim;
-            ctx2d.globalAlpha = 0.55;
+            ctx2d.globalAlpha = 0.65;
             ctx2d.fill();
             ctx2d.globalAlpha = 1;
 
             if (p > 0.05) {
               roundRectPath(ctx2d, x, y + drop, box, box, 5);
-              ctx2d.fillStyle = 'rgba(20, 83, 45, ' + (p * 0.22).toFixed(3) + ')';
+              ctx2d.fillStyle = 'rgba(5, 46, 22, ' + (p * 0.28).toFixed(3) + ')';
               ctx2d.fill();
             }
           } else if (activeStyle === 'mc-grass') {
@@ -534,10 +542,10 @@
               ctx2d.fillRect(x, y + drop, box, box);
             }
           } else {
-            // 'pixels': uniform emerald keycap pixels
+            // 'pixels': rich gradient emerald keycap pixels
             var pp = UNIFORM_PIXEL;
             roundRectPath(ctx2d, x, y + 1.5, box, box + maxDepth - 1.5, 7);
-            ctx2d.fillStyle = 'rgba(5, 150, 105, 0.16)';
+            ctx2d.fillStyle = 'rgba(5, 46, 22, 0.26)';
             ctx2d.fill();
 
             if (maxDepth - drop > 0.35) {
@@ -546,17 +554,20 @@
               ctx2d.fill();
             }
 
+            var pGrad = ctx2d.createLinearGradient(x, y + drop, x, y + drop + box);
+            pGrad.addColorStop(0, p > 0.12 ? pp.pressA : pp.topA);
+            pGrad.addColorStop(1, p > 0.12 ? pp.pressB : pp.topB);
             roundRectPath(ctx2d, x, y + drop, box, box, 7);
-            ctx2d.fillStyle = p > 0.12 ? pp.press : pp.top;
+            ctx2d.fillStyle = pGrad;
             ctx2d.fill();
 
-            ctx2d.strokeStyle = p > 0.15 ? 'rgba(6, 95, 70, 0.32)' : 'rgba(255, 255, 255, 0.68)';
+            ctx2d.strokeStyle = p > 0.15 ? 'rgba(5, 46, 22, 0.40)' : 'rgba(255, 255, 255, 0.55)';
             ctx2d.lineWidth = 1;
             ctx2d.stroke();
 
             if (p > 0.05) {
               roundRectPath(ctx2d, x, y + drop, box, box, 7);
-              ctx2d.fillStyle = 'rgba(6, 95, 70, ' + (p * 0.24).toFixed(3) + ')';
+              ctx2d.fillStyle = 'rgba(5, 46, 22, ' + (p * 0.26).toFixed(3) + ')';
               ctx2d.fill();
             }
           }
@@ -617,18 +628,18 @@
         var hFov = Math.atan(Math.tan(vFov) * camera.aspect);
         var half = BOUNDS * 0.5;
         var dist = Math.min(half / Math.tan(vFov), half / Math.tan(hFov)) * 0.84 + CUBE_H * 0.45;
-        var alpha = 0.24;
+        var alpha = 0.34;
         camera.position.set(0, dist * Math.cos(alpha), dist * Math.sin(alpha));
         camera.up.set(0, 0, -1);
         camera.lookAt(0, CUBE_H * 0.2, 0);
       }
 
-      scene.background = new THREE.Color('#2E4621');
-      scene.add(new THREE.AmbientLight(0xffffff, 0.92));
-      var sun = new THREE.DirectionalLight(0xfef9c3, 1.15);
-      sun.position.set(-14, 22, 10);
+      scene.background = new THREE.Color('#1B3414');
+      scene.add(new THREE.AmbientLight(0xffffff, 0.42));
+      var sun = new THREE.DirectionalLight(0xfefce8, 0.88);
+      sun.position.set(-14, 22, 12);
       scene.add(sun);
-      var bounce = new THREE.DirectionalLight(0x86efac, 0.55);
+      var bounce = new THREE.DirectionalLight(0x86efac, 0.32);
       bounce.position.set(12, 10, -10);
       scene.add(bounce);
 
@@ -638,7 +649,7 @@
       var pressAttr = new THREE.InstancedBufferAttribute(pressArr, 1);
       geo.setAttribute('aPress', pressAttr);
 
-      var mat = new THREE.MeshPhongMaterial({ color: 0xffffff, shininess: 18 });
+      var mat = new THREE.MeshPhongMaterial({ color: 0xffffff, shininess: 22 });
       mat.onBeforeCompile = function (shader) {
         shader.vertexShader = shader.vertexShader
           .replace('#include <common>', [
@@ -646,13 +657,15 @@
             'attribute float aPress;',
             'varying float vPress;',
             'varying float vLocalY;',
-            'varying float vTopFace;'
+            'varying float vTopFace;',
+            'varying vec2 vLocalXZ;'
           ].join('\n'))
           .replace('#include <begin_vertex>', [
             '#include <begin_vertex>',
             'vPress = aPress;',
             'vLocalY = position.y;',
             'vTopFace = normal.y;',
+            'vLocalXZ = position.xz;',
             'transformed.y -= aPress * 0.88;'
           ].join('\n'));
 
@@ -661,15 +674,19 @@
             '#include <common>',
             'varying float vPress;',
             'varying float vLocalY;',
-            'varying float vTopFace;'
+            'varying float vTopFace;',
+            'varying vec2 vLocalXZ;'
           ].join('\n'))
           .replace('#include <color_fragment>', [
             '#include <color_fragment>',
-            'vec3 grassCol = vec3(0.24, 0.76, 0.35);',
-            'vec3 dirtCol = vec3(0.49, 0.30, 0.17);',
+            'vec3 grassCol = vec3(0.18, 0.72, 0.32);',
+            'vec3 dirtCol = vec3(0.45, 0.27, 0.14);',
+            'float edgeDist = max(abs(vLocalXZ.x), abs(vLocalXZ.y)) / 0.45;',
+            'float bevelShade = mix(1.06, 0.84, smoothstep(0.76, 1.0, edgeDist));',
             'float isGrassCap = step(0.88, vLocalY) + step(0.5, vTopFace);',
-            'vec3 baseCol = mix(dirtCol, grassCol, clamp(isGrassCap, 0.0, 1.0));',
-            'diffuseColor.rgb = mix(baseCol, baseCol * 0.72, clamp(vPress, 0.0, 1.0));'
+            'vec3 topShaded = grassCol * bevelShade;',
+            'vec3 baseCol = mix(dirtCol, topShaded, clamp(isGrassCap, 0.0, 1.0));',
+            'diffuseColor.rgb = mix(baseCol, baseCol * 0.68, clamp(vPress, 0.0, 1.0));'
           ].join('\n'));
       };
 
