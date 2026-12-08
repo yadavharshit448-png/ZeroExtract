@@ -656,14 +656,41 @@ section[id], div[id] { scroll-margin-top: 84px; }
 .ribbon-divider { height: 110px; width: 100%; overflow: hidden; }
 .ribbon-divider canvas { width: 100%; height: 100%; display: block; }
 
-/* 10. Download + Plushy + FaqAccordion */
-.dl-stage-wrap { position: relative; padding-top: 64px; margin-bottom: 64px; }
-.plushy-stage { position: relative; z-index: 5; display: flex; flex-direction: column; align-items: center; margin-bottom: -18px; }
-.plushy-bubble { padding: 5px 12px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.74rem; font-weight: 700; background: var(--ink); color: #FFFFFF; margin-bottom: 4px; }
-.plushy-rig { border: 0; background: transparent; padding: 0; cursor: pointer; transition: transform 0.2s ease; }
+/* 10. Download + ASMR Tactile Pixel Grid + Plushy + FaqAccordion */
+.dl-section-tactile { position: relative; overflow: hidden; }
+.dl-pixel-backdrop { position: absolute; inset: 0; z-index: 0; }
+.dl-tactile-canvas { display: block; width: 100%; height: 100%; }
+.dl-pixel-feather {
+  position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(180deg,
+    #F8FAFC 0%,
+    rgba(248, 250, 252, 0.22) 11%,
+    rgba(248, 250, 252, 0.04) 50%,
+    rgba(248, 250, 252, 0.72) 86%,
+    #F8FAFC 100%);
+}
+.dl-section-tactile > .page-frame { position: relative; z-index: 2; pointer-events: none; }
+.dl-stage-wrap { position: relative; padding-top: 64px; margin-bottom: 64px; pointer-events: none; }
+.plushy-stage { position: relative; z-index: 5; display: flex; flex-direction: column; align-items: center; margin-bottom: -18px; pointer-events: none; }
+.plushy-bubble { padding: 5px 12px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.74rem; font-weight: 700; background: var(--ink); color: #FFFFFF; margin-bottom: 4px; pointer-events: auto; }
+.plushy-rig { border: 0; background: transparent; padding: 0; cursor: pointer; transition: transform 0.2s ease; pointer-events: auto; }
 .plushy-rig:hover { transform: translateY(-4px); }
 
-.dl-card-inner { padding: clamp(24px, 4vw, 44px); }
+.dl-card { pointer-events: auto; }
+.dl-card-inner {
+  padding: clamp(24px, 4vw, 44px);
+  background: rgba(255, 255, 255, 0.90);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+}
+.dl-pixel-hint-row { display: flex; justify-content: center; margin-top: 16px; pointer-events: none; }
+.dl-pixel-pill {
+  display: inline-flex; align-items: center; gap: 8px; padding: 5px 14px; border-radius: 999px;
+  font-family: var(--font-mono); font-size: 0.72rem; font-weight: 600; color: #065F46;
+  background: rgba(255, 255, 255, 0.90); border: 1px solid rgba(16, 185, 129, 0.25);
+  box-shadow: 0 8px 20px -12px rgba(15, 23, 42, 0.16);
+}
+.dl-pixel-dot { width: 7px; height: 7px; border-radius: 50%; background: #10B981; box-shadow: 0 0 8px rgba(16, 185, 129, 0.75); }
+.faq-section { pointer-events: auto; }
 .dl-header { max-width: 640px; margin-bottom: 24px; }
 .dl-header .section-title { text-align: left; }
 .os-tabs { display: inline-flex; padding: 4px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); margin-bottom: 22px; flex-wrap: wrap; }

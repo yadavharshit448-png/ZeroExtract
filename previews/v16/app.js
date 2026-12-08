@@ -8,6 +8,7 @@
   var nowFn = typeof performance !== 'undefined' && performance && typeof performance.now === 'function' ? function () { return performance.now(); } : function () { return Date.now(); };
   var raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : function () { return 0; });
   var caf = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : (window.cancelAnimationFrame ? window.cancelAnimationFrame.bind(window) : function () {});
+  var tactileAudio = null;
 
   /* 0. Scroll Progress */
   var scrollProg = document.getElementById('scroll-progress');
@@ -333,6 +334,230 @@
         playPressSound(styleName, panX, pitchSeed, 0.75 * falloff, k * 0.012, true);
       }
     }
+
+    function routeWithPan(ctx, vol, normX, atTime) {
+      var out = ctx.createGain();
+      out.gain.setValueAtTime(vol, atTime);
+      if (typeof ctx.createStereoPanner === 'function') {
+        var pan = ctx.createStereoPanner();
+        pan.pan.setValueAtTime(Math.max(-0.5, Math.min(0.5, ((normX || 0.5) - 0.5) * 0.9)), atTime);
+        out.connect(pan);
+        pan.connect(ctx.destination);
+      } else {
+        out.connect(ctx.destination);
+      }
+      return out;
+    }
+
+    var lastHoverSoundAt = 0;
+    function playPixelHoverTick(normX, seedVal) {
+      if (!soundEnabled) return;
+      var nowMs = nowFn();
+      if (nowMs - lastHoverSoundAt < 48) return;
+      var ctx = ensureAudioContext(false);
+      if (!ctx || ctx.state !== 'running') return;
+      lastHoverSoundAt = nowMs;
+
+      var t = ctx.currentTime;
+      var out = routeWithPan(ctx, 0.065, normX, t);
+      var freq = 860 + (seedVal || 0.5) * 340;
+      var osc = ctx.createOscillator();
+      var g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.62, t + 0.022);
+      g.gain.setValueAtTime(0.65, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.024);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(t);
+      osc.stop(t + 0.028);
+    }
+
+    function playPixelRevealCascade(normX) {
+      if (!soundEnabled) return;
+      var ctx = ensureAudioContext(true);
+      if (!ctx) return;
+      var fire = function () {
+        if (ctx.state !== 'running') return;
+        var base = ctx.currentTime;
+        var notes = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51];
+        for (var i = 0; i < notes.length; i++) {
+          var t = base + i * 0.044;
+          var spread = Math.max(0.08, Math.min(0.92, (normX || 0.5) + ((i % 3) - 1) * 0.16));
+          var out = routeWithPan(ctx, 0.13 - i * 0.009, spread, t);
+          var osc = ctx.createOscillator();
+          var g = ctx.createGain();
+          osc.type = i < 2 ? 'triangle' : 'sine';
+          osc.frequency.setValueAtTime(notes[i], t);
+          osc.frequency.exponentialRampToValueAtTime(notes[i] * 0.72, t + 0.048);
+          g.gain.setValueAtTime(0.62, t);
+          g.gain.exponentialRampToValueAtTime(0.001, t + 0.052);
+          osc.connect(g);
+          g.connect(out);
+          osc.start(t);
+          osc.stop(t + 0.056);
+
+          if (noiseBuffer) {
+            var nSrc = ctx.createBufferSource();
+            nSrc.buffer = noiseBuffer;
+            var bp = ctx.createBiquadFilter();
+            bp.type = 'bandpass';
+            bp.frequency.setValueAtTime(1900 + i * 240, t);
+            bp.Q.setValueAtTime(2.6, t);
+            var ng = ctx.createGain();
+            ng.gain.setValueAtTime(0.45, t);
+            ng.gain.exponentialRampToValueAtTime(0.001, t + 0.018);
+            nSrc.connect(bp);
+            bp.connect(ng);
+            ng.connect(out);
+            nSrc.start(t, (i * 0.011) % 0.08, 0.022);
+            nSrc.stop(t + 0.024);
+          }
+        }
+      };
+      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+        ctx.resume().then(function () { updateSoundUI(); fire(); }).catch(function () {});
+      } else {
+        fire();
+      }
+    }
+
+    function playPixelSealSound(normX) {
+      if (!soundEnabled) return;
+      var ctx = ensureAudioContext(true);
+      if (!ctx || ctx.state !== 'running') return;
+      var base = ctx.currentTime;
+      var notes = [880.0, 659.25, 493.88];
+      for (var i = 0; i < notes.length; i++) {
+        var t = base + i * 0.036;
+        var out = routeWithPan(ctx, 0.10, normX || 0.7, t);
+        var osc = ctx.createOscillator();
+        var g = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(notes[i], t);
+        osc.frequency.exponentialRampToValueAtTime(notes[i] * 0.68, t + 0.038);
+        g.gain.setValueAtTime(0.55, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.04);
+        osc.connect(g);
+        g.connect(out);
+        osc.start(t);
+        osc.stop(t + 0.044);
+      }
+    }
+
+    var lastGlideAt = 0;
+    function playGlideSwitchSound(cellIdx, totalCells, normX) {
+      if (!soundEnabled) return;
+      var nowMs = nowFn();
+      if (nowMs - lastGlideAt < 28) return;
+      var ctx = ensureAudioContext(false);
+      if (!ctx || ctx.state !== 'running') return;
+      lastGlideAt = nowMs;
+
+      var t = ctx.currentTime;
+      var scale = [0, 2, 4, 7, 9, 12, 14, 16];
+      var deg = scale[Math.max(0, cellIdx) % scale.length];
+      var freq = 392.0 * Math.pow(2, deg / 12);
+      var out = routeWithPan(ctx, 0.14, normX, t);
+
+      var osc = ctx.createOscillator();
+      var g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.86, t + 0.055);
+      g.gain.setValueAtTime(0.62, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(t);
+      osc.stop(t + 0.065);
+
+      var clickOsc = ctx.createOscillator();
+      var cg = ctx.createGain();
+      clickOsc.type = 'triangle';
+      clickOsc.frequency.setValueAtTime(1650 + (cellIdx % 4) * 140, t);
+      clickOsc.frequency.exponentialRampToValueAtTime(720, t + 0.015);
+      cg.gain.setValueAtTime(0.32, t);
+      cg.gain.exponentialRampToValueAtTime(0.001, t + 0.018);
+      clickOsc.connect(cg);
+      cg.connect(out);
+      clickOsc.start(t);
+      clickOsc.stop(t + 0.02);
+    }
+
+    var lastAsmrAt = 0;
+    function playAsmrPixelTap(normX, seedVal, strength, delaySec, bypassCooldown) {
+      if (!soundEnabled) return;
+      var nowMs = nowFn();
+      if (!bypassCooldown && nowMs - lastAsmrAt < 28) return;
+      var ctx = ensureAudioContext(false);
+      if (!ctx || ctx.state !== 'running') return;
+      if (!bypassCooldown) lastAsmrAt = nowMs;
+
+      var t = ctx.currentTime + (delaySec || 0);
+      var scale = [0, 2, 4, 7, 9, 12];
+      var deg = scale[Math.floor((seedVal || 0.4) * scale.length) % scale.length];
+      var ratio = Math.pow(2, deg / 12);
+      var vol = Math.min(0.20, Math.max(0.045, 0.14 * (strength || 1)));
+      var out = routeWithPan(ctx, vol, normX, t);
+
+      // Ceramic keycap ASMR thock + gentle bell resonance
+      var body = ctx.createOscillator();
+      var bg = ctx.createGain();
+      body.type = 'sine';
+      body.frequency.setValueAtTime(360 * ratio, t);
+      body.frequency.exponentialRampToValueAtTime(150 * ratio, t + 0.036);
+      bg.gain.setValueAtTime(0.70, t);
+      bg.gain.exponentialRampToValueAtTime(0.001, t + 0.04);
+      body.connect(bg);
+      bg.connect(out);
+      body.start(t);
+      body.stop(t + 0.044);
+
+      if (noiseBuffer) {
+        var src = ctx.createBufferSource();
+        src.buffer = noiseBuffer;
+        var bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(2150 * ratio, t);
+        bp.Q.setValueAtTime(3.2, t);
+        var ng = ctx.createGain();
+        ng.gain.setValueAtTime(0.42, t);
+        ng.gain.exponentialRampToValueAtTime(0.001, t + 0.015);
+        src.connect(bp);
+        bp.connect(ng);
+        ng.connect(out);
+        src.start(t);
+        src.stop(t + 0.018);
+      }
+    }
+
+    function playAsmrRingSound(normX, ringIdx, maxRings) {
+      if (!soundEnabled) return;
+      var ctx = ensureAudioContext(false);
+      if (!ctx || ctx.state !== 'running') return;
+      var falloff = Math.max(0.26, 1.0 - (ringIdx / Math.max(1, maxRings)) * 0.72);
+      var count = ringIdx === 0 ? 1 : Math.min(3, 1 + Math.floor(ringIdx * 0.45));
+      for (var k = 0; k < count; k++) {
+        var frac = count === 1 ? 0 : (k / (count - 1) - 0.5) * 0.34;
+        var panX = Math.max(0.06, Math.min(0.94, normX + frac));
+        var pitchSeed = ((ringIdx + k * 2) % 6) / 6;
+        playAsmrPixelTap(panX, pitchSeed, 0.75 * falloff, k * 0.014, true);
+      }
+    }
+
+    tactileAudio = {
+      arm: function () { return ensureAudioContext(true); },
+      isEnabled: function () { return soundEnabled; },
+      playPress: playPressSound,
+      playPixelHover: playPixelHoverTick,
+      playPixelReveal: playPixelRevealCascade,
+      playPixelSeal: playPixelSealSound,
+      playGlideStep: playGlideSwitchSound,
+      playAsmrPixel: playAsmrPixelTap,
+      playAsmrRing: playAsmrRingSound
+    };
 
     if (soundBtn) {
       soundBtn.addEventListener('click', function () {
@@ -1560,9 +1785,40 @@
     }
     requestAnimationFrame(shimmer);
 
+    var lastHoverIdx = -1;
+    function restoreHoverIdx() {
+      if (lastHoverIdx >= 0 && lastHoverIdx < cols * rows && state === 'sealed') {
+        paintCell(lastHoverIdx, shade(lastHoverIdx));
+      }
+      lastHoverIdx = -1;
+    }
+
+    card.addEventListener('pointermove', function (e) {
+      if (state !== 'sealed' || cols <= 0 || rows <= 0) return;
+      var r = card.getBoundingClientRect();
+      var col = Math.floor((e.clientX - r.left) / cell);
+      var row = Math.floor((e.clientY - r.top) / cell);
+      if (col < 0 || col >= cols || row < 0 || row >= rows) return;
+      var idx = row * cols + col;
+      if (idx !== lastHoverIdx) {
+        restoreHoverIdx();
+        lastHoverIdx = idx;
+        paintCell(idx, pal.twinkle);
+        if (tactileAudio) {
+          tactileAudio.playPixelHover((e.clientX - r.left) / Math.max(1, r.width), ((col + row) % 6) / 6);
+        }
+      }
+    }, { passive: true });
+    card.addEventListener('pointerleave', restoreHoverIdx);
+
     function revealFrom(ox, oy) {
       if (state !== 'sealed') return;
+      lastHoverIdx = -1;
       state = 'revealing'; card.classList.add('is-revealed');
+      if (tactileAudio) {
+        tactileAudio.arm();
+        tactileAudio.playPixelReveal(ox / Math.max(1, w));
+      }
       if (reduced) { state = 'open'; ctx.clearRect(0, 0, w, h); return; }
       var reach = Math.max(Math.hypot(ox, oy), Math.hypot(w - ox, oy), Math.hypot(ox, h - oy), Math.hypot(w - ox, h - oy)) || 1;
       var count = cols * rows, times = new Float32Array(count), order = new Uint32Array(count);
@@ -1594,6 +1850,10 @@
     if (hideBtn) {
       hideBtn.addEventListener('click', function (e) {
         e.stopPropagation(); state = 'sealed'; card.classList.remove('is-revealed'); paintAll();
+        if (tactileAudio) {
+          tactileAudio.arm();
+          tactileAudio.playPixelSeal(0.85);
+        }
       });
     }
   });
@@ -1604,20 +1864,30 @@
     var pill = document.getElementById('v14-hg-pill');
     if (grid && pill) {
       var cells = Array.from(grid.querySelectorAll('.hg-cell'));
-      function moveTo(cell) {
+      var activeHgCell = cells[0] || null;
+      function moveTo(cell, withSound) {
         var gr = grid.getBoundingClientRect(), cr = cell.getBoundingClientRect();
         pill.style.opacity = '1';
         pill.style.transform = 'translate(' + (cr.left - gr.left) + 'px,' + (cr.top - gr.top) + 'px)';
         pill.style.width = cr.width + 'px'; pill.style.height = cr.height + 'px';
         pill.style.backgroundColor = cell.getAttribute('data-hg-color') || '#2563EB';
         cells.forEach(function (c) { c.classList.toggle('is-active', c === cell); });
+        if (withSound && cell !== activeHgCell && tactileAudio) {
+          var normX = (cr.left + cr.width * 0.5 - gr.left) / Math.max(1, gr.width);
+          tactileAudio.playGlideStep(cells.indexOf(cell), cells.length, normX);
+        }
+        activeHgCell = cell;
       }
       cells.forEach(function (c) {
-        c.addEventListener('mouseenter', function () { moveTo(c); });
-        c.addEventListener('focus', function () { moveTo(c); });
+        c.addEventListener('mouseenter', function () { moveTo(c, true); });
+        c.addEventListener('focus', function () { moveTo(c, true); });
+        c.addEventListener('pointerdown', function () {
+          if (tactileAudio) tactileAudio.arm();
+          moveTo(c, true);
+        }, { passive: true });
       });
-      window.addEventListener('resize', function () { var act = grid.querySelector('.hg-cell.is-active') || cells[0]; if (act) moveTo(act); });
-      if (cells[0]) setTimeout(function () { moveTo(cells[0]); }, 80);
+      window.addEventListener('resize', function () { var act = grid.querySelector('.hg-cell.is-active') || cells[0]; if (act) moveTo(act, false); });
+      if (cells[0]) setTimeout(function () { moveTo(cells[0], false); }, 80);
     }
 
     var rCanvas = document.getElementById('v14-twisting-ribbon');
@@ -1677,13 +1947,215 @@
       }, { passive: true });
     }
     if (plushyBtn && plushyBubble) {
-      plushyBtn.addEventListener('click', function () { qi = (qi + 1) % quotes.length; plushyBubble.textContent = quotes[qi]; });
+      plushyBtn.addEventListener('click', function () {
+        qi = (qi + 1) % quotes.length; plushyBubble.textContent = quotes[qi];
+        if (tactileAudio) { tactileAudio.arm(); tactileAudio.playAsmrPixel(0.5, qi / 4, 1.0, 0, true); }
+      });
     }
+
+    /* Download Section ASMR Tactile Pixel Grid */
+    (function initDownloadPixelGrid() {
+      var dlSec = document.getElementById('download');
+      var dlCanvas = document.getElementById('v16-dl-pixel-canvas');
+      if (!dlSec || !dlCanvas) return;
+      var ctx = dlCanvas.getContext('2d');
+      var cellSize = 36, cols = 0, rows = 0, offX = 0, offY = 0;
+      var dCells = [], waves = [], hovered = -1, dirty = true, inView = false;
+
+      var DL_PALETTE = [
+        { top: '#EFF6FF', side: '#93C5FD', press: '#BAE6FD', glow: '#38BDF8' },
+        { top: '#ECFDF5', side: '#6EE7B7', press: '#A7F3D0', glow: '#10B981' },
+        { top: '#F0FDF4', side: '#86EFAC', press: '#BBF7D0', glow: '#22C55E' },
+        { top: '#F0F9FF', side: '#7DD3FC', press: '#BAE6FD', glow: '#0284C7' }
+      ];
+
+      function dlHash(c, r) {
+        var h = Math.sin(c * 91.7 + r * 213.3) * 19583.412;
+        return h - Math.floor(h);
+      }
+
+      function rebuildDlGrid() {
+        var w = Math.max(1, dlCanvas.clientWidth || dlSec.clientWidth);
+        var h = Math.max(1, dlCanvas.clientHeight || dlSec.clientHeight);
+        var dpr = Math.min(window.devicePixelRatio || 1, 2);
+        dlCanvas.width = Math.floor(w * dpr);
+        dlCanvas.height = Math.floor(h * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        cellSize = w < 680 ? 28 : 36;
+        cols = Math.ceil(w / cellSize) + 2;
+        rows = Math.ceil(h / cellSize) + 2;
+        offX = Math.floor((w - cols * cellSize) * 0.5);
+        offY = Math.floor((h - rows * cellSize) * 0.5);
+
+        dCells = new Array(cols * rows);
+        for (var r = 0; r < rows; r++) {
+          for (var c = 0; c < cols; c++) {
+            var n = dlHash(c, r);
+            dCells[r * cols + c] = {
+              press: 0,
+              vel: 0,
+              seed: n,
+              pal: DL_PALETTE[Math.floor(n * DL_PALETTE.length) % DL_PALETTE.length]
+            };
+          }
+        }
+        hovered = -1;
+        dirty = true;
+      }
+
+      function drawDlGrid() {
+        var w = dlCanvas.width / Math.min(window.devicePixelRatio || 1, 2);
+        var h = dlCanvas.height / Math.min(window.devicePixelRatio || 1, 2);
+        ctx.fillStyle = '#F8FAFC';
+        ctx.fillRect(0, 0, w, h);
+
+        var gap = 3, pad = 1.5;
+        for (var r = 0; r < rows; r++) {
+          var y0 = offY + r * cellSize;
+          if (y0 > h || y0 + cellSize < 0) continue;
+          for (var c = 0; c < cols; c++) {
+            var x0 = offX + c * cellSize;
+            if (x0 > w || x0 + cellSize < 0) continue;
+            var cell = dCells[r * cols + c];
+            var p = cell.press;
+            var drop = p * 5.2;
+            var rx = x0 + pad, ry = y0 + pad, bw = cellSize - gap, bh = cellSize - gap;
+            var pal = cell.pal;
+
+            // Subtle recessed socket & depth lip
+            ctx.fillStyle = p > 0.05 ? pal.side : '#E2E8F0';
+            ctx.beginPath();
+            if (ctx.roundRect) ctx.roundRect(rx, ry + 2.5, bw, bh, 7);
+            else ctx.rect(rx, ry + 2.5, bw, bh);
+            ctx.fill();
+
+            // Keycap top surface
+            ctx.fillStyle = p > 0.16 ? pal.press : pal.top;
+            ctx.beginPath();
+            if (ctx.roundRect) ctx.roundRect(rx, ry + drop - (1 - p) * 1.4, bw, bh, 7);
+            else ctx.rect(rx, ry + drop - (1 - p) * 1.4, bw, bh);
+            ctx.fill();
+
+            ctx.strokeStyle = p > 0.18 ? pal.glow : 'rgba(15, 23, 42, 0.07)';
+            ctx.lineWidth = p > 0.18 ? 1.4 : 1;
+            ctx.stroke();
+          }
+        }
+      }
+
+      function pressDlCell(idx, strength, playSound) {
+        if (idx < 0 || idx >= dCells.length) return;
+        var cell = dCells[idx];
+        cell.press = Math.max(cell.press, 0.36);
+        cell.vel = reduced ? 0 : 12 * (strength || 1);
+        dirty = true;
+        if (playSound && tactileAudio) {
+          var rect = dlCanvas.getBoundingClientRect();
+          var nx = ((idx % cols) * cellSize + offX) / Math.max(1, rect.width || dlCanvas.clientWidth);
+          tactileAudio.playAsmrPixel(nx, ((idx % 6) / 6), strength || 0.9, 0, false);
+        }
+      }
+
+      dlSec.addEventListener('pointermove', function (e) {
+        var rect = dlCanvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        var col = Math.floor((e.clientX - rect.left - offX) / cellSize);
+        var row = Math.floor((e.clientY - rect.top - offY) / cellSize);
+        if (col < 0 || col >= cols || row < 0 || row >= rows) { hovered = -1; return; }
+        var idx = row * cols + col;
+        if (idx !== hovered) {
+          hovered = idx;
+          pressDlCell(idx, 0.92, true);
+        }
+      }, { passive: true });
+
+      dlSec.addEventListener('pointerdown', function (e) {
+        if (tactileAudio) tactileAudio.arm();
+        if (e.target && typeof e.target.closest === 'function' && e.target.closest('a, button, input, code, .dl-card')) return;
+        var rect = dlCanvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        var nx = (e.clientX - rect.left) / rect.width;
+        var col = Math.floor((e.clientX - rect.left - offX) / cellSize);
+        var row = Math.floor((e.clientY - rect.top - offY) / cellSize);
+        if (col >= 0 && col < cols && row >= 0 && row < rows) {
+          var idx = row * cols + col;
+          hovered = idx;
+          pressDlCell(idx, 1.2, false);
+          waves.push({ cx: col, cy: row, age: 0, speed: reduced ? 24 : 13.0, maxR: 9.0, band: 1.5, lastRing: -1, normX: nx });
+          if (waves.length > 5) waves.shift();
+          dirty = true;
+        }
+      }, { passive: true });
+
+      dlSec.addEventListener('pointerleave', function () { hovered = -1; });
+      onWin('resize', rebuildDlGrid);
+      rebuildDlGrid();
+      drawDlGrid();
+
+      if ('IntersectionObserver' in window) {
+        new IntersectionObserver(function (entries) {
+          inView = entries[0].isIntersecting;
+          if (inView) dirty = true;
+        }, { rootMargin: '150px' }).observe(dlSec);
+      } else {
+        inView = true;
+      }
+
+      var lastDlNow = nowFn();
+      function stepDl(now) {
+        var dt = Math.min((now - lastDlNow) / 1000, 0.05);
+        lastDlNow = now;
+        if ((inView || waves.length) && !document.hidden) {
+          for (var wIdx = waves.length - 1; wIdx >= 0; wIdx--) {
+            var wv = waves[wIdx];
+            wv.age += dt;
+            var rNow = wv.age * wv.speed;
+            var ring = Math.floor(rNow);
+            if (ring > wv.lastRing && ring <= wv.maxR) {
+              wv.lastRing = ring;
+              if (tactileAudio) tactileAudio.playAsmrRing(wv.normX, ring, wv.maxR);
+            }
+            if (rNow > wv.maxR + wv.band) waves.splice(wIdx, 1);
+          }
+          var moving = false;
+          for (var i = 0; i < dCells.length; i++) {
+            var cObj = dCells[i];
+            var target = i === hovered ? 0.85 : 0;
+            if (waves.length) {
+              var cc = i % cols, cr = Math.floor(i / cols);
+              for (var k = 0; k < waves.length; k++) {
+                var wObj = waves[k];
+                var d = Math.hypot(cc - wObj.cx, cr - wObj.cy);
+                var diff = Math.abs(d - wObj.age * wObj.speed);
+                if (diff < wObj.band && d <= wObj.maxR) {
+                  var wt = Math.cos((diff / wObj.band) * Math.PI * 0.5) * Math.max(0.28, 1 - (d / wObj.maxR) * 0.65);
+                  if (wt > target) target = wt;
+                }
+              }
+            }
+            if (reduced) {
+              if (Math.abs(cObj.press - target) > 0.001) { cObj.press = target; moving = true; }
+            } else if (cObj.press > 0.001 || Math.abs(cObj.vel) > 0.001 || target > 0) {
+              var acc = (target - cObj.press) * 200 - cObj.vel * 19;
+              cObj.vel += acc * dt;
+              cObj.press = Math.max(0, Math.min(1.05, cObj.press + cObj.vel * dt));
+              if (target === 0 && cObj.press < 0.002 && Math.abs(cObj.vel) < 0.01) {
+                cObj.press = 0; cObj.vel = 0;
+              } else { moving = true; }
+            }
+          }
+          if (moving || dirty) { drawDlGrid(); dirty = false; }
+        }
+        raf(stepDl);
+      }
+      raf(stepDl);
+    })();
 
     var dlTabs = Array.from(document.querySelectorAll('[data-dl-tab]'));
     var dlPanels = document.querySelectorAll('[data-dl-panel]');
     if (dlTabs.length) {
-      var selectDownloadTab = function (tab) {
+      var selectDownloadTab = function (tab, withSound) {
         var target = tab.getAttribute('data-dl-tab');
         dlTabs.forEach(function (candidate) {
           var selected = candidate === tab;
@@ -1694,9 +2166,13 @@
         dlPanels.forEach(function (panel) {
           panel.hidden = panel.getAttribute('data-dl-panel') !== target;
         });
+        if (withSound && tactileAudio) {
+          tactileAudio.arm();
+          tactileAudio.playAsmrPixel(0.5, dlTabs.indexOf(tab) / Math.max(1, dlTabs.length), 0.9, 0, true);
+        }
       };
       dlTabs.forEach(function (tab, index) {
-        tab.addEventListener('click', function () { selectDownloadTab(tab); });
+        tab.addEventListener('click', function () { selectDownloadTab(tab, true); });
         tab.addEventListener('keydown', function (event) {
           var next;
           if (event.key === 'ArrowRight') next = (index + 1) % dlTabs.length;
@@ -1705,7 +2181,7 @@
           else if (event.key === 'End') next = dlTabs.length - 1;
           else return;
           if (typeof event.preventDefault === 'function') event.preventDefault();
-          selectDownloadTab(dlTabs[next]);
+          selectDownloadTab(dlTabs[next], true);
           dlTabs[next].focus();
         });
       });
@@ -1735,6 +2211,7 @@
         if (labelSpan) labelSpan.textContent = 'Copied!';
         else btn.textContent = 'Copied!';
         if (dlCopyStatus) dlCopyStatus.textContent = 'Copied to clipboard.';
+        if (tactileAudio) { tactileAudio.arm(); tactileAudio.playAsmrPixel(0.7, 0.8, 0.95, 0, true); }
         setTimeout(function () {
           if (labelSpan) labelSpan.textContent = idleText;
           else btn.textContent = idleText;
@@ -1759,6 +2236,7 @@
           btn.setAttribute('aria-expanded', 'true');
           btn.querySelector('.faq-pm').textContent = '\u2212';
         }
+        if (tactileAudio) { tactileAudio.arm(); tactileAudio.playAsmrPixel(0.5, isOpen ? 0.2 : 0.65, 0.85, 0, true); }
       });
     });
   })();
