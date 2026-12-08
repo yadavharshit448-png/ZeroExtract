@@ -131,8 +131,14 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/quota"
           hdiutil create -size 500m -fs APFS -volname ZeroExtractQuota "$RUNNER_TEMP/quota.dmg"
-          hdiutil attach "$RUNNER_TEMP/quota.dmg" -readwrite -nobrowse -mountpoint "$RUNNER_TEMP/quota"
-          trap 'hdiutil detach "$RUNNER_TEMP/quota"' EXIT
+          for attempt in 1 2 3 4 5; do
+            if hdiutil attach "$RUNNER_TEMP/quota.dmg" -readwrite -nobrowse -mountpoint "$RUNNER_TEMP/quota"; then
+              break
+            fi
+            test "$attempt" -lt 5
+            sleep 2
+          done
+          trap 'hdiutil detach "$RUNNER_TEMP/quota" || hdiutil detach -force "$RUNNER_TEMP/quota" || true' EXIT
           ZEROEXTRACT_QUOTA_ROOT="$RUNNER_TEMP/quota" python -m pytest tests/unit/test_store_recovery.py -k real_quota
 
   test-gui:
@@ -257,12 +263,18 @@ jobs:
           mountpoint="$RUNNER_TEMP/zeroextract-image"
           installation="$RUNNER_TEMP/Test Applications"
           mkdir "$mountpoint" "$installation"
-          hdiutil attach "$image" -readonly -nobrowse -mountpoint "$mountpoint"
-          trap 'hdiutil detach "$mountpoint"' EXIT
+          for attempt in 1 2 3 4 5; do
+            if hdiutil attach "$image" -readonly -nobrowse -mountpoint "$mountpoint"; then
+              break
+            fi
+            test "$attempt" -lt 5
+            sleep 2
+          done
+          trap 'hdiutil detach "$mountpoint" || hdiutil detach -force "$mountpoint" || true' EXIT
           test "$(readlink "$mountpoint/Applications")" = /Applications
           ditto "$mountpoint/ZeroExtract.app" "$installation/ZeroExtract.app"
           # Unmount before launching the copy so GUI processes cannot hold the image busy.
-          hdiutil detach "$mountpoint"
+          hdiutil detach "$mountpoint" || hdiutil detach -force "$mountpoint"
           trap - EXIT
           python tests/smoke_macos_app.py "$installation/ZeroExtract.app" "$RELEASE_VERSION" "${{ matrix.arch }}"
 
