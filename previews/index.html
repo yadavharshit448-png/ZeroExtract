@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>ZeroExtract — Website Versions Hub (V14 Live + Locked V12 &amp; Classic Live + V1–V15)</title>
+  <title>ZeroExtract — Website Versions Hub (V16 Tactile Green + V14 Live + Locked V12 &amp; Classic Live)</title>
   <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -119,13 +119,14 @@
   <main class="grid-wrap">
     <div class="controls-row">
       <div class="filter-pills" role="group" aria-label="Filter rounds">
-        <button type="button" class="filter-btn is-active" data-filter="all">All Versions (16)</button>
+        <button type="button" class="filter-btn is-active" data-filter="all">All Versions (17)</button>
         <button type="button" class="filter-btn" data-filter="locked">Locked Favorites (3)</button>
-        <button type="button" class="filter-btn" data-filter="r3">V11–V15</button>
+        <button type="button" class="filter-btn" data-filter="r3">V11–V16</button>
         <button type="button" class="filter-btn" data-filter="r2">V5–V10 (With Video)</button>
         <button type="button" class="filter-btn" data-filter="r1">V1–V4</button>
       </div>
       <div class="tabs" role="tablist" aria-label="Quick version switcher">
+        <button type="button" class="tab-btn" data-v="v16">V16 <span class="score-pill">GREEN</span></button>
         <button type="button" class="tab-btn is-active" data-v="v14">V14 <span class="score-pill">LIVE · LOCKED</span></button>
         <button type="button" class="tab-btn" data-v="v12">V12 <span class="score-pill">LOCKED</span></button>
         <button type="button" class="tab-btn" data-v="classic-live">Classic <span class="score-pill">LOCKED</span></button>
@@ -146,6 +147,16 @@
     </div>
 
     <div class="cards">
+      <button type="button" class="card" data-v="v16" data-round="r3">
+        <div class="card-top">
+          <div class="swatches"><span class="sw" style="background:#ECFDF5"></span><span class="sw" style="background:#22C55E"></span><span class="sw" style="background:#16A34A"></span></div>
+          <span class="video-tag">NEW · TACTILE</span>
+        </div>
+        <h2>V16 · Tactile Green Grid Edition</h2>
+        <p>Live V14 clone with static green hover-press grid &amp; Web Audio clicks in 4 styles: Pixels, Lego Pieces, Minecraft Grass &amp; 3D Voxel Grass.</p>
+        <div class="card-foot"><span>New · v0.4.0</span><span>./v16/</span></div>
+      </button>
+
       <button type="button" class="card is-active" data-v="v14" data-round="r3" data-locked="true">
         <div class="card-top">
           <div class="swatches"><span class="sw" style="background:#F8FAFC"></span><span class="sw" style="background:#0284C7"></span><span class="sw" style="background:#059669"></span></div>
@@ -333,6 +344,7 @@
 
   <script>
     var meta = {
+      v16: 'V16 · Tactile Green Grid Edition (4 Styles + Web Audio)',
       'classic-live': 'Classic Live · Geist v0.4.0 (Locked)',
       v15: 'V15 · Swiss Kinetic & Studio Edition',
       v14: 'V14 · Daylight Atelier Edition (Active Live · Locked)',

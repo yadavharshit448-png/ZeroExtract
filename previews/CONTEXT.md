@@ -7,7 +7,7 @@ locked_versions: [classic-live, v12, v14]
 
 # Website Versions Archive (Isolated from Live `docs/`)
 
-Isolated archive holding all 15 redesign iterations (`v1`–`v15`) plus the outgoing classic live site (`classic-live`). Kept completely separate from `docs/` (Vercel production `outputDirectory`), `.vercelignore` (`!/docs/`), and Python packages (`MANIFEST.in` `prune previews`).
+Isolated archive holding all redesign iterations (`v1`–`v16`) plus the outgoing classic live site (`classic-live`). Kept completely separate from `docs/` (Vercel production `outputDirectory`), `.vercelignore` (`!/docs/`), and Python packages (`MANIFEST.in` `prune previews`).
 
 ## Inputs
 
@@ -27,10 +27,11 @@ These three folders are **locked** (`status: locked`). Never overwrite, refactor
 | `v12/` | Antigravity Studio edition (White + Typewriter + Film + Plushy) | [v12/CONTEXT.md](v12/CONTEXT.md) |
 | `v14/` | Daylight Atelier edition (**Active live site in `docs/`**) | [v14/CONTEXT.md](v14/CONTEXT.md) |
 
-## All Stored Versions (`_index.md` + `v1`–`v15`)
+## All Stored Versions (`_index.md` + `v1`–`v16`)
 
 - Showcase hub: [index.html](index.html)
 - Locked index: [_index.md](_index.md)
+- Active candidate: [v16/CONTEXT.md](v16/CONTEXT.md) (Tactile Green Grid: Pixels, Lego Pieces, Minecraft Grass, Voxel Grass + Web Audio)
 - Experimental iterations: `v1/` through `v11/`, `v13/`, `v15/` (read-only historical snapshots)
 
 ## Process: Switching Live `docs/` to a Locked Version

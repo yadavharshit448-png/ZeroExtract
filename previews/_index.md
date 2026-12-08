@@ -4,3 +4,4 @@
 - [Classic Live (v0.4.0 Geist Light)](classic-live/CONTEXT.md) - Locked snapshot of the outgoing live docs/ website before switching live to V14. (locked)
 - [V12 (Antigravity Studio Edition)](v12/CONTEXT.md) - Locked golden website version with white particle field, typewriter reveal, 3D vault, and plushy. (locked)
 - [V14 (Daylight Atelier Edition)](v14/CONTEXT.md) - Locked golden website version currently active as live production in docs/. (locked)
+- [V16 (Tactile Green Grid Edition)](v16/CONTEXT.md) - Clone of live V14 with a static, cursor-depressible green hero grid (Pixels, Lego Pieces, Minecraft Grass, Voxel Grass) and Web Audio API sound synthesis. (active)
