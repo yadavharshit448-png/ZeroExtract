@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ZeroExtract v0.3.2 — Nordic Daylight Ceramic &amp; Terracotta</title>
+  <meta name="description" content="Unpack huge archives in-place without doubling your free disk space. Verified 0-byte preflight, live tail truncation, and crash-safe recovery.">
+  <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="../assets/shared-v11.css">
+  <script src="../assets/shared-v11.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="site-header" id="top">
+    <div class="header-inner">
+      <a class="brand" href="#top">
+        <img src="../assets/favicon.svg" alt="" width="28" height="28" class="brand-mark">
+        <span class="brand-text">ZeroExtract</span>
+        <span class="version-pill">v0.3.2</span>
+      </a>
+
+      <nav class="desktop-nav" aria-label="Primary navigation">
+        <a href="#studio-theater">Studio Demo</a>
+        <a href="#volume-plinth">Volume Plinth</a>
+        <a href="#format-wizard">Format Wizard</a>
+        <a href="#safety-architecture">Safety</a>
+      </nav>
+
+      <div class="header-actions">
+        <button type="button" class="btn btn-quiet" data-open-safety>Safety &amp; SHA-256</button>
+        <a class="btn btn-teal" href="https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.3.2/ZeroExtract-0.3.2-windows-x86_64.exe">
+          Download EXE
+        </a>
+        <button type="button" class="mobile-toggle" id="mobile-menu-toggle" aria-expanded="false" aria-controls="mobile-drawer" aria-label="Toggle navigation menu">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <line x1="4" y1="7" x2="20" y2="7"></line>
+            <line x1="4" y1="12" x2="20" y2="12"></line>
+            <line x1="4" y1="17" x2="20" y2="17"></line>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="mobile-drawer" id="mobile-drawer" hidden>
+      <a href="#studio-theater">Studio Demo</a>
+      <a href="#volume-plinth">Volume Plinth</a>
+      <a href="#format-wizard">Format Wizard</a>
+      <a href="#safety-architecture">Safety Architecture</a>
+      <button type="button" class="drawer-action" data-open-safety>Safety &amp; Checksum Sheet</button>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <!-- BAND 1: WARM LIMESTONE HERO -->
+    <section class="band band-limestone hero-band">
+      <div class="container hero-grid">
+        <div class="hero-copy ceramic-reveal">
+          <p class="eyebrow">
+            <span class="eyebrow-dot" aria-hidden="true"></span>
+            Zero-Extra-Space Archive Extractor &middot; MIT Open Source
+          </p>
+          <h1 class="display-title">
+            Unpack massive archives <em>without</em> doubling your disk.
+          </h1>
+          <p class="lead">
+            Standard extractors fail when a 50&nbsp;GB download sits on a drive with 55&nbsp;GB free. ZeroExtract verifies every header and checksum upfront, unpacks tail-to-head, and reclaims finished archive space live while preserving a <code>--min-headroom 10 MiB</code> cushion.
+          </p>
+
+          <div class="hero-cta">
+            <a class="btn btn-teal btn-lg" href="https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.3.2/ZeroExtract-0.3.2-windows-x86_64.exe">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              Download Windows EXE (40.1 MB)
+            </a>
+            <button type="button" class="btn btn-ceramic btn-lg" data-open-safety>
+              Safety &amp; Checksum Sheet
+            </button>
+            <a class="text-link" href="#studio-theater">Watch Studio Demo &rarr;</a>
+          </div>
+
+          <dl class="hero-facts">
+            <div>
+              <dt>Release Binary</dt>
+              <dd><code>v0.3.2</code> &middot; 40.1 MB</dd>
+            </div>
+            <div>
+              <dt>Core Dependencies</dt>
+              <dd>Zero third-party CLI deps</dd>
+            </div>
+            <div>
+              <dt>Safety Guard</dt>
+              <dd><code>run_preflight()</code> + 10 MiB floor</dd>
+            </div>
+          </dl>
+        </div>
+
+        <aside class="ceramic-card hero-ledger ceramic-reveal" aria-label="Disk space comparison for a 50 GB archive on a 55 GB free drive">
+          <div class="ledger-header">
+            <span class="ledger-tag">Disk Budget Study</span>
+            <span class="mono-meta">55 GB Free Drive</span>
+          </div>
+          <h2 class="card-serif-title">Balanced Extraction vs. 2&times; Peak</h2>
+          <p class="card-desc">A 50&nbsp;GB game download already sits on the drive. Compare how much temporary headroom each extractor demands.</p>
+
+          <div class="ledger-row">
+            <div class="ledger-row-head">
+              <span>Standard Extractors (WinRAR / 7-Zip / Explorer)</span>
+              <span class="status-pill status-terracotta">Needs 100 GB &middot; Fails</span>
+            </div>
+            <div class="meter-track" aria-hidden="true">
+              <div class="meter-seg seg-terracotta" style="width: 50%;">50 GB Archive</div>
+              <div class="meter-seg seg-overflow" style="width: 50%;">+50 GB Unpacked</div>
+            </div>
+            <p class="meter-caption">Keeps entire source archive until the final byte unpacks, exceeding the 55&nbsp;GB ceiling.</p>
+          </div>
+
+          <div class="ledger-row">
+            <div class="ledger-row-head">
+              <span>ZeroExtract In-Place Engine</span>
+              <span class="status-pill status-teal">Fits 55 GB &middot; Ready</span>
+            </div>
+            <div class="meter-track" aria-hidden="true">
+              <div class="meter-seg seg-teal" style="width: 50%;">50 GB Extracted</div>
+              <div class="meter-seg seg-limestone" style="width: 5%;" title="5 GB free cushion"></div>
+              <span class="meter-note-teal">5 GB Headroom</span>
+            </div>
+            <p class="meter-caption">Truncates finished archive tails (<code>SetEndOfFile</code> / <code>ftruncate</code>) and unlinks completed parts continuously.</p>
+          </div>
+
+          <div class="ledger-footer">
+            <span>Verified before write: headers, CRCs, Zip Slip &amp; byte budgets</span>
+            <button type="button" class="link-btn" data-open-safety>Inspect preflight rules</button>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- WAVE 1: LIMESTONE -> GLAZED CERAMIC -->
+    <div class="wave-divider wave-to-ceramic" aria-hidden="true">
+      <svg viewBox="0 0 1440 84" preserveAspectRatio="none">
+        <path d="M0,36 C240,78 480,4 720,42 C960,80 1200,12 1440,46 L1440,84 L0,84 Z"></path>
+      </svg>
+    </div>
+
+    <!-- BAND 2: GLAZED CERAMIC — STUDIO THEATER PLAYER -->
+    <section class="band band-ceramic" id="studio-theater">
+      <div class="container">
+        <div class="section-head ceramic-reveal">
+          <p class="eyebrow">Real Desktop Capture</p>
+          <h2 class="section-title">Ceramic Studio Theater</h2>
+          <p class="section-lead">
+            Watch the actual ZeroExtract desktop application inspect a 120&nbsp;MB archive, pass 0-byte preflight checks, and reclaim source space live as files finish extracting.
+          </p>
+        </div>
+
+        <div class="theater-shell ceramic-card-elevated ceramic-reveal">
+          <div class="theater-grid">
+            <div class="theater-stage">
+              <div class="video-frame">
+                <video
+                  id="studio-video"
+                  src="../assets/zeroextract-demo.mp4"
+                  poster="../assets/zeroextract-demo-poster.jpg"
+                  preload="metadata"
+                  playsinline
+                >
+                  Your browser does not support HTML5 video playback.
+                </video>
+              </div>
+
+              <div class="player-controls" role="group" aria-label="Studio video controls">
+                <button type="button" class="ctrl-btn ctrl-primary" id="video-play-btn" aria-label="Play studio video">
+                  <svg id="play-icon" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <polygon points="6,4 20,12 6,20"></polygon>
+                  </svg>
+                  <span id="play-btn-label">Play Demo</span>
+                </button>
+
+                <label class="scrub-wrap" for="video-scrub">
+                  <span class="sr-only">Video timeline scrubber</span>
+                  <input type="range" id="video-scrub" min="0" max="1000" value="0" aria-label="Seek video timeline">
+                </label>
+
+                <span class="time-readout" id="video-time">00:00 / 00:13</span>
+
+                <button type="button" class="ctrl-btn" id="video-mute-btn" aria-label="Mute or unmute video">Mute</button>
+                <button type="button" class="ctrl-btn ctrl-outline" id="open-theater-modal">Fullscreen Theater</button>
+              </div>
+            </div>
+
+            <div class="story-beats" role="tablist" aria-label="Synchronized story beats">
+              <button type="button" class="beat-card is-active" data-beat-index="0" data-beat-time="0">
+                <span class="beat-step">01</span>
+                <span class="beat-body">
+                  <strong>Step 1: Drop 120 MB Archive</strong>
+                  <span>Load any <code>.zip</code>, <code>.rar</code>, or <code>.7z</code> volume without copying or inflating temporary caches.</span>
+                </span>
+              </button>
+
+              <button type="button" class="beat-card" data-beat-index="1" data-beat-time="3.2">
+                <span class="beat-step">02</span>
+                <span class="beat-body">
+                  <strong>Step 2: 0-Byte Preflight</strong>
+                  <span><code>run_preflight()</code> verifies headers, CRCs, path safety, and <code>--min-headroom 10 MiB</code> before disk writes.</span>
+                </span>
+              </button>
+
+              <button type="button" class="beat-card" data-beat-index="2" data-beat-time="6.6">
+                <span class="beat-step">03</span>
+                <span class="beat-body">
+                  <strong>Step 3: Live In-Place Reclaim</strong>
+                  <span>Members extract tail-to-head while finished archive tails truncate cleanly off the drive.</span>
+                </span>
+              </button>
+
+              <button type="button" class="beat-card" data-beat-index="3" data-beat-time="10.2">
+                <span class="beat-step">04</span>
+                <span class="beat-body">
+                  <strong>Step 4: Ready</strong>
+                  <span>All extracted files pass checksum verification, promoted via <code>durable_replace</code> with space reclaimed.</span>
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- WAVE 2: GLAZED CERAMIC -> WARM LIMESTONE -->
+    <div class="wave-divider wave-to-limestone" aria-hidden="true">
+      <svg viewBox="0 0 1440 84" preserveAspectRatio="none">
+        <path d="M0,48 C280,10 560,78 860,34 C1120,-4 1300,56 1440,30 L1440,84 L0,84 Z"></path>
+      </svg>
+    </div>
+
+    <!-- BAND 3: WARM LIMESTONE — 3D TACTILE CERAMIC VOLUME PLINTH -->
+    <section class="band band-limestone" id="volume-plinth">
+      <div class="container">
+        <div class="section-head ceramic-reveal">
+          <p class="eyebrow">Interactive Spatial Model</p>
+          <h2 class="section-title">3D Tactile Ceramic Volume Plinth</h2>
+          <p class="section-lead">
+            Drag to inspect the balanced limestone scale and scrub extraction from 0% to 100%. As Terracotta source blocks unstack from the tail, Deep Fjord Teal extracted blocks glide into place without spiking total disk mass.
+          </p>
+        </div>
+
+        <div class="plinth-card ceramic-card ceramic-reveal">
+          <div class="plinth-layout">
+            <div class="plinth-viewport-wrap">
+              <div class="plinth-viewport" id="plinth-viewport">
+                <canvas id="plinth-canvas" aria-label="Interactive 3D ceramic balance scale showing archive reclamation"></canvas>
+                <div class="plinth-fallback" id="plinth-fallback" hidden>
+                  <svg viewBox="0 0 560 300" class="fallback-svg" role="img" aria-label="Balanced ceramic scale diagram">
+                    <rect x="40" y="246" width="480" height="22" rx="11" fill="#E5E0D6" stroke="#C7C0B3"></rect>
+                    <polygon points="280,176 254,246 306,246" fill="#D6CFC2" stroke="#B5ADA0"></polygon>
+                    <g id="fb-beam" transform="rotate(0 280 174)">
+                      <rect x="76" y="164" width="408" height="16" rx="8" fill="#FAF8F5" stroke="#B5ADA0"></rect>
+                      <g id="fb-terracotta-group"></g>
+                      <g id="fb-teal-group"></g>
+                    </g>
+                  </svg>
+                  <p class="fallback-caption">2D Ceramic Balance View (WebGL fallback active)</p>
+                </div>
+                <span class="drag-hint" id="plinth-drag-hint">Drag to orbit &middot; Scrub progress below</span>
+              </div>
+            </div>
+
+            <div class="plinth-controls">
+              <div class="plinth-telemetry">
+                <div class="tel-box">
+                  <span class="tel-label">Progress</span>
+                  <strong class="tel-val" id="tel-progress">0%</strong>
+                </div>
+                <div class="tel-box">
+                  <span class="tel-label tel-terracotta">Archive Tail Remaining</span>
+                  <strong class="tel-val" id="tel-archive">120.0 MB</strong>
+                </div>
+                <div class="tel-box">
+                  <span class="tel-label tel-teal">Extracted &amp; Verified</span>
+                  <strong class="tel-val" id="tel-extracted">0.0 MB</strong>
+                </div>
+                <div class="tel-box">
+                  <span class="tel-label">Drive Cushion</span>
+                  <strong class="tel-val" id="tel-headroom">10.0 MiB+</strong>
+                </div>
+              </div>
+
+              <div class="plinth-scrubber">
+                <div class="scrub-header">
+                  <label for="plinth-range">Scrub Extraction State</label>
+                  <span class="mono-meta" id="plinth-phase-label">Preflight Verified (0%)</span>
+                </div>
+                <input type="range" id="plinth-range" min="0" max="100" value="0">
+                <div class="preset-row">
+                  <button type="button" class="preset-btn is-active" data-plinth-val="0">0% Drop</button>
+                  <button type="button" class="preset-btn" data-plinth-val="35">35% Truncating</button>
+                  <button type="button" class="preset-btn" data-plinth-val="70">70% Balanced</button>
+                  <button type="button" class="preset-btn" data-plinth-val="100">100% Reclaimed</button>
+                  <button type="button" class="btn btn-teal btn-sm" id="plinth-auto-btn">Animate Cycle</button>
+                </div>
+              </div>
+
+              <div class="plinth-legend">
+                <span><i class="swatch swatch-terracotta"></i> Terracotta: Source Archive Blocks</span>
+                <span><i class="swatch swatch-teal"></i> Fjord Teal: Verified Extracted Files</span>
+                <span><i class="swatch swatch-limestone"></i> Limestone: Balanced Drive Ceiling</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- WAVE 3: WARM LIMESTONE -> GLAZED CERAMIC -->
+    <div class="wave-divider wave-to-ceramic" aria-hidden="true">
+      <svg viewBox="0 0 1440 84" preserveAspectRatio="none">
+        <path d="M0,26 C220,76 520,12 810,50 C1060,82 1280,18 1440,42 L1440,84 L0,84 Z"></path>
+      </svg>
+    </div>
+
+    <!-- BAND 4: GLAZED CERAMIC — FORMAT COMPATIBILITY WIZARD -->
+    <section class="band band-ceramic" id="format-wizard">
+      <div class="container">
+        <div class="section-head ceramic-reveal">
+          <p class="eyebrow">Honest Format Guidance</p>
+          <h2 class="section-title">Will It Reclaim Space?</h2>
+          <p class="section-lead">
+            Not every archive layout can safely drop pieces mid-stream. Choose your archive format below to see exact disk behavior, reclaim capacity, required tools, and CLI flags.
+          </p>
+        </div>
+
+        <div class="wizard-shell ceramic-reveal">
+          <div class="format-selector" role="tablist" aria-label="Select archive format">
+            <button type="button" class="format-pill is-active" role="tab" aria-selected="true" data-format="zip">Single ZIP</button>
+            <button type="button" class="format-pill" role="tab" aria-selected="false" data-format="zip64">ZIP64</button>
+            <button type="button" class="format-pill" role="tab" aria-selected="false" data-format="z01">Multipart .z01</button>
+            <button type="button" class="format-pill" role="tab" aria-selected="false" data-format="rar4-store">Split RAR4 -m0</button>
+            <button type="button" class="format-pill" role="tab" aria-selected="false" data-format="rar5">Compressed RAR5</button>
+            <button type="button" class="format-pill" role="tab" aria-selected="false" data-format="7z">.7z</button>
+          </div>
+
+          <article class="wizard-dossier" id="wizard-dossier" aria-live="polite">
+            <div class="dossier-top">
+              <div>
+                <span class="dossier-badge badge-teal" id="wiz-badge">In-Place Reclaim</span>
+                <h3 class="dossier-title" id="wiz-title">Single ZIP (.zip)</h3>
+                <p class="dossier-summary" id="wiz-summary">
+                  Extracts entries strictly tail-to-head by physical header offset, verifying CRC32 before calling Win32 SetEndOfFile or POSIX ftruncate to shrink the archive continuously.
+                </p>
+              </div>
+              <div class="reclaim-gauge">
+                <span class="gauge-label">Space Reclaimed</span>
+                <strong class="gauge-value" id="wiz-reclaim">~100%</strong>
+                <div class="gauge-bar" aria-hidden="true">
+                  <div class="gauge-fill" id="wiz-gauge-fill" style="width: 100%;"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="dossier-specs">
+              <div class="spec-item">
+                <span class="spec-label">Disk Behavior</span>
+                <p id="wiz-behavior">Continuous tail-truncation per member after os.fsync and durable_replace.</p>
+              </div>
+              <div class="spec-item">
+                <span class="spec-label">External Tools</span>
+                <p id="wiz-tools">None (100% built-in Python stdlib)</p>
+              </div>
+              <div class="spec-item">
+                <span class="spec-label">Engine &amp; Safety</span>
+                <p id="wiz-engine">zip_reverse.py &middot; Pre-checked by run_preflight() &amp; --min-headroom 10 MiB</p>
+              </div>
+            </div>
+
+            <div class="cli-box">
+              <div class="cli-box-head">
+                <span>Recommended CLI Command &amp; Flags</span>
+                <button type="button" class="copy-btn" id="copy-cli-btn">Copy Command</button>
+              </div>
+              <pre><code id="wiz-cli">zeroextract "D:\Downloads\GameArchive.zip" --min-headroom 10485760 -o "D:\Games\GameArchive"</code></pre>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- WAVE 4: GLAZED CERAMIC -> WARM LIMESTONE -->
+    <div class="wave-divider wave-to-limestone" aria-hidden="true">
+      <svg viewBox="0 0 1440 84" preserveAspectRatio="none">
+        <path d="M0,40 C260,82 540,8 820,46 C1080,82 1280,22 1440,40 L1440,84 L0,84 Z"></path>
+      </svg>
+    </div>
+
+    <!-- BAND 5: WARM LIMESTONE — SAFETY ARCHITECTURE & WINDOWS SHELL -->
+    <section class="band band-limestone" id="safety-architecture">
+      <div class="container">
+        <div class="section-head ceramic-reveal">
+          <p class="eyebrow">Engineered Safeguards</p>
+          <h2 class="section-title">Calm Reliability Under Pressure</h2>
+          <p class="section-lead">
+            Because reclaiming space modifies finished archive parts, ZeroExtract validates every assumption before touching a byte on disk.
+          </p>
+        </div>
+
+        <div class="safety-grid">
+          <article class="ceramic-card safety-card ceramic-reveal">
+            <span class="card-num">01</span>
+            <h3>0-Byte <code>run_preflight()</code> Guard</h3>
+            <p>
+              <code>PreflightShield.inspect()</code> validates archive headers, CRCs, passwords, Zip Slip traversal (<code>PathTraversalError</code>), and per-filesystem byte budgets with <code>--min-headroom 10 MiB</code> before any extraction starts.
+            </p>
+            <button type="button" class="link-btn" data-open-safety>Read full preflight checklist &rarr;</button>
+          </article>
+
+          <article class="ceramic-card safety-card ceramic-reveal">
+            <span class="card-num">02</span>
+            <h3>Crash-Safe Staging &amp; <code>--recover</code></h3>
+            <p>
+              Every file streams to <code>.unpack_part</code>, flushes via <code>os.fsync</code>, and promotes atomically with <code>durable_replace</code>. Cut-off downloads? <code>--recover</code> scans unambiguous Local File Headers and checks CRCs in memory.
+            </p>
+            <button type="button" class="link-btn" data-open-safety>View recovery &amp; exit codes &rarr;</button>
+          </article>
+
+          <article class="ceramic-card safety-card ceramic-reveal">
+            <span class="card-num">03</span>
+            <h3>Windows Context Menu (5 Actions)</h3>
+            <p>
+              Integrate directly into File Explorer via <code>install_context_menu.bat</code> with single-instance named-pipe IPC coalescing:
+            </p>
+            <ul class="context-menu-list" aria-label="Windows Explorer context menu items">
+              <li>Open with ZeroExtract</li>
+              <li>Extract files...</li>
+              <li>Extract to archive folder (No Extra Space)</li>
+              <li>Extract Here (No Extra Space)</li>
+              <li>Test archive (Dry-Run)</li>
+            </ul>
+          </article>
+        </div>
+
+        <div class="download-banner ceramic-card ceramic-reveal">
+          <div class="download-banner-copy">
+            <p class="eyebrow">Ready to Unpack</p>
+            <h2 class="card-serif-title">ZeroExtract v0.3.2 for Windows x86_64</h2>
+            <p class="card-desc">
+              Standalone <code>40.1 MB</code> executable. Zero telemetry, zero ads, 100% offline. Verify the SHA-256 checksum and review the SmartScreen guide before first launch.
+            </p>
+          </div>
+          <div class="download-banner-actions">
+            <a class="btn btn-teal btn-lg" href="https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.3.2/ZeroExtract-0.3.2-windows-x86_64.exe">
+              Download EXE (40.1 MB)
+            </a>
+            <button type="button" class="btn btn-ceramic btn-lg" data-open-safety>
+              Open Safety &amp; Checksum Sheet
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="../assets/favicon.svg" alt="" width="22" height="22">
+        <span>ZeroExtract v0.3.2 &middot; Nordic Daylight Ceramic Edition</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/yadavharshit448-png/ZeroExtract" target="_blank" rel="noopener">GitHub Repository</a>
+        <a href="https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.3.2/ZeroExtract-0.3.2-windows-x86_64.exe">v0.3.2 Release EXE</a>
+        <button type="button" class="link-btn" data-open-safety>SHA-256 &amp; Safety Sheet</button>
+      </div>
+    </div>
+  </footer>
+
+  <!-- NATIVE DIALOG 1: SAFETY GUARANTEES & CHECKSUM SHEET POP-UP -->
+  <dialog class="ceramic-dialog" id="safety-dialog" closedby="any" aria-labelledby="safety-dialog-title">
+    <div class="dialog-head">
+      <div>
+        <p class="eyebrow">Verification &amp; Safeguards</p>
+        <h2 id="safety-dialog-title" class="dialog-title">Safety Guarantees &amp; Checksum Sheet</h2>
+      </div>
+      <button type="button" class="dialog-close" data-close-dialog="safety-dialog" aria-label="Close Safety Guarantees dialog">Close</button>
+    </div>
+
+    <div class="dialog-body">
+      <section class="dialog-panel">
+        <h3>Official v0.3.2 Windows Binary &amp; SHA-256</h3>
+        <p class="dialog-note">
+          Release artifact: <strong>ZeroExtract-0.3.2-windows-x86_64.exe</strong> (<code>40.1 MB</code>)
+        </p>
+        <div class="hash-box">
+          <code id="sha256-value">6c88e056ab18ca520b16a0501b347b5d75b0a397576bb7560e5536458de5ad50</code>
+          <button type="button" class="copy-btn" id="copy-sha-btn">Copy SHA-256</button>
+        </div>
+        <div class="cli-box cli-box-compact">
+          <div class="cli-box-head">
+            <span>PowerShell Checksum Verification</span>
+          </div>
+          <pre><code>Get-FileHash .\ZeroExtract-0.3.2-windows-x86_64.exe -Algorithm SHA256</code></pre>
+        </div>
+        <div class="dialog-download-row">
+          <a class="btn btn-teal" href="https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.3.2/ZeroExtract-0.3.2-windows-x86_64.exe">
+            Download ZeroExtract v0.3.2 (40.1 MB)
+          </a>
+        </div>
+      </section>
+
+      <div class="dialog-columns">
+        <section class="dialog-panel">
+          <h3><code>run_preflight()</code> 0-Byte Guard</h3>
+          <ul class="clean-list">
+            <li>Inspects archive structure, member offsets, and CRCs before mutating any file.</li>
+            <li>Blocks Zip Slip directory escapes (<code>PathTraversalError</code>) and case-collision overwrites.</li>
+            <li>Simulates per-filesystem byte peaks with <code>--min-headroom 10 MiB</code> (<code>10485760</code> bytes) enforced.</li>
+            <li>Run manually anytime via <code>zeroextract archive.zip --dry-run</code> (exit codes: <code>0</code> ok, <code>1</code> error, <code>2</code> args, <code>130</code> Ctrl+C).</li>
+          </ul>
+        </section>
+
+        <section class="dialog-panel">
+          <h3>Windows SmartScreen Guide</h3>
+          <ol class="clean-list ordered">
+            <li>Because this open-source build is not commercially code-signed, Windows may display <em>"Windows protected your PC"</em> on first launch.</li>
+            <li>Verify the downloaded file matches the SHA-256 hash above.</li>
+            <li>Click <strong>More info</strong>, confirm the app name, and choose <strong>Run anyway</strong>.</li>
+          </ol>
+        </section>
+      </div>
+
+      <div class="dialog-columns">
+        <section class="dialog-panel">
+          <h3><code>--recover</code> for Damaged ZIPs</h3>
+          <p>
+            For cut-off downloads missing their End of Central Directory (EOCD), pass <code>--recover</code> (or toggle <strong>Fix damaged ZIP</strong> under Advanced in the GUI). ZeroExtract scans unambiguous Local File Headers and validates CRCs in memory prior to writing, safely rejecting encrypted entries or ambiguous <code>bit 3</code> data-descriptor layouts.
+          </p>
+        </section>
+
+        <section class="dialog-panel">
+          <h3>Windows 5 Context Menu Items</h3>
+          <ul class="clean-list">
+            <li><strong>Open with ZeroExtract</strong></li>
+            <li><strong>Extract files...</strong></li>
+            <li><strong>Extract to archive folder (No Extra Space)</strong></li>
+            <li><strong>Extract Here (No Extra Space)</strong></li>
+            <li><strong>Test archive (Dry-Run)</strong></li>
+          </ul>
+        </section>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- NATIVE DIALOG 2: FULLSCREEN THEATER MODAL -->
+  <dialog class="ceramic-dialog theater-dialog" id="theater-dialog" closedby="any" aria-labelledby="theater-dialog-title">
+    <div class="dialog-head">
+      <div>
+        <p class="eyebrow">Fullscreen Studio Screening</p>
+        <h2 id="theater-dialog-title" class="dialog-title">ZeroExtract Live Extraction Demo</h2>
+      </div>
+      <button type="button" class="dialog-close" data-close-dialog="theater-dialog" aria-label="Close Fullscreen Theater modal">Close Theater</button>
+    </div>
+
+    <div class="dialog-body">
+      <div class="modal-video-frame">
+        <video
+          id="modal-video"
+          src="../assets/zeroextract-demo.mp4"
+          poster="../assets/zeroextract-demo-poster.jpg"
+          controls
+          playsinline
+        >
+          Your browser does not support HTML5 video playback.
+        </video>
+      </div>
+      <div class="modal-beats" id="modal-beats" aria-label="Jump to demo beat">
+        <button type="button" class="modal-beat-btn is-active" data-modal-beat="0" data-beat-time="0">1. Drop 120 MB Archive</button>
+        <button type="button" class="modal-beat-btn" data-modal-beat="1" data-beat-time="3.2">2. 0-Byte Preflight</button>
+        <button type="button" class="modal-beat-btn" data-modal-beat="2" data-beat-time="6.6">3. Live In-Place Reclaim</button>
+        <button type="button" class="modal-beat-btn" data-modal-beat="3" data-beat-time="10.2">4. Ready</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js" defer></script>
+  <script src="./app.js" defer></script>
+</body>
+</html>

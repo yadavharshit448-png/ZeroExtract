@@ -1,0 +1,769 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#141413">
+  <title>ZeroExtract v0.3.2 — Bento Kinetic Theater</title>
+  <meta name="description" content="In-place, zero-extra-space archive extractor for huge ZIP, split RAR4 Store, and multipart downloads without double the free disk space.">
+  <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js" defer></script>
+  <script src="./app.js" defer></script>
+  <link rel="stylesheet" href="../assets/shared-v11.css">
+  <script src="../assets/shared-v11.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <!-- Top Bento Navigation Bar -->
+  <header class="site-header">
+    <div class="bento-container header-bar">
+      <a class="brand-lockup" href="#top" aria-label="ZeroExtract home">
+        <img src="../assets/favicon.svg" alt="" width="24" height="24">
+        <span class="brand-name">ZeroExtract</span>
+        <span class="version-pill">v0.3.2</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="#theater">Theater</a>
+        <a href="#simulator">Format Lab</a>
+        <a href="#explorer">Explorer</a>
+        <a href="#download">Download</a>
+      </nav>
+
+      <div class="header-actions">
+        <button id="open-arch-modal-nav" class="btn btn-ghost" type="button">
+          <svg class="icon-16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M8 1.5L13.5 4V8.2C13.5 11.4 11.1 13.9 8 14.7C4.9 13.9 2.5 11.4 2.5 8.2V4L8 1.5Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+            <path d="M5.75 8.1L7.3 9.65L10.35 6.45" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span>SHA-256 &amp; Specs</span>
+        </button>
+        <a class="btn btn-lime" href="#download">
+          <svg class="icon-16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M8 2.5V10.2M8 10.2L4.8 7M8 10.2L11.2 7M2.5 13.2H13.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span>Get .exe (40.1 MB)</span>
+        </a>
+        <button id="mobile-menu-btn" class="mobile-menu-btn" type="button" aria-expanded="false" aria-controls="mobile-drawer" aria-label="Toggle navigation menu">
+          <svg class="icon-18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+            <path class="menu-lines" d="M2.5 5H15.5M2.5 9H15.5M2.5 13H15.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+            <path class="menu-x" d="M4.5 4.5L13.5 13.5M13.5 4.5L4.5 13.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div id="mobile-drawer" class="mobile-drawer" hidden>
+      <nav class="mobile-drawer-links" aria-label="Mobile navigation">
+        <a href="#theater">Kinetic Theater</a>
+        <a href="#simulator">Format &amp; Space Lab</a>
+        <a href="#explorer">Explorer Menu</a>
+        <a href="#download">Download &amp; Verify</a>
+      </nav>
+      <div class="mobile-drawer-actions">
+        <button id="open-arch-modal-mobile" class="btn btn-ghost btn-block" type="button">SHA-256 &amp; Architecture</button>
+        <a class="btn btn-lime btn-block" href="#download">Download Windows .exe (40.1 MB)</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="bento-container main-stack">
+    <!-- SECTION 1: HERO BENTO GRID -->
+    <section id="top" class="bento-grid hero-bento" aria-label="ZeroExtract overview and 3D disk sector matrix">
+      <!-- Hero Narrative Tile -->
+      <article class="bento-card hero-copy-tile span-6">
+        <div class="tile-top-row">
+          <span class="eyebrow-chip">
+            <span class="live-dot" aria-hidden="true"></span>
+            IN-PLACE EXTRACTOR · MIT OPEN SOURCE
+          </span>
+          <span class="mono-tag">0 CORE DEPS</span>
+        </div>
+
+        <h1 class="hero-title">Unpack 100&nbsp;GB archives with 10&nbsp;MiB of headroom.</h1>
+        <p class="hero-lead">
+          Normal extractors demand 2&times; free space because the entire download stays on disk until extraction ends. ZeroExtract unpacks tail-to-head, verifies checksums, and reclaims finished bytes live.
+        </p>
+
+        <div class="hero-cta-row">
+          <a class="btn btn-lime btn-lg" href="https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.3.2/ZeroExtract-0.3.2-windows-x86_64.exe" download>
+            <svg class="icon-18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+              <path d="M9 2.75V11.5M9 11.5L5.4 7.9M9 11.5L12.6 7.9M3 14.5H15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>Download v0.3.2 (.exe)</span>
+          </a>
+          <a class="btn btn-dark btn-lg" href="#theater">
+            <svg class="icon-18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+              <path d="M5.5 4.2L14 9L5.5 13.8V4.2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+            </svg>
+            <span>Watch App Demo</span>
+          </a>
+          <button id="open-arch-modal-hero" class="btn btn-outline-light btn-lg" type="button">
+            <span>Architecture &amp; SHA-256</span>
+          </button>
+        </div>
+
+        <dl class="hero-spec-strip">
+          <div class="spec-cell">
+            <dt>Default Cushion</dt>
+            <dd><code>--min-headroom 10 MiB</code></dd>
+          </div>
+          <div class="spec-cell">
+            <dt>Stream Chunk</dt>
+            <dd><code>--chunk-size 1 MiB</code></dd>
+          </div>
+          <div class="spec-cell">
+            <dt>Binary Size</dt>
+            <dd><code>40.1 MB x86_64</code></dd>
+          </div>
+        </dl>
+      </article>
+
+      <!-- Hero 3D Bento Sector Cube Matrix Tile -->
+      <article class="bento-card matrix-tile span-6">
+        <div class="tile-top-row">
+          <div class="matrix-title-wrap">
+            <span class="mono-kicker">3D SECTOR CUBE MATRIX · 16 &times; 8 CLUSTERS</span>
+            <h2 class="tile-h2">Tail-to-Head Cluster Reclamation</h2>
+          </div>
+          <span id="matrix-engine-badge" class="status-pill status-lime">3D Interactive · Drag to Orbit</span>
+        </div>
+
+        <div class="matrix-stage" id="matrix-stage">
+          <canvas id="sector-matrix-canvas" class="matrix-canvas" aria-label="Interactive 3D 16 by 8 disk sector matrix demonstrating in-place archive shrinkage"></canvas>
+          <div id="matrix-fallback" class="matrix-fallback" hidden aria-label="2D disk sector cluster fallback"></div>
+
+          <div class="matrix-overlay-hud" aria-hidden="true">
+            <div class="hud-legend">
+              <span><i class="swatch swatch-graphite"></i> Archive Tail</span>
+              <span><i class="swatch swatch-amber"></i> Verifying CRC</span>
+              <span><i class="swatch swatch-lime"></i> Reclaimed / Extracted</span>
+            </div>
+            <span class="hud-hint">Drag canvas or scrub slider</span>
+          </div>
+        </div>
+
+        <div class="matrix-controls">
+          <div class="scrubber-head">
+            <label for="matrix-scrub" class="scrubber-label">
+              <span>Extraction Scrub</span>
+              <strong id="matrix-pct-readout" class="mono-num">42%</strong>
+            </label>
+            <div class="scrubber-btn-group">
+              <button id="matrix-autoplay-btn" class="mini-btn" type="button" aria-pressed="true">Pause Loop</button>
+              <button id="matrix-reset-btn" class="mini-btn" type="button">Reset View</button>
+            </div>
+          </div>
+          <input id="matrix-scrub" class="lime-range" type="range" min="0" max="100" step="1" value="42" aria-label="Scrub 3D cluster reclamation progress">
+
+          <div class="matrix-telemetry-row" aria-live="polite">
+            <div class="telemetry-stat">
+              <span>Archive File Size</span>
+              <strong id="matrix-archive-gb">58.0 GB</strong>
+            </div>
+            <div class="telemetry-stat">
+              <span>Extracted Output</span>
+              <strong id="matrix-extracted-gb" class="text-lime">42.0 GB</strong>
+            </div>
+            <div class="telemetry-stat">
+              <span>Reclaimed Sectors</span>
+              <strong id="matrix-sectors-count">54 / 128</strong>
+            </div>
+            <div class="telemetry-stat">
+              <span>Extra Space Peak</span>
+              <strong>10 MiB</strong>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- Bottom Row: 3 Contrast Bento Tiles -->
+      <article class="bento-card bento-cream span-4 bento-reveal">
+        <div class="contrast-head">
+          <span class="mono-kicker-dark">THE 2&times; SPACE TRAP</span>
+          <svg class="icon-20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <rect x="2.5" y="4" width="15" height="4.5" rx="1.2" stroke="currentColor" stroke-width="1.6"/>
+            <rect x="2.5" y="11.5" width="15" height="4.5" rx="1.2" stroke="currentColor" stroke-width="1.6"/>
+            <circle cx="5.5" cy="6.25" r="0.9" fill="currentColor"/>
+            <circle cx="5.5" cy="13.75" r="0.9" fill="currentColor"/>
+          </svg>
+        </div>
+        <h2 class="contrast-stat">200 GB &rarr; 10 MiB</h2>
+        <p class="contrast-body">
+          A 100&nbsp;GB ZIP on a drive with 12&nbsp;GB free fails in Windows Explorer, WinRAR, and 7-Zip. ZeroExtract truncates each completed tail entry via <code>SetEndOfFile</code> / <code>ftruncate</code> so your free space stays flat.
+        </p>
+      </article>
+
+      <article class="bento-card bento-lime span-4 bento-reveal">
+        <div class="contrast-head">
+          <span class="mono-kicker-dark">0-BYTE PREFLIGHT SHIELD</span>
+          <svg class="icon-20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M10 2L16.5 4.8V9.8C16.5 13.7 13.7 16.9 10 18C6.3 16.9 3.5 13.7 3.5 9.8V4.8L10 2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+            <path d="M7 10L9 12L13.2 7.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <h2 class="contrast-stat">Verify Before Touching</h2>
+        <p class="contrast-body">
+          <code>run_preflight()</code> inspects headers, CRCs, passwords, Zip Slip paths, and per-filesystem headroom upfront. Wrong passwords or broken archives abort cleanly with zero bytes deleted.
+        </p>
+      </article>
+
+      <article class="bento-card span-4 bento-reveal">
+        <div class="contrast-head">
+          <span class="mono-kicker">CRASH &amp; POWER-LOSS GUARD</span>
+          <svg class="icon-20 text-amber" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M10.8 2.5L4.5 11H10L9.2 17.5L15.5 9H10L10.8 2.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <h2 class="tile-h2-lg">Resumable Journals &amp; <code>--recover</code></h2>
+        <p class="tile-body">
+          Every member stages to <code>.unpack_part</code>, flushes via <code>os.fsync</code>, and commits with atomic rename. Dual-slot <code>.cursor</code> checkpoints and HMAC-signed journals let you resume safely after a shutdown.
+        </p>
+      </article>
+    </section>
+
+    <!-- SECTION 2: KINETIC THEATER BENTO TILE (REAL APP RECORDING) -->
+    <section id="theater" class="bento-grid theater-bento bento-reveal" aria-label="Real ZeroExtract application screen recording">
+      <!-- Main Video Theater Card -->
+      <article class="bento-card theater-player-tile span-8">
+        <div class="theater-header">
+          <div class="theater-title-group">
+            <span class="eyebrow-chip">
+              <span class="live-dot" aria-hidden="true"></span>
+              KINETIC THEATER · REAL DESKTOP RECORDING
+            </span>
+            <h2 class="tile-h2">Watch 120&nbsp;MB unpack and reclaim in real time</h2>
+          </div>
+          <div class="theater-header-controls">
+            <span id="theater-timecode" class="timecode-pill">00:00.0</span>
+            <button id="open-video-modal-btn" class="btn btn-outline-light btn-sm" type="button">
+              <svg class="icon-16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M2.5 6V2.5H6M10 2.5H13.5V6M13.5 10V13.5H10M6 13.5H2.5V10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span>Expand Theater</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="video-bezel">
+          <video
+            id="demo-video"
+            class="theater-video"
+            poster="../assets/zeroextract-demo-poster.jpg"
+            controls
+            playsinline
+            muted
+            loop
+            preload="metadata"
+          >
+            <source src="../assets/zeroextract-demo.mp4" type="video/mp4">
+            Your browser does not support HTML5 MP4 video playback.
+          </video>
+        </div>
+
+        <div class="chapter-strip" role="group" aria-label="Video chapter seek markers">
+          <button class="chapter-btn is-active" type="button" data-seek="0.2" data-chapter-idx="0" aria-pressed="true">
+            <span class="chapter-time">0.2s</span>
+            <span class="chapter-name">Drop Zone</span>
+          </button>
+          <button class="chapter-btn" type="button" data-seek="2.2" data-chapter-idx="1" aria-pressed="false">
+            <span class="chapter-time">2.2s</span>
+            <span class="chapter-name">Tree &amp; Preflight</span>
+          </button>
+          <button class="chapter-btn" type="button" data-seek="5.2" data-chapter-idx="2" aria-pressed="false">
+            <span class="chapter-time">5.2s</span>
+            <span class="chapter-name">Tail-Truncation Live</span>
+          </button>
+          <button class="chapter-btn" type="button" data-seek="11.5" data-chapter-idx="3" aria-pressed="false">
+            <span class="chapter-time">11.5s</span>
+            <span class="chapter-name">120 MB Reclaimed</span>
+          </button>
+        </div>
+      </article>
+
+      <!-- Synchronized Telemetry & Director's Notes Tile -->
+      <aside class="bento-card theater-notes-tile span-4" aria-label="Synchronized chapter telemetry">
+        <div class="tile-top-row">
+          <span class="mono-kicker">CHAPTER TELEMETRY</span>
+          <span id="chapter-step-badge" class="status-pill status-lime">BEAT 01 / 04</span>
+        </div>
+
+        <div class="note-focus-box">
+          <h3 id="chapter-note-title" class="note-title">0.2s · Drop Zone Ready</h3>
+          <p id="chapter-note-body" class="note-body">
+            Drag any <code>.zip</code>, <code>.part1.rar</code>, <code>.z01</code>, or <code>.7z</code> archive straight into the PySide6 desktop window or right-click from Windows Explorer.
+          </p>
+        </div>
+
+        <div class="note-metrics-list">
+          <div class="note-metric">
+            <span>Engine Step</span>
+            <strong id="chapter-metric-engine">GUI Intake &amp; Path Bind</strong>
+          </div>
+          <div class="note-metric">
+            <span>Source Mutation</span>
+            <strong id="chapter-metric-mutation">0 Bytes Touched</strong>
+          </div>
+          <div class="note-metric">
+            <span>Headroom Guard</span>
+            <strong>10 MiB Minimum</strong>
+          </div>
+        </div>
+
+        <div class="note-actions">
+          <button id="open-video-modal-side" class="btn btn-lime btn-block" type="button">
+            <svg class="icon-16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M2.5 6V2.5H6M10 2.5H13.5V6M13.5 10V13.5H10M6 13.5H2.5V10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>Open Fullscreen Cinema Modal</span>
+          </button>
+          <button id="open-arch-modal-theater" class="btn btn-ghost btn-block" type="button">
+            <span>Inspect Syscalls &amp; Preflight</span>
+          </button>
+        </div>
+      </aside>
+    </section>
+
+    <!-- SECTION 3: INTERACTIVE FORMAT & SPACE SIMULATOR -->
+    <section id="simulator" class="bento-grid simulator-bento bento-reveal" aria-label="Interactive format and disk space simulator">
+      <article class="bento-card sim-workbench span-12">
+        <div class="sim-top-header">
+          <div>
+            <span class="mono-kicker">INTERACTIVE FORMAT &amp; SPACE SIMULATOR</span>
+            <h2 class="section-h2">Test how each archive format behaves on a tight drive</h2>
+          </div>
+
+          <div class="format-tabs" role="tablist" aria-label="Archive format mode">
+            <button class="format-tab is-active" type="button" role="tab" aria-selected="true" data-format="zip">
+              <span>ZIP / ZIP64</span>
+              <small>Tail-Truncation</small>
+            </button>
+            <button class="format-tab" type="button" role="tab" aria-selected="false" data-format="rar4">
+              <span>Split RAR4 -m0</span>
+              <small>Sparse Punching</small>
+            </button>
+            <button class="format-tab" type="button" role="tab" aria-selected="false" data-format="z01">
+              <span>Multipart .z01</span>
+              <small>Volume Unlink</small>
+            </button>
+            <button class="format-tab" type="button" role="tab" aria-selected="false" data-format="compressed">
+              <span>Compressed .7z / RAR5</span>
+              <small>Source Retained</small>
+            </button>
+          </div>
+        </div>
+
+        <div class="sim-split-body">
+          <!-- Left: Disk Budget Sliders & Live Bar Comparison -->
+          <div class="sim-budget-pane">
+            <div class="sim-sliders-grid">
+              <label class="slider-card">
+                <span class="slider-top">
+                  <span>Archive Size</span>
+                  <strong id="sim-archive-val" class="mono-num">100 GB</strong>
+                </span>
+                <input id="sim-archive-range" class="lime-range" type="range" min="10" max="200" step="5" value="100">
+              </label>
+
+              <label class="slider-card">
+                <span class="slider-top">
+                  <span>Free Space on Drive</span>
+                  <strong id="sim-free-val" class="mono-num">14 GB</strong>
+                </span>
+                <input id="sim-free-range" class="lime-range" type="range" min="5" max="150" step="1" value="14">
+              </label>
+            </div>
+
+            <div class="comparison-bars">
+              <div class="bar-block">
+                <div class="bar-meta">
+                  <span>Standard Extractor (WinRAR / 7-Zip / Explorer)</span>
+                  <strong id="sim-std-status" class="badge-caution">Needs 100 GB extra &middot; FAILS</strong>
+                </div>
+                <div class="bar-track">
+                  <div id="sim-std-bar" class="bar-fill bar-fill-amber" style="width: 100%"></div>
+                </div>
+              </div>
+
+              <div class="bar-block">
+                <div class="bar-meta">
+                  <span id="sim-ze-label">ZeroExtract (ZIP Tail-Truncation)</span>
+                  <strong id="sim-ze-status" class="badge-lime">Peak extra: ~10 MiB &middot; FITS</strong>
+                </div>
+                <div class="bar-track">
+                  <div id="sim-ze-bar" class="bar-fill bar-fill-lime" style="width: 8%"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="cluster-strip-panel">
+              <div class="cluster-strip-head">
+                <span id="sim-strip-caption">Live Block Map: Tail shrinks continuously as entries pass CRC32</span>
+                <span id="sim-reclaim-badge" class="status-pill status-lime">Reclaims In-Place</span>
+              </div>
+              <div id="sim-block-strip" class="sim-block-strip" aria-hidden="true"></div>
+            </div>
+          </div>
+
+          <!-- Right: Honest Format Disclosure & CLI Preview -->
+          <div class="sim-detail-pane">
+            <div class="detail-badge-row">
+              <span id="sim-engine-pill" class="status-pill status-lime">Built-in Engine · No External Tools</span>
+              <span id="sim-module-path" class="mono-tag">zeroextract/formats/zip_reverse.py</span>
+            </div>
+
+            <h3 id="sim-format-title" class="tile-h2">Single ZIP / ZIP64 Tail-Truncation</h3>
+            <p id="sim-format-desc" class="tile-body">
+              Members extract strictly tail-to-head by physical offset. Each finished member flushes via <code>os.fsync</code>, passes CRC32 verification, promotes atomically, and truncates the archive tail with Win32 <code>SetEndOfFile</code> / POSIX <code>ftruncate</code>.
+            </p>
+
+            <div id="sim-honest-box" class="honest-callout is-lime">
+              <svg class="icon-18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+                <circle cx="9" cy="9" r="7" stroke="currentColor" stroke-width="1.6"/>
+                <path d="M9 5.5V9.5M9 12.2V12.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+              </svg>
+              <div>
+                <strong id="sim-honest-title">Source Archive Consumed In-Place</strong>
+                <p id="sim-honest-text">Finished archive bytes are truncated from the tail as extraction advances. Back up the original file on another drive if you need to keep a copy.</p>
+              </div>
+            </div>
+
+            <div class="cli-snippet-box">
+              <div class="cli-snippet-head">
+                <span>CLI Equivalent</span>
+                <button id="copy-sim-cli-btn" class="copy-mini-btn" type="button">Copy</button>
+              </div>
+              <pre id="sim-cli-code" class="cli-code">zeroextract "Game_100GB.zip" --min-headroom 10485760 --chunk-size 1048576</pre>
+            </div>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <!-- SECTION 4: WINDOWS EXPLORER MENU & BUILT-IN SAFETY BENTO -->
+    <section id="explorer" class="bento-grid explorer-bento bento-reveal" aria-label="Windows Explorer integration and CLI safety">
+      <!-- Interactive Explorer Right-Click Preview -->
+      <article class="bento-card explorer-tile span-6">
+        <div class="tile-top-row">
+          <span class="mono-kicker">WINDOWS EXPLORER INTEGRATION</span>
+          <span class="mono-tag">zeroextract-explorer.exe</span>
+        </div>
+        <h2 class="tile-h2">Right-click any archive in File Explorer</h2>
+        <p class="tile-body">
+          Run <code>install_context_menu.bat</code> once to add a cascading <strong>ZeroExtract &gt;</strong> menu. Multi-file selections coalesce over an HMAC-authenticated single-instance Windows named pipe.
+        </p>
+
+        <div class="explorer-workbench">
+          <div class="context-menu-mock" role="listbox" aria-label="Windows Explorer ZeroExtract context menu entries">
+            <div class="ctx-parent-header">
+              <img src="../assets/favicon.svg" alt="" width="16" height="16">
+              <span>ZeroExtract &gt;</span>
+            </div>
+            <button class="ctx-item is-active" type="button" role="option" aria-selected="true" data-ctx="open">
+              <span>Open with ZeroExtract</span>
+            </button>
+            <button class="ctx-item" type="button" role="option" aria-selected="false" data-ctx="dialog">
+              <span>Extract files...</span>
+            </button>
+            <button class="ctx-item" type="button" role="option" aria-selected="false" data-ctx="folder">
+              <span>Extract to archive folder (No Extra Space)</span>
+            </button>
+            <button class="ctx-item" type="button" role="option" aria-selected="false" data-ctx="here">
+              <span>Extract Here (No Extra Space)</span>
+            </button>
+            <button class="ctx-item" type="button" role="option" aria-selected="false" data-ctx="dryrun">
+              <span>Test archive (Dry-Run)</span>
+            </button>
+          </div>
+
+          <div class="ctx-inspector" aria-live="polite">
+            <span class="mono-kicker">SELECTED ACTION</span>
+            <h3 id="ctx-action-title" class="ctx-action-title">Open with ZeroExtract</h3>
+            <p id="ctx-action-desc" class="ctx-action-desc">
+              Opens the selected archive inside the PySide6 desktop GUI so you can browse entries, set a password, or inspect free-space headroom before extracting.
+            </p>
+            <div class="ctx-cmd-pill">
+              <code id="ctx-action-cmd">zeroextract --gui "GameArchive.zip"</code>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <!-- Safety & CLI Reference Bento -->
+      <article class="bento-card safety-tile span-6">
+        <div class="tile-top-row">
+          <span class="mono-kicker">CLI, SYSCALLS &amp; EXIT CODES</span>
+          <button id="open-arch-modal-safety" class="mini-btn" type="button">Open Full Spec Modal</button>
+        </div>
+        <h2 class="tile-h2">Deterministic automation &amp; honest recovery</h2>
+
+        <div class="exit-code-grid">
+          <div class="exit-card">
+            <span class="exit-num text-lime">0</span>
+            <strong>Success</strong>
+            <small>All entries verified &amp; committed</small>
+          </div>
+          <div class="exit-card">
+            <span class="exit-num text-amber">1</span>
+            <strong>Safe Abort</strong>
+            <small>Preflight, CRC, or budget failure</small>
+          </div>
+          <div class="exit-card">
+            <span class="exit-num">2</span>
+            <strong>Bad Args</strong>
+            <small>Invalid CLI flags or missing path</small>
+          </div>
+          <div class="exit-card">
+            <span class="exit-num">130</span>
+            <strong>Interrupted</strong>
+            <small>Ctrl+C clean stop; journal saved</small>
+          </div>
+        </div>
+
+        <div class="safety-highlight-cream">
+          <div>
+            <strong>EOCD-less ZIP Repair (<code>--recover</code>)</strong>
+            <p>Scans unambiguous Local File Headers and checks CRCs in memory before writing. Safely rejects encrypted entries, <code>bit 3</code> descriptors, and ambiguous splits.</p>
+          </div>
+          <button id="open-arch-modal-bottom" class="btn btn-dark btn-sm" type="button">Inspect Internals</button>
+        </div>
+      </article>
+    </section>
+
+    <!-- SECTION 5: DOWNLOAD & VERIFICATION HUB -->
+    <section id="download" class="bento-grid download-bento bento-reveal" aria-label="Download ZeroExtract v0.3.2">
+      <article class="bento-card bento-lime span-7 download-primary-tile">
+        <div class="contrast-head">
+          <span class="mono-kicker-dark">WINDOWS x86_64 STANDALONE RELEASE · v0.3.2</span>
+          <span class="dark-pill">40.1 MB · NO PYTHON NEEDED</span>
+        </div>
+
+        <h2 class="download-title">Download ZeroExtract for Windows</h2>
+        <p class="contrast-body">
+          Single standalone executable bundling the PySide6 desktop GUI and CLI engine. Zero ads, zero telemetry, MIT licensed.
+        </p>
+
+        <div class="download-cta-group">
+          <a class="btn btn-dark btn-lg" href="https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.3.2/ZeroExtract-0.3.2-windows-x86_64.exe" download>
+            <svg class="icon-18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+              <path d="M9 2.75V11.5M9 11.5L5.4 7.9M9 11.5L12.6 7.9M3 14.5H15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span>Download ZeroExtract-0.3.2-windows-x86_64.exe</span>
+          </a>
+          <button id="copy-sha-btn" class="btn btn-outline-dark btn-lg" type="button">
+            <span>Copy SHA-256</span>
+          </button>
+        </div>
+
+        <div class="sha-verify-box">
+          <span class="sha-label">SHA-256 Checksum</span>
+          <code id="sha256-value" class="sha-hash">6c88e056ab18ca520b16a0501b347b5d75b0a397576bb7560e5536458de5ad50</code>
+        </div>
+
+        <div class="smartscreen-note">
+          <svg class="icon-18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+            <path d="M9 2.2L16 14.8H2L9 2.2Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+            <path d="M9 7V10.5M9 12.8V13" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+          </svg>
+          <p>
+            <strong>Windows SmartScreen Note:</strong> Because this free open-source build is not commercially code-signed, Windows may show <em>&ldquo;Windows protected your PC&rdquo;</em>. Click <strong>More info &rarr; Run anyway</strong> after verifying the SHA-256 above.
+          </p>
+        </div>
+      </article>
+
+      <article class="bento-card span-5 platforms-tile">
+        <span class="mono-kicker">MACOS, LINUX &amp; SOURCE</span>
+        <h2 class="tile-h2">Also on macOS &amp; Linux</h2>
+
+        <div class="platform-list">
+          <div class="platform-row">
+            <div>
+              <strong>Linux (Python 3.9+ · Pure Stdlib Core)</strong>
+              <p>Install headless CLI via <code>pipx</code> with zero third-party dependencies.</p>
+              <code class="platform-cmd">pipx install git+https://github.com/yadavharshit448-png/ZeroExtract.git</code>
+            </div>
+          </div>
+
+          <div class="platform-row">
+            <div>
+              <strong>macOS 15 Preview (Apple Silicon &amp; Intel .dmg)</strong>
+              <p>Early preview builds tested on APFS drives; approve via Privacy &amp; Security &rarr; Open Anyway.</p>
+              <div class="platform-links">
+                <a href="https://github.com/yadavharshit448-png/ZeroExtract/releases/latest/download/ZeroExtract-macOS-arm64.dmg" target="_blank" rel="noopener">Apple Silicon (.dmg)</a>
+                <a href="https://github.com/yadavharshit448-png/ZeroExtract/releases/latest/download/ZeroExtract-macOS-x86_64.dmg" target="_blank" rel="noopener">Intel (.dmg)</a>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="platforms-footer-actions">
+          <a class="btn btn-ghost" href="https://github.com/yadavharshit448-png/ZeroExtract" target="_blank" rel="noopener">GitHub Repository</a>
+          <button id="open-arch-modal-download" class="btn btn-dark" type="button">Full Architecture Sheet</button>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="bento-container footer-bar">
+      <div class="footer-brand">
+        <img src="../assets/favicon.svg" alt="" width="20" height="20">
+        <span>ZeroExtract v0.3.2 &middot; MIT License &middot; 100% Offline &amp; Open Source</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/yadavharshit448-png/ZeroExtract/releases/tag/v0.3.2" target="_blank" rel="noopener">Release v0.3.2</a>
+        <a href="https://github.com/yadavharshit448-png/ZeroExtract/issues" target="_blank" rel="noopener">Issues</a>
+        <button id="open-arch-modal-footer" class="footer-btn" type="button">SHA-256 &amp; Explorer Specs</button>
+      </div>
+    </div>
+  </footer>
+
+  <!-- DIALOG 1: VIDEO CINEMA MODAL -->
+  <dialog id="video-cinema-dialog" class="bento-dialog dialog-cinema" closedby="any" aria-labelledby="cinema-dialog-title">
+    <div class="dialog-shell">
+      <div class="dialog-head">
+        <div>
+          <span class="mono-kicker">KINETIC THEATER CINEMA</span>
+          <h2 id="cinema-dialog-title" class="dialog-title">ZeroExtract v0.3.2 — Live 120&nbsp;MB Reclamation</h2>
+        </div>
+        <button class="dialog-close-btn" type="button" data-close-dialog="video-cinema-dialog" aria-label="Close cinema modal">
+          <svg class="icon-18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+            <path d="M4.5 4.5L13.5 13.5M13.5 4.5L4.5 13.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+          <span>Close</span>
+        </button>
+      </div>
+
+      <div class="cinema-video-wrap">
+        <video
+          id="modal-demo-video"
+          class="theater-video"
+          poster="../assets/zeroextract-demo-poster.jpg"
+          controls
+          playsinline
+          muted
+          loop
+          preload="metadata"
+        >
+          <source src="../assets/zeroextract-demo.mp4" type="video/mp4">
+        </video>
+      </div>
+
+      <div class="chapter-strip" role="group" aria-label="Cinema modal chapter controls">
+        <button class="chapter-btn modal-chapter-btn is-active" type="button" data-modal-seek="0.2">
+          <span class="chapter-time">0.2s</span>
+          <span class="chapter-name">Drop Zone</span>
+        </button>
+        <button class="chapter-btn modal-chapter-btn" type="button" data-modal-seek="2.2">
+          <span class="chapter-time">2.2s</span>
+          <span class="chapter-name">Tree &amp; Preflight</span>
+        </button>
+        <button class="chapter-btn modal-chapter-btn" type="button" data-modal-seek="5.2">
+          <span class="chapter-time">5.2s</span>
+          <span class="chapter-name">Tail-Truncation Live</span>
+        </button>
+        <button class="chapter-btn modal-chapter-btn" type="button" data-modal-seek="11.5">
+          <span class="chapter-time">11.5s</span>
+          <span class="chapter-name">120 MB Reclaimed</span>
+        </button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- DIALOG 2: ARCHITECTURE, SHA-256 & EXPLORER INTEGRATION MODAL -->
+  <dialog id="arch-specs-dialog" class="bento-dialog dialog-specs" closedby="any" aria-labelledby="specs-dialog-title">
+    <div class="dialog-shell">
+      <div class="dialog-head">
+        <div>
+          <span class="mono-kicker">VERIFICATION &amp; ENGINE REFERENCE</span>
+          <h2 id="specs-dialog-title" class="dialog-title">Architecture, SHA-256 &amp; Explorer Integration</h2>
+        </div>
+        <button class="dialog-close-btn" type="button" data-close-dialog="arch-specs-dialog" aria-label="Close specifications modal">
+          <svg class="icon-18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+            <path d="M4.5 4.5L13.5 13.5M13.5 4.5L4.5 13.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+          <span>Close</span>
+        </button>
+      </div>
+
+      <div class="dialog-tabs" role="tablist" aria-label="Specification sections">
+        <button class="dialog-tab is-active" type="button" role="tab" aria-selected="true" data-spec-tab="sha">SHA-256 &amp; SmartScreen</button>
+        <button class="dialog-tab" type="button" role="tab" aria-selected="false" data-spec-tab="engine">Engines &amp; Syscalls</button>
+        <button class="dialog-tab" type="button" role="tab" aria-selected="false" data-spec-tab="explorer">Explorer 5-Menu IPC</button>
+      </div>
+
+      <div id="spec-panel-sha" class="spec-panel is-active">
+        <div class="spec-grid-two">
+          <div class="spec-box">
+            <span class="mono-kicker">WINDOWS RELEASE ARTIFACT</span>
+            <h3>ZeroExtract-0.3.2-windows-x86_64.exe</h3>
+            <p>Size: <strong>40.1 MB</strong> &middot; Standalone PyInstaller bundle (CLI + PySide6 GUI).</p>
+            <div class="sha-verify-box dark-sha">
+              <span class="sha-label">SHA-256</span>
+              <code class="sha-hash">6c88e056ab18ca520b16a0501b347b5d75b0a397576bb7560e5536458de5ad50</code>
+            </div>
+            <div class="spec-btn-row">
+              <button id="modal-copy-sha-btn" class="btn btn-lime btn-sm" type="button">Copy SHA-256</button>
+              <a class="btn btn-ghost btn-sm" href="https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.3.2/ZeroExtract-0.3.2-windows-x86_64.exe" download>Download .exe</a>
+            </div>
+          </div>
+
+          <div class="spec-box">
+            <span class="mono-kicker text-amber">SMARTSCREEN &amp; POWERSHELL CHECK</span>
+            <h3>Verify locally before running</h3>
+            <p>Run in PowerShell to confirm your download matches the official checksum:</p>
+            <pre class="cli-code">Get-FileHash .\ZeroExtract-0.3.2-windows-x86_64.exe -Algorithm SHA256</pre>
+            <p class="spec-note">
+              On first launch, Windows SmartScreen may show <em>&ldquo;Windows protected your PC&rdquo;</em> because the open-source binary is not commercially signed. Choose <strong>More info &rarr; Run anyway</strong>.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div id="spec-panel-engine" class="spec-panel" hidden>
+        <div class="engine-spec-list">
+          <div class="engine-row">
+            <strong>Unified Preflight (<code>zeroextract/app/preflight.py</code>)</strong>
+            <p>Every entry point runs <code>run_preflight()</code> (<code>PreflightShield.inspect()</code>): validates headers, CRCs, passwords, path traversal (<code>PathTraversalError</code>), and per-filesystem headroom (<code>--min-headroom 10485760</code> / 10 MiB, <code>--chunk-size 1048576</code> / 1 MiB).</p>
+          </div>
+          <div class="engine-row">
+            <strong>Single ZIP / ZIP64 (<code>zip_reverse.py</code>)</strong>
+            <p>Extracts tail-to-head to <code>.unpack_part</code>, flushes with <code>os.fsync</code>, verifies CRC32, commits via <code>durable_replace</code> (<code>MoveFileExW</code> / <code>os.replace</code>), and truncates with Win32 <code>SetEndOfFile</code> / POSIX <code>ftruncate</code>.</p>
+          </div>
+          <div class="engine-row">
+            <strong>Split RAR4 <code>-m0</code> (<code>rar_store.py</code>) &amp; Multipart <code>.z01</code> (<code>multi_volume.py</code>)</strong>
+            <p>RAR4 Store flushes 16&nbsp;MiB SHA-256 verified batches, updates dual-slot <code>.cursor</code> checkpoints, and punches 64&nbsp;KiB sparse holes via <code>FSCTL_SET_ZERO_DATA</code> / <code>fallocate</code> before unlinking finished volumes. Compressed RAR5 and <code>.7z</code> retain source archives intact.</p>
+          </div>
+        </div>
+      </div>
+
+      <div id="spec-panel-explorer" class="spec-panel" hidden>
+        <div class="spec-grid-two">
+          <div class="spec-box">
+            <span class="mono-kicker">EXACT 5 CONTEXT MENU ENTRIES</span>
+            <ul class="explorer-spec-list">
+              <li><code>Open with ZeroExtract</code></li>
+              <li><code>Extract files...</code></li>
+              <li><code>Extract to archive folder (No Extra Space)</code></li>
+              <li><code>Extract Here (No Extra Space)</code></li>
+              <li><code>Test archive (Dry-Run)</code></li>
+            </ul>
+          </div>
+          <div class="spec-box">
+            <span class="mono-kicker">SINGLE-INSTANCE NAMED PIPE IPC</span>
+            <h3>zeroextract/cli/explorer.py</h3>
+            <p>
+              <code>zeroextract-explorer.exe</code> coalesces multi-file Explorer selections over a current-user SID-restricted Windows named pipe using <code>FILE_FLAG_FIRST_PIPE_INSTANCE</code>, <code>PIPE_REJECT_REMOTE_CLIENTS</code>, peer PID/session checks, and mutual HMAC challenge-response.
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>

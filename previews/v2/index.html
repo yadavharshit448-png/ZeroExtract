@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="swiss-editorial">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#F4F1EA">
+  <title>ZeroExtract — Kinetic Swiss Editorial | Unzip 100 GB Without 200 GB Free</title>
+  <meta name="description" content="In-place archive extractor for huge ZIP, RAR, 7z, and split downloads on Windows, macOS, and Linux. Free and open source.">
+  <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" defer></script>
+  <script src="./app.js" defer></script>
+  <link rel="stylesheet" href="../assets/shared-v11.css">
+  <script src="../assets/shared-v11.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <!-- Ruled Editorial Masthead -->
+  <header class="masthead" id="site-header">
+    <div class="masthead-inner">
+      <a class="mast-brand" href="#top">
+        <img src="./assets/favicon.svg" alt="" width="22" height="22">
+        <span>ZEROEXTRACT</span>
+        <span class="mast-ver" data-release-version>v0.3.2</span>
+      </a>
+
+      <div class="mast-ticker" id="chapter-readout" aria-live="off">[01 / 06] · IN-PLACE EXTRACTION</div>
+
+      <nav class="mast-nav" aria-label="Primary navigation">
+        <a href="#diff-lab">[02] Diff Lab</a>
+        <a href="#formats">[03] Formats</a>
+        <a href="#cli-blueprint">[04] CLI &amp; GUI</a>
+        <a href="#faq">[05] FAQ</a>
+      </nav>
+
+      <div class="mast-actions">
+        <a class="btn-swiss btn-swiss-outline" href="https://github.com/yadavharshit448-png/ZeroExtract" target="_blank" rel="noopener">GITHUB</a>
+        <a class="btn-swiss btn-swiss-solid" href="#download">GET APP</a>
+        <button id="mast-menu-btn" class="mast-menu-btn" type="button" aria-expanded="false" aria-controls="mast-drawer" aria-label="Toggle navigation menu">MENU</button>
+      </div>
+    </div>
+  </header>
+
+  <div id="mast-drawer" class="mast-drawer" hidden>
+    <nav class="mast-drawer-nav" aria-label="Mobile menu">
+      <a href="#diff-lab">[02] Split Diff Playground</a>
+      <a href="#formats">[03] Formats &amp; Mechanics</a>
+      <a href="#cli-blueprint">[04] Desktop GUI &amp; CLI</a>
+      <a href="#faq">[05] Questions &amp; Answers</a>
+      <a href="#download" class="btn-swiss btn-swiss-solid">DOWNLOAD ZEROEXTRACT</a>
+    </nav>
+  </div>
+
+  <main id="main-content">
+    <!-- [01] Poster Hero + Isometric 3D Byte-Slicer CAD -->
+    <section id="top" class="hero-swiss" data-chapter="[01 / 06] · IN-PLACE EXTRACTION">
+      <div class="watermark-bg" id="watermark-bg" aria-hidden="true">ZERO EXTRA SPACE</div>
+
+      <div class="swiss-container hero-layout">
+        <div class="hero-left">
+          <div class="chapter-tag">[01] FREE &amp; OPEN SOURCE · WINDOWS / MACOS / LINUX</div>
+          <h1 class="poster-h1">
+            <span class="word-mask"><span class="word-rise">UNZIP 100&nbsp;GB.</span></span>
+            <span class="word-mask"><span class="word-rise d-1">NEED <em class="orange-ink">ZERO</em></span></span>
+            <span class="word-mask"><span class="word-rise d-2">EXTRA SPACE.</span></span>
+          </h1>
+          <p class="poster-lead">
+            Normal extractors keep the whole download on disk until the last file finishes—demanding 2× storage. ZeroExtract unpacks tail-to-head and frees finished blocks on single ZIPs and split RAR4 Store / safe multi-part ZIP sets, while verifying budgets upfront for compressed RAR and 7z.
+          </p>
+
+          <div class="poster-actions">
+            <a class="btn-swiss btn-swiss-solid btn-lg" href="#download">DOWNLOAD FREE APP</a>
+            <a class="btn-swiss btn-swiss-outline btn-lg" href="#diff-lab">OPEN SPLIT DIFF LAB</a>
+          </div>
+
+          <dl class="spec-strip">
+            <div>
+              <dt>HEADROOM CUSHION</dt>
+              <dd>10 MiB default</dd>
+            </div>
+            <div>
+              <dt>SUPPORTED FORMATS</dt>
+              <dd>ZIP · RAR · 7z · Splits</dd>
+            </div>
+            <div>
+              <dt>LICENSE &amp; NETWORK</dt>
+              <dd>MIT · 100% Offline</dd>
+            </div>
+          </dl>
+        </div>
+
+        <!-- 3D Isometric CAD Byte-Slicer -->
+        <div class="hero-right">
+          <div class="cad-frame">
+            <div class="cad-bar">
+              <span>FIG 01. TAIL-TO-HEAD BYTE SLICER (3D CAD)</span>
+              <div class="cad-bar-tools">
+                <button type="button" class="cad-chip is-active" data-cad-engine="truncate" aria-pressed="true">TAIL-TRUNCATE</button>
+                <button type="button" class="cad-chip" data-cad-engine="sparse" aria-pressed="false">SPARSE-PUNCH</button>
+              </div>
+            </div>
+
+            <div class="cad-viewport" id="cad-viewport">
+              <canvas id="cad-canvas" aria-label="Interactive 3D wireframe byte slicer visualization"></canvas>
+              <div id="cad-fallback" class="cad-fallback" hidden>
+                <span>3D Wireframe Byte-Slicer paused in reduced-motion mode.</span>
+              </div>
+              <div class="cad-cam-bar" role="group" aria-label="CAD camera views">
+                <button type="button" class="cad-cam-btn is-active" data-cad-cam="iso" aria-pressed="true">ISO</button>
+                <button type="button" class="cad-cam-btn" data-cad-cam="front" aria-pressed="false">FRONT</button>
+                <button type="button" class="cad-cam-btn" data-cad-cam="top" aria-pressed="false">TOP</button>
+              </div>
+              <div id="cad-inspector" class="cad-inspector">TAIL-TO-HEAD SWEEP · HOVER ANY SLICE FOR BYTE OFFSET &amp; CRC32</div>
+            </div>
+
+            <div class="cad-controls">
+              <div class="cad-ruler">
+                <label for="cad-scrubber">TAIL SWEEP</label>
+                <input id="cad-scrubber" type="range" min="0" max="100" value="50">
+                <span id="cad-pct">50%</span>
+              </div>
+              <div class="cad-btns">
+                <button id="cad-play-btn" class="btn-swiss btn-swiss-sm" type="button" aria-pressed="false">PAUSE</button>
+                <button id="cad-reset-btn" class="btn-swiss btn-swiss-sm" type="button">RESET</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Seamless Kinetic Marquee Strip (Two Identical 6-Item Groups) -->
+    <div class="marquee-band" aria-label="Key capabilities ticker">
+      <div class="marquee-track">
+        <div class="marquee-group">
+          <span>NO 2× DISK SPACE</span><span class="sep">/</span>
+          <span>TAIL TRUNCATION (ZIP / ZIP64)</span><span class="sep">/</span>
+          <span>SPARSE HOLE-PUNCHING (RAR4 STORE)</span><span class="sep">/</span>
+          <span>0-BYTE PREFLIGHT SHIELD</span><span class="sep">/</span>
+          <span>CRASH-SAFE RESUME JOURNALS</span><span class="sep">/</span>
+          <span>WINDOWS RIGHT-CLICK MENU</span><span class="sep">/</span>
+        </div>
+        <div class="marquee-group" aria-hidden="true">
+          <span>NO 2× DISK SPACE</span><span class="sep">/</span>
+          <span>TAIL TRUNCATION (ZIP / ZIP64)</span><span class="sep">/</span>
+          <span>SPARSE HOLE-PUNCHING (RAR4 STORE)</span><span class="sep">/</span>
+          <span>0-BYTE PREFLIGHT SHIELD</span><span class="sep">/</span>
+          <span>CRASH-SAFE RESUME JOURNALS</span><span class="sep">/</span>
+          <span>WINDOWS RIGHT-CLICK MENU</span><span class="sep">/</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- [02] Side-by-Side Split Diff Playground + 64-Cluster Map -->
+    <section id="diff-lab" class="section-ruled" data-chapter="[02 / 06] · SPLIT DIFF PLAYGROUND">
+      <div class="swiss-container">
+        <div class="section-top-grid swiss-reveal">
+          <div>
+            <div class="chapter-tag">[02] INTERACTIVE STORAGE LEDGER</div>
+            <h2 class="swiss-h2">Standard Extractor vs. ZeroExtract</h2>
+          </div>
+          <p class="swiss-lead">Scrub the timeline or pick an in-place scenario below to compare physical disk clusters side by side.</p>
+        </div>
+
+        <div class="diff-toolbar swiss-reveal">
+          <div class="diff-presets" role="group" aria-label="In-place extraction scenarios">
+            <button type="button" class="chip-swiss is-active" data-sc-arc="100" data-sc-free="12" data-sc-name="Game_Backup_100GB.zip" data-sc-engine="ZIP64 · TAIL TRUNCATE" aria-pressed="true">ZIP64: 100 GB / 12 GB FREE</button>
+            <button type="button" class="chip-swiss" data-sc-arc="50" data-sc-free="6" data-sc-name="Cyber_Repack_50GB.part1.rar" data-sc-engine="RAR4 STORE (-m0) · SPARSE PUNCH" aria-pressed="false">RAR4 STORE: 50 GB / 6 GB FREE</button>
+            <button type="button" class="chip-swiss" data-sc-arc="40" data-sc-free="5" data-sc-name="Dataset_40GB.z01" data-sc-engine="MULTI-PART ZIP · SLICE UNLINK" aria-pressed="false">SPLIT ZIP: 40 GB / 5 GB FREE</button>
+          </div>
+
+          <div class="diff-sliders">
+            <label>ARCHIVE <strong id="diff-arc-val">100 GB</strong>
+              <input id="diff-arc-slider" type="range" min="10" max="200" step="5" value="100">
+            </label>
+            <label>FREE SPACE <strong id="diff-free-val">12 GB</strong>
+              <input id="diff-free-slider" type="range" min="2" max="50" step="1" value="12">
+            </label>
+            <label>PROGRESS <strong id="diff-prog-val">56%</strong>
+              <input id="diff-prog-slider" type="range" min="0" max="100" step="1" value="56">
+            </label>
+          </div>
+        </div>
+
+        <!-- Side-by-side Comparison Columns -->
+        <div class="diff-columns swiss-reveal">
+          <article class="diff-col diff-col-std">
+            <div class="diff-col-head">
+              <span class="col-label">STANDARD EXTRACTOR</span>
+              <span id="std-badge" class="status-tag tag-fail">CRASHED AT 12%</span>
+            </div>
+            <div class="ledger-stack">
+              <div class="ledger-bar-box">
+                <div class="ledger-row"><span>Original Archive Kept</span><strong id="std-arc-gb">100.0 GB</strong></div>
+                <div class="ledger-meter"><div id="std-arc-fill" class="meter-fill fill-ink" style="width: 89%;"></div></div>
+              </div>
+              <div class="ledger-bar-box">
+                <div class="ledger-row"><span id="std-ext-label">Written Before Crash (Capped at Free)</span><strong id="std-ext-gb">12.0 GB / 56.0 GB</strong></div>
+                <div class="ledger-meter ledger-meter-split">
+                  <div id="std-ext-fill" class="meter-fill fill-fail" style="width: 10.7%;"></div>
+                  <div id="std-deficit-fill" class="meter-fill fill-hatched" style="width: 39.3%;"></div>
+                </div>
+              </div>
+            </div>
+            <p id="std-verdict" class="diff-verdict verdict-fail">DISK FULL ERROR at 12.0 GB: Needs 88 GB extra space before deleting original archive.</p>
+          </article>
+
+          <article class="diff-col diff-col-zx">
+            <div class="diff-col-head">
+              <span class="col-label">ZEROEXTRACT IN-PLACE</span>
+              <span id="zx-badge" class="status-tag tag-ok">HEADROOM SAFE</span>
+            </div>
+            <div class="ledger-stack">
+              <div class="ledger-bar-box">
+                <div class="ledger-row"><span>Remaining Archive (Shrinking)</span><strong id="zx-arc-gb">44.0 GB</strong></div>
+                <div class="ledger-meter"><div id="zx-arc-fill" class="meter-fill fill-orange" style="width: 39%;"></div></div>
+              </div>
+              <div class="ledger-bar-box">
+                <div class="ledger-row"><span>Extracted Output (Verified)</span><strong id="zx-ext-gb">56.0 GB</strong></div>
+                <div class="ledger-meter"><div id="zx-ext-fill" class="meter-fill fill-jade" style="width: 50%;"></div></div>
+              </div>
+            </div>
+            <p id="zx-verdict" class="diff-verdict verdict-ok">12.0 GB free space preserved continuously. 56.0 GB reclaimed from archive tail.</p>
+          </article>
+        </div>
+
+        <!-- 64-Cluster Live SVG/Grid Block Map -->
+        <div class="cluster-box swiss-reveal">
+          <div class="cluster-head">
+            <div class="cluster-title-group">
+              <span id="cluster-file-label">DISK CLUSTER MAP · Game_Backup_100GB.zip</span>
+              <span id="cluster-engine-badge" class="engine-mode-pill">ZIP64 · TAIL TRUNCATE</span>
+            </div>
+            <div class="cluster-legend">
+              <span><i class="swatch sw-jade"></i> Extracted</span>
+              <span><i class="swatch sw-orange"></i> Archive Tail</span>
+              <span><i class="swatch sw-paper"></i> Free Headroom</span>
+            </div>
+          </div>
+          <div id="cluster-grid" class="cluster-grid" role="img" aria-label="64-cluster SSD block allocation grid"></div>
+          <div id="cluster-readout" class="cluster-readout">Hover or focus any disk cluster above to inspect exact GB range and allocation state.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- [03] Sticky Index Rail: Format Matrix & 3-Stage Reclamation -->
+    <section id="formats" class="section-ruled" data-chapter="[03 / 06] · FORMATS &amp; MECHANICS">
+      <div class="swiss-container index-grid">
+        <aside class="index-rail">
+          <div class="chapter-tag">[03] FORMAT &amp; ENGINE MATRIX</div>
+          <h2 class="swiss-h2">Deterministic strategy per archive layout.</h2>
+          <p class="swiss-lead">ZeroExtract never guesses. Preflight inspects headers, CRCs, passwords, and container layout before deciding whether to reclaim blocks in-place or retain sources safely.</p>
+          <div class="safety-badges-list">
+            <div class="sb-item"><strong>01 / Preflight</strong><span>0-byte CRC32 &amp; password verification</span></div>
+            <div class="sb-item"><strong>02 / Atomic Swap</strong><span><code>.unpack_part</code> staged &amp; fsynced</span></div>
+            <div class="sb-item"><strong>03 / Journal</strong><span>Auto-saves progress against power cuts</span></div>
+            <div class="sb-item"><strong>04 / Path Guard</strong><span>Rejects Zip Slip traversal paths</span></div>
+          </div>
+        </aside>
+
+        <div class="index-content">
+          <div class="spec-ledger">
+            <div class="spec-row swiss-reveal">
+              <div class="spec-type">
+                <span class="spec-ext">.ZIP / ZIP64</span>
+                <span class="spec-mode mode-reclaim">TAIL TRUNCATION</span>
+              </div>
+              <div class="spec-body">
+                <h3>Single ZIP &amp; ZIP64 (&gt; 4 GB)</h3>
+                <p>Built-in reverse extractor processes members strictly tail-to-head and shrinks the ZIP tail via <code>SetEndOfFile</code> / <code>ftruncate</code> after every completed file. Supports Standard &amp; AES passwords.</p>
+              </div>
+            </div>
+
+            <div class="spec-row swiss-reveal">
+              <div class="spec-type">
+                <span class="spec-ext">.PART1.RAR (-M0)</span>
+                <span class="spec-mode mode-reclaim">SPARSE PUNCH + UNLINK</span>
+              </div>
+              <div class="spec-body">
+                <h3>Multipart RAR4 Store (Uncompressed)</h3>
+                <p>Built-in streaming engine verifies layouts, flushes 16 MiB SHA-256 checked batches, punches 64 KiB-aligned sparse holes (<code>FSCTL_SET_ZERO_DATA</code> / <code>fallocate</code>), and unlinks finished slices with dual-slot <code>.cursor</code> checkpoints.</p>
+              </div>
+            </div>
+
+            <div class="spec-row swiss-reveal">
+              <div class="spec-type">
+                <span class="spec-ext">.Z01 / .ZIP.001</span>
+                <span class="spec-mode mode-reclaim">SLICE UNLINK</span>
+              </div>
+              <div class="spec-body">
+                <h3>Multi-Part Split ZIP Sets</h3>
+                <p>Maps Central Directory spans across slices and unlinks finished volumes progressively with HMAC-authenticated journals when layout permits (retains sources on unsafe or <code>bit 3</code> data-descriptor layouts).</p>
+              </div>
+            </div>
+
+            <div class="spec-row swiss-reveal">
+              <div class="spec-type">
+                <span class="spec-ext">.RAR / .7Z</span>
+                <span class="spec-mode mode-retain">SOURCE RETAINED</span>
+              </div>
+              <div class="spec-body">
+                <h3>Compressed RAR4/RAR5 &amp; Solid 7z</h3>
+                <p>Delegates safely to UnRAR or 7-Zip while enforcing upfront per-filesystem disk budgets and atomic <code>.unpack_part</code> staging. Original archives stay untouched.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- [04] Interactive Desktop App, Right-Click Explorer & CLI Blueprint -->
+    <section id="cli-blueprint" class="section-ruled section-alt" data-chapter="[04 / 06] · DESKTOP GUI &amp; CLI">
+      <div class="swiss-container">
+        <div class="section-top-grid swiss-reveal">
+          <div>
+            <div class="chapter-tag">[04] INTERFACES &amp; BENCHMARK</div>
+            <h2 class="swiss-h2">Desktop Window, Right-Click Menu &amp; Python CLI</h2>
+          </div>
+          <p class="swiss-lead">Click any Windows right-click action to preview its behavior, or inspect CLI commands and syscalls.</p>
+        </div>
+
+        <div class="blueprint-grid">
+          <!-- Interactive Desktop + Explorer Card -->
+          <article class="bp-card swiss-reveal">
+            <div class="bp-card-head">
+              <span id="bp-gui-status">DESKTOP APP · EXTRACTING IN PLACE</span>
+              <button id="bp-gui-toggle" class="btn-swiss btn-swiss-sm" type="button" aria-pressed="false">PAUSE</button>
+            </div>
+            <div class="bp-gui-box">
+              <div class="bp-gui-row"><span>SOURCE</span><code>D:\Downloads\Game_Backup_50GB.zip</code></div>
+              <div class="bp-gui-row"><span>TARGET</span><code id="bp-gui-target">D:\Games\Game_Backup</code></div>
+              <div class="bp-gui-stats">
+                <span>FREE: <strong>5.12 GB</strong></span>
+                <span>SAVED: <strong id="bp-gui-saved-val">31.50 GB</strong></span>
+              </div>
+              <div class="bp-progress"><div id="bp-gui-fill" style="width: 63%;"></div></div>
+            </div>
+
+            <div class="bp-context">
+              <div class="bp-context-title">WINDOWS RIGHT-CLICK SUBMENU (CLICK TO PREVIEW)</div>
+              <div class="bp-context-items" role="group" aria-label="Windows Explorer context menu actions">
+                <button type="button" class="ctx-btn" data-ctx="open">01. Open with ZeroExtract</button>
+                <button type="button" class="ctx-btn" data-ctx="dialog">02. Extract files...</button>
+                <button type="button" class="ctx-btn is-hi" data-ctx="folder">03. Extract to archive folder (No Extra Space)</button>
+                <button type="button" class="ctx-btn" data-ctx="here">04. Extract Here (No Extra Space)</button>
+                <button type="button" class="ctx-btn" data-ctx="dry">05. Test archive (Dry-Run)</button>
+              </div>
+            </div>
+          </article>
+
+          <!-- Interactive CLI Terminal -->
+          <article class="bp-card bp-card-dark swiss-reveal">
+            <div class="bp-card-head">
+              <span data-release-terminal>ZEROEXTRACT v0.3.2 · CLI</span>
+              <button id="bp-copy-cli" class="btn-swiss btn-swiss-sm btn-inv" type="button">COPY</button>
+            </div>
+            <div class="cli-tabs-swiss" role="tablist" aria-label="CLI command presets">
+              <button id="scli-tab-extract" type="button" role="tab" class="cli-s-tab is-active" data-scli="extract" aria-selected="true" tabindex="0">EXTRACT</button>
+              <button id="scli-tab-dry" type="button" role="tab" class="cli-s-tab" data-scli="dry" aria-selected="false" tabindex="-1">--DRY-RUN</button>
+              <button id="scli-tab-pw" type="button" role="tab" class="cli-s-tab" data-scli="pw" aria-selected="false" tabindex="-1">-P SECRET</button>
+              <button id="scli-tab-rec" type="button" role="tab" class="cli-s-tab" data-scli="rec" aria-selected="false" tabindex="-1">--RECOVER</button>
+            </div>
+            <pre class="bp-pre"><span class="pre-prompt">$</span> <span id="bp-cli-cmd">zeroextract "D:\Downloads\GameArchive.zip" -o "D:\Games\GameArchive"</span>
+
+<span id="bp-cli-out" class="pre-ok">[INFO] Running 0-byte preflight verification...
+[INFO] Extracting via reverse tail-truncation...
+[INFO] Extraction complete. Exit code: 0</span></pre>
+            <div class="bp-syscall-btns">
+              <button type="button" class="syscall-chip" data-spec="win32">Win32 FSCTL Specs &rarr;</button>
+              <button type="button" class="syscall-chip" data-spec="linux">Linux fallocate Specs &rarr;</button>
+              <button type="button" class="syscall-chip" data-spec="tests">Unit &amp; 4-Tier E2E &rarr;</button>
+            </div>
+          </article>
+        </div>
+
+        <!-- Swiss Data Table Benchmark -->
+        <div class="bench-wrap swiss-reveal">
+          <table class="swiss-table">
+            <thead>
+              <tr>
+                <th scope="col">MEASURED METRIC (100 GB NVME RUN)</th>
+                <th scope="col">STANDARD EXTRACTOR</th>
+                <th scope="col">ZEROEXTRACT</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Peak Extra Disk Required</td>
+                <td>+100.0 GB (2× Archive Size)</td>
+                <td class="jade-cell">10 MiB default cushion + active member staging</td>
+              </tr>
+              <tr>
+                <td>Time Overhead</td>
+                <td>1.00× Baseline</td>
+                <td class="jade-cell">~1.03× (inline kernel extent IOCTL)</td>
+              </tr>
+              <tr>
+                <td>Steady Memory Footprint</td>
+                <td>64 – 256 MB</td>
+                <td class="jade-cell">~28 MB steady (1 MiB stream buffer)</td>
+              </tr>
+              <tr>
+                <td>Crash Recovery</td>
+                <td>Manual cleanup required</td>
+                <td class="jade-cell">Atomic sidecar journal + CRC verification</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- [05] FAQ -->
+    <section id="faq" class="section-ruled" data-chapter="[05 / 06] · FAQ &amp; VERIFICATION">
+      <div class="swiss-container faq-swiss-grid">
+        <div class="swiss-reveal">
+          <div class="chapter-tag">[05] STRAIGHT ANSWERS</div>
+          <h2 class="swiss-h2">Frequently Asked Questions</h2>
+        </div>
+
+        <div class="faq-swiss-list swiss-reveal">
+          <div class="faq-s-item is-open">
+            <button class="faq-s-btn" type="button" aria-expanded="true">
+              <span>[Q01] Does ZeroExtract delete my original ZIP or RAR file?</span>
+              <span class="faq-plus" aria-hidden="true">-</span>
+            </button>
+            <div class="faq-s-ans"><p>For single ZIPs, uncompressed RAR4 Store splits, and safe multi-part ZIP sets, yes—freeing completed archive data is how it avoids needing 2× free disk space. Copy the archive to another drive first if you want a backup. Compressed RAR4/RAR5 and 7z keep your original file intact.</p></div>
+          </div>
+          <div class="faq-s-item">
+            <button class="faq-s-btn" type="button" aria-expanded="false">
+              <span>[Q02] What if my archive is corrupted or my password is wrong?</span>
+              <span class="faq-plus" aria-hidden="true">+</span>
+            </button>
+            <div class="faq-s-ans" hidden><p>Preflight checks headers, CRCs, and passwords before writing or truncating a single byte. If anything fails, it aborts immediately and leaves your archive untouched.</p></div>
+          </div>
+          <div class="faq-s-item">
+            <button class="faq-s-btn" type="button" aria-expanded="false">
+              <span>[Q03] What if power cuts out halfway through?</span>
+              <span class="faq-plus" aria-hidden="true">+</span>
+            </button>
+            <div class="faq-s-ans" hidden><p>ZeroExtract writes atomic progress journals beside your archive. Keep your extracted folder, remaining archive parts, and journal together, then reopen to verify and resume.</p></div>
+          </div>
+          <div class="faq-s-item">
+            <button class="faq-s-btn" type="button" aria-expanded="false">
+              <span>[Q04] Can it repair a cut-off ZIP download?</span>
+              <span class="faq-plus" aria-hidden="true">+</span>
+            </button>
+            <div class="faq-s-ans" hidden><p>Enable <strong>Fix damaged ZIP</strong> under Advanced in the GUI or pass <code>--recover</code> in CLI. Intact entries are validated in memory before extraction.</p></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- [06] Download Sheet -->
+    <section id="download" class="section-ruled section-download" data-chapter="[06 / 06] · DOWNLOAD RELEASE">
+      <div class="swiss-container">
+        <div class="dl-sheet swiss-reveal">
+          <div class="dl-sheet-top">
+            <div>
+              <div class="chapter-tag">[06] OFFICIAL RELEASE · <span data-release-version>v0.3.2</span></div>
+              <h2 class="swiss-h2">Download ZeroExtract</h2>
+              <p class="swiss-lead" data-release-warp-sub>Free &amp; Open Source (MIT) for Windows, macOS, and Linux. 100% offline, zero telemetry.</p>
+            </div>
+            <div class="dl-os-tabs" role="tablist" aria-label="Choose OS">
+              <button id="os-tab-win" type="button" role="tab" class="os-s-tab is-active" data-os="windows" aria-selected="true" tabindex="0">WINDOWS .EXE</button>
+              <button id="os-tab-mac" type="button" role="tab" class="os-s-tab" data-os="macos" aria-selected="false" tabindex="-1">MACOS .DMG</button>
+              <button id="os-tab-lin" type="button" role="tab" class="os-s-tab" data-os="linux" aria-selected="false" tabindex="-1">LINUX CLI</button>
+            </div>
+          </div>
+
+          <div id="os-panel-windows" class="os-panel" role="tabpanel" aria-labelledby="os-tab-win">
+            <div class="os-actions">
+              <a id="download-exe-btn" class="btn-swiss btn-swiss-solid btn-lg" data-release-download="zeroextract.exe" href="https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.3.2/zeroextract.exe" target="_blank" rel="noopener">
+                <span id="download-exe-label">DOWNLOAD ZEROEXTRACT.EXE (40.1 MB)</span>
+              </a>
+              <a class="btn-swiss btn-swiss-outline btn-lg" data-release-download="zeroextract-explorer.exe" href="https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.3.2/zeroextract-explorer.exe" target="_blank" rel="noopener">EXPLORER MENU HELPER<span data-release-size="zeroextract-explorer.exe"></span></a>
+            </div>
+            <div class="sha-sheet">
+              <span id="release-asset-meta"><code>zeroextract.exe</code> · v0.3.2 · 40.1 MB (42,008,366 bytes)</span>
+              <div class="sha-sheet-row">
+                <code id="release-sha256">6c88e056ab18ca520b16a0501b347b5d75b0a397576bb7560e5536458de5ad50</code>
+                <button id="copy-sha-btn" class="btn-swiss btn-swiss-sm" type="button">COPY SHA-256</button>
+              </div>
+              <div class="sha-extra-row" data-release-details="zeroextract-explorer.exe">
+                <span>Explorer Helper:</span>
+                <code data-release-digest="zeroextract-explorer.exe">SHA-256 available on GitHub Releases</code>
+              </div>
+              <p class="smartscreen-note">Windows SmartScreen: Open-source binary is not EV-signed. Click <em>More info &rarr; Run anyway</em> after verifying the SHA-256 checksum above.</p>
+            </div>
+          </div>
+
+          <div id="os-panel-macos" class="os-panel" role="tabpanel" aria-labelledby="os-tab-mac" hidden>
+            <div class="os-actions">
+              <a class="btn-swiss btn-swiss-solid btn-lg" data-release-download="ZeroExtract-macOS-arm64.dmg" href="https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.3.2/ZeroExtract-macOS-arm64.dmg" target="_blank" rel="noopener">APPLE SILICON (.DMG)<span data-release-size="ZeroExtract-macOS-arm64.dmg"></span></a>
+              <a class="btn-swiss btn-swiss-outline btn-lg" data-release-download="ZeroExtract-macOS-x86_64.dmg" href="https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.3.2/ZeroExtract-macOS-x86_64.dmg" target="_blank" rel="noopener">INTEL MAC (.DMG)<span data-release-size="ZeroExtract-macOS-x86_64.dmg"></span></a>
+            </div>
+            <div class="sha-sheet">
+              <div class="sha-extra-row"><span>Apple Silicon:</span><code data-release-digest="ZeroExtract-macOS-arm64.dmg">SHA-256 available on GitHub Releases</code></div>
+              <div class="sha-extra-row"><span>Intel Mac:</span><code data-release-digest="ZeroExtract-macOS-x86_64.dmg">SHA-256 available on GitHub Releases</code></div>
+              <p class="smartscreen-note">Early macOS preview tested on macOS 15. Uses ad-hoc signing; approve via <strong>System Settings &rarr; Privacy &amp; Security &rarr; Open Anyway</strong>.</p>
+            </div>
+          </div>
+
+          <div id="os-panel-linux" class="os-panel" role="tabpanel" aria-labelledby="os-tab-lin" hidden>
+            <div class="linux-sheet-cmd">
+              <code id="linux-cmd-text">pipx install git+https://github.com/yadavharshit448-png/ZeroExtract.git</code>
+              <button id="copy-linux-btn" class="btn-swiss btn-swiss-sm btn-inv" type="button">COPY</button>
+            </div>
+            <p class="smartscreen-note">Requires Python 3.9+ and Git. Core ZIP extraction needs zero third-party packages; compressed RAR/7z use UnRAR or 7-Zip.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="swiss-footer">
+    <div class="swiss-container swiss-footer-inner">
+      <span data-release-footer-legal>ZeroExtract v0.3.2 · MIT License · Copyright 2026 Harshit Yadav</span>
+      <div class="swiss-footer-links">
+        <a href="https://github.com/yadavharshit448-png/ZeroExtract" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/yadavharshit448-png/ZeroExtract/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/yadavharshit448-png/ZeroExtract/issues" target="_blank" rel="noopener">Issues</a>
+        <a href="https://github.com/sponsors/yadavharshit448-png" target="_blank" rel="noopener">Sponsor</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Spec Drawer -->
+  <div id="spec-backdrop" class="spec-backdrop" hidden>
+    <div id="spec-drawer" class="spec-drawer" role="dialog" aria-modal="true" aria-labelledby="spec-title">
+      <div class="spec-drawer-head">
+        <h2 id="spec-title">Specification</h2>
+        <button id="spec-close" class="btn-swiss btn-swiss-sm" type="button">CLOSE</button>
+      </div>
+      <div id="spec-body" class="spec-drawer-body"></div>
+    </div>
+  </div>
+</body>
+</html>

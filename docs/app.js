@@ -1,825 +1,1202 @@
-/* ZeroExtract — Interactive Site Behavior
- * Pure vanilla JavaScript, zero external dependencies.
- * Respects prefers-reduced-motion and pauses off-screen canvases.
- */
+/* ZeroExtract V14 — Daylight Atelier Interactive Engine */
 (function () {
   'use strict';
 
-  var prefersReducedMotion = false;
-  var motionListeners = [];
-  var motionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
-  if (motionQuery) {
-    prefersReducedMotion = motionQuery.matches;
-    if (typeof motionQuery.addEventListener === 'function') {
-      motionQuery.addEventListener('change', function (ev) {
-        prefersReducedMotion = ev.matches;
-        for (var ml = 0; ml < motionListeners.length; ml++) {
-          motionListeners[ml](prefersReducedMotion);
-        }
+  var rmQuery = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)');
+  var reduced = !!(rmQuery && rmQuery.matches);
+  var onWin = typeof window.addEventListener === 'function' ? function (ev, fn, opts) { window.addEventListener(ev, fn, opts); } : function () {};
+  var nowFn = typeof performance !== 'undefined' && performance && typeof performance.now === 'function' ? function () { return performance.now(); } : function () { return Date.now(); };
+  var raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : function () { return 0; });
+  var caf = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : (window.cancelAnimationFrame ? window.cancelAnimationFrame.bind(window) : function () {});
+
+  /* 0. Scroll Progress */
+  var scrollProg = document.getElementById('scroll-progress');
+  onWin('scroll', function () {
+    if (!scrollProg) return;
+    var max = document.documentElement.scrollHeight - window.innerHeight;
+    var pct = max > 0 ? Math.min(100, (window.scrollY / max) * 100) : 0;
+    scrollProg.style.width = pct.toFixed(1) + '%';
+  }, { passive: true });
+
+  /* 1. Daylight SpotlightNavbar + Scroll-Spy + AsciiGlitchRipple + Mobile Drawer */
+  (function initNav() {
+    var nav = document.getElementById('spotlight-nav');
+    if (nav) {
+      var links = Array.from(nav.querySelectorAll('a[data-nav-idx]'));
+      var activeIdx = 0;
+
+      function moveAmbience(idx) {
+        var el = links[idx];
+        if (!el) return;
+        var nr = nav.getBoundingClientRect();
+        var er = el.getBoundingClientRect();
+        nav.style.setProperty('--ambience-x', (er.left - nr.left + er.width * 0.5).toFixed(1) + 'px');
+        links.forEach(function (a, i) { a.classList.toggle('is-active', i === idx); });
+      }
+
+      nav.addEventListener('mousemove', function (e) {
+        var r = nav.getBoundingClientRect();
+        nav.style.setProperty('--spotlight-x', (e.clientX - r.left).toFixed(1) + 'px');
+        nav.style.setProperty('--spotlight-opacity', '1');
       });
-    }
-  }
-
-  /* ==========================================================================
-   * 1. Sticky Announcement Bar & Mobile Navigation Drawer
-   * ========================================================================== */
-  var announcementBar = document.getElementById('announcement-bar');
-  var dismissBtn = document.getElementById('dismiss-announcement');
-  if (announcementBar && dismissBtn) {
-    try {
-      if (window.sessionStorage && sessionStorage.getItem('zx_banner_dismissed') === '1') {
-        announcementBar.setAttribute('hidden', '');
-      }
-    } catch (_) {
-      /* ignore storage errors */
-    }
-    dismissBtn.addEventListener('click', function () {
-      announcementBar.setAttribute('hidden', '');
-      try {
-        if (window.sessionStorage) sessionStorage.setItem('zx_banner_dismissed', '1');
-      } catch (_) {
-        /* ignore */
-      }
-    });
-  }
-
-  var navToggle = document.getElementById('nav-menu-toggle');
-  var mobileDrawer = document.getElementById('mobile-nav-drawer');
-  var lastNavFocus = null;
-
-  function setDrawerOpen(open) {
-    if (!navToggle || !mobileDrawer) return;
-    if (open) {
-      lastNavFocus = document.activeElement;
-      mobileDrawer.removeAttribute('hidden');
-      navToggle.setAttribute('aria-expanded', 'true');
-      navToggle.setAttribute('aria-label', 'Close navigation menu');
-      document.body.classList.add('drawer-open');
-    } else {
-      mobileDrawer.setAttribute('hidden', '');
-      navToggle.setAttribute('aria-expanded', 'false');
-      navToggle.setAttribute('aria-label', 'Open navigation menu');
-      document.body.classList.remove('drawer-open');
-      if (lastNavFocus && typeof lastNavFocus.focus === 'function') {
-        lastNavFocus.focus();
-      }
-    }
-  }
-
-  if (navToggle && mobileDrawer) {
-    navToggle.addEventListener('click', function () {
-      var isOpen = navToggle.getAttribute('aria-expanded') === 'true';
-      setDrawerOpen(!isOpen);
-    });
-
-    var drawerLinks = mobileDrawer.querySelectorAll('a');
-    for (var dl = 0; dl < drawerLinks.length; dl++) {
-      drawerLinks[dl].addEventListener('click', function () {
-        setDrawerOpen(false);
+      nav.addEventListener('mouseleave', function () {
+        nav.style.setProperty('--spotlight-opacity', '0');
       });
-    }
-  }
+      links.forEach(function (a, idx) {
+        a.addEventListener('click', function () {
+          activeIdx = idx;
+          moveAmbience(idx);
+        });
+      });
+      window.addEventListener('resize', function () { moveAmbience(activeIdx); });
+      setTimeout(function () { moveAmbience(0); }, 60);
 
-  /* ==========================================================================
-   * 2. Ambient Particle Canvases (Hero & Bottom CTA Warp)
-   *    Automatically pause when off-screen or when reduced motion is enabled.
-   * ========================================================================== */
-  function createParticleCanvas(canvasEl, options) {
-    if (!canvasEl || !canvasEl.getContext) return;
-    var ctx = canvasEl.getContext('2d');
-    if (!ctx) return;
-
-    var count = options.count || 42;
-    var palette = options.palette || ['rgba(50, 121, 249, 0.28)', 'rgba(14, 165, 233, 0.22)', 'rgba(16, 185, 129, 0.2)'];
-    var speed = options.speed || 0.25;
-    var particles = [];
-    var width = 0;
-    var height = 0;
-    var dpr = Math.min(window.devicePixelRatio || 1, 2);
-    var isVisible = true;
-    var rafId = 0;
-
-    function resize() {
-      var rect = canvasEl.getBoundingClientRect();
-      width = Math.max(rect.width, 1);
-      height = Math.max(rect.height, 1);
-      canvasEl.width = Math.floor(width * dpr);
-      canvasEl.height = Math.floor(height * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    }
-
-    function initParticles() {
-      particles = [];
-      for (var i = 0; i < count; i++) {
-        particles.push({
-          x: Math.random() * width,
-          y: Math.random() * height,
-          r: 1.2 + Math.random() * 2.2,
-          vx: (Math.random() - 0.5) * speed,
-          vy: (Math.random() - 0.5) * speed,
-          color: palette[i % palette.length]
+      if ('IntersectionObserver' in window) {
+        var spyIds = ['film', 'monitor', 'manual', 'bento', 'safety', 'download'];
+        var spyObs = new IntersectionObserver(function (entries) {
+          entries.forEach(function (entry) {
+            if (!entry.isIntersecting) return;
+            var idx = spyIds.indexOf(entry.target.id);
+            if (idx >= 0 && idx !== activeIdx) {
+              activeIdx = idx;
+              moveAmbience(idx);
+            }
+          });
+        }, { rootMargin: '-35% 0px -50% 0px' });
+        spyIds.forEach(function (id) {
+          var sec = document.getElementById(id);
+          if (sec) spyObs.observe(sec);
         });
       }
     }
 
-    function drawFrame(advance) {
-      ctx.clearRect(0, 0, width, height);
-      for (var i = 0; i < particles.length; i++) {
-        var p = particles[i];
-        if (advance) {
-          p.x += p.vx;
-          p.y += p.vy;
-          if (p.x < -10) p.x = width + 10;
-          if (p.x > width + 10) p.x = -10;
-          if (p.y < -10) p.y = height + 10;
-          if (p.y > height + 10) p.y = -10;
-        }
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-        ctx.fillStyle = p.color;
-        ctx.fill();
-      }
-    }
-
-    function tick() {
-      rafId = 0;
-      if (!isVisible || prefersReducedMotion) {
-        drawFrame(false);
-        return;
-      }
-      drawFrame(true);
-      rafId = window.requestAnimationFrame(tick);
-    }
-
-    function start() {
-      if (!rafId && isVisible && !prefersReducedMotion) {
-        rafId = window.requestAnimationFrame(tick);
-      } else {
-        drawFrame(false);
-      }
-    }
-
-    function stop() {
-      if (rafId) {
-        window.cancelAnimationFrame(rafId);
-        rafId = 0;
-      }
-    }
-
-    resize();
-    initParticles();
-    drawFrame(false);
-
-    if ('IntersectionObserver' in window) {
-      var observer = new IntersectionObserver(function (entries) {
-        for (var i = 0; i < entries.length; i++) {
-          isVisible = entries[i].isIntersecting;
-          if (isVisible && !prefersReducedMotion) {
-            start();
-          } else {
-            stop();
+    // AsciiGlitchRipple on nav links
+    var glyphPool = '.:-=+*#0123456789<>[]';
+    document.querySelectorAll('[data-ascii-ripple]').forEach(function (el) {
+      var orig = el.textContent;
+      var anim = 0;
+      el.addEventListener('mouseenter', function () {
+        if (reduced) return;
+        cancelAnimationFrame(anim);
+        el.style.width = Math.ceil(el.getBoundingClientRect().width) + 'px';
+        var start = performance.now();
+        var dur = 360;
+        function step(now) {
+          var p = Math.min(1, (now - start) / dur);
+          var out = '';
+          for (var i = 0; i < orig.length; i++) {
+            if (orig[i] === ' ' || i / orig.length < p) out += orig[i];
+            else out += glyphPool[Math.floor((now / 28 + i * 3) % glyphPool.length)];
           }
+          el.textContent = out;
+          if (p < 1) anim = requestAnimationFrame(step);
+          else { el.textContent = orig; el.style.width = ''; }
         }
-      }, { threshold: 0.05 });
-      observer.observe(canvasEl);
-    }
-
-    window.addEventListener('resize', function () {
-      resize();
-      drawFrame(false);
-    });
-
-    motionListeners.push(function (reduced) {
-      if (reduced) stop();
-      else if (isVisible) start();
-    });
-
-    start();
-  }
-
-  createParticleCanvas(document.getElementById('hero-particles'), {
-    count: 46,
-    speed: 0.22,
-    palette: ['rgba(50, 121, 249, 0.22)', 'rgba(14, 165, 233, 0.18)', 'rgba(16, 185, 129, 0.16)']
-  });
-
-  createParticleCanvas(document.getElementById('warp-particles'), {
-    count: 38,
-    speed: 0.28,
-    palette: ['rgba(96, 165, 250, 0.28)', 'rgba(125, 211, 252, 0.22)', 'rgba(52, 211, 153, 0.18)']
-  });
-
-  /* ==========================================================================
-   * 3. Interactive SSD Storage Simulator (#simulator)
-   *    Dynamic Archive Size & Free Space + Scenario Presets
-   * ========================================================================== */
-  var ARCHIVE_SIZE_GB = 100.0;
-  var INITIAL_FREE_GB = 12.0;
-  var TOTAL_DISK_GB = ARCHIVE_SIZE_GB + INITIAL_FREE_GB;
-  var ACTIVE_FILENAME = 'Game_Backup_100GB.zip';
-
-  var simModeBtns = document.querySelectorAll('[data-sim-mode]');
-  var simPresetBtns = document.querySelectorAll('[data-preset-archive]');
-  var simArchiveSlider = document.getElementById('sim-archive-slider');
-  var simFreeSlider = document.getElementById('sim-free-slider');
-  var simArchiveReadout = document.getElementById('sim-archive-readout');
-  var simFreeReadout = document.getElementById('sim-free-readout');
-  var simDriveTitle = document.getElementById('sim-drive-title');
-  var simStatusBadge = document.getElementById('sim-status-badge');
-  var simHeadline = document.getElementById('sim-headline-readout');
-  var segExtracted = document.getElementById('ssd-seg-extracted');
-  var segArchive = document.getElementById('ssd-seg-archive');
-  var segFree = document.getElementById('ssd-seg-free');
-  var errorOverlay = document.getElementById('ssd-error-overlay');
-  var errorTextEl = document.getElementById('ssd-error-text');
-  var metricExtracted = document.getElementById('metric-extracted');
-  var metricArchive = document.getElementById('metric-archive');
-  var metricFree = document.getElementById('metric-free');
-  var metricSaved = document.getElementById('metric-saved');
-  var telemetryText = document.getElementById('showcase-telemetry');
-  var pauseShowcaseBtn = document.getElementById('pause-showcase');
-  var simSection = document.getElementById('simulator');
-
-  var simMode = 'zeroextract';
-  var simProgress = 0.58;
-  var simPaused = prefersReducedMotion;
-  var simInView = true;
-  var simLastTs = 0;
-
-  motionListeners.push(function (reduced) {
-    if (reduced) {
-      simPaused = true;
-      setSimButtonState(true);
-    }
-  });
-
-  function setSimButtonState(paused) {
-    if (!pauseShowcaseBtn) return;
-    var pauseIcon = pauseShowcaseBtn.querySelector('[data-icon-pause]');
-    var playIcon = pauseShowcaseBtn.querySelector('[data-icon-play]');
-    pauseShowcaseBtn.setAttribute('aria-pressed', paused ? 'true' : 'false');
-    pauseShowcaseBtn.setAttribute('aria-label', paused ? 'Play simulation' : 'Pause simulation');
-    if (pauseIcon) {
-      if (paused) pauseIcon.setAttribute('hidden', '');
-      else pauseIcon.removeAttribute('hidden');
-    }
-    if (playIcon) {
-      if (paused) playIcon.removeAttribute('hidden');
-      else playIcon.setAttribute('hidden', '');
-    }
-  }
-
-  function updateSegLabelVisibility(segEl, pct) {
-    if (!segEl) return;
-    var label = segEl.querySelector('.ssd-seg-label');
-    if (!label) return;
-    if (pct < 14) label.classList.add('is-hidden');
-    else label.classList.remove('is-hidden');
-  }
-
-  function syncScenarioControls() {
-    TOTAL_DISK_GB = ARCHIVE_SIZE_GB + INITIAL_FREE_GB;
-    if (simArchiveSlider) simArchiveSlider.value = String(ARCHIVE_SIZE_GB);
-    if (simFreeSlider) simFreeSlider.value = String(INITIAL_FREE_GB);
-    if (simArchiveReadout) simArchiveReadout.textContent = ARCHIVE_SIZE_GB.toFixed(0) + ' GB';
-    if (simFreeReadout) simFreeReadout.textContent = INITIAL_FREE_GB.toFixed(0) + ' GB';
-    if (simDriveTitle) {
-      simDriveTitle.textContent = 'Local Disk (D:) \u2014 ' + TOTAL_DISK_GB.toFixed(0) + ' GB Partition';
-    }
-  }
-
-  function renderSimulator() {
-    if (!segExtracted || !segArchive || !segFree) return;
-
-    var extractedGb = 0;
-    var archiveGb = ARCHIVE_SIZE_GB;
-    var freeGb = INITIAL_FREE_GB;
-    var savedGb = 0;
-    var isOutOfSpace = false;
-
-    if (simMode === 'zeroextract') {
-      extractedGb = ARCHIVE_SIZE_GB * Math.min(simProgress, 1);
-      archiveGb = ARCHIVE_SIZE_GB - extractedGb;
-      freeGb = INITIAL_FREE_GB;
-      savedGb = extractedGb;
-
-      segExtracted.classList.remove('is-overflow');
-
-      if (simStatusBadge) {
-        simStatusBadge.className = 'sim-status-badge is-safe';
-        simStatusBadge.textContent = 'Free Space Safe \u00B7 ' + freeGb.toFixed(1) + ' GB';
-      }
-      if (simHeadline) {
-        simHeadline.textContent = simProgress >= 0.99
-          ? 'Done! ' + ACTIVE_FILENAME + ' unpacked'
-          : 'Unpacking ' + ACTIVE_FILENAME + ' (' + Math.round(Math.min(simProgress, 1) * 100) + '%)';
-      }
-      if (errorOverlay) errorOverlay.setAttribute('hidden', '');
-      if (metricFree) {
-        metricFree.className = 'ssd-metric-val is-emerald';
-      }
-      if (telemetryText) {
-        telemetryText.textContent = 'As files unpack on the left, finished archive data clears on the right \u2014 total disk usage never doubles.';
-      }
-    } else {
-      var maxStandardProgress = Math.min(1, INITIAL_FREE_GB / ARCHIVE_SIZE_GB);
-      var clamped = Math.min(simProgress, maxStandardProgress);
-      extractedGb = ARCHIVE_SIZE_GB * clamped;
-      archiveGb = ARCHIVE_SIZE_GB;
-      freeGb = Math.max(0, TOTAL_DISK_GB - (extractedGb + archiveGb));
-      savedGb = 0;
-      isOutOfSpace = INITIAL_FREE_GB < ARCHIVE_SIZE_GB && simProgress >= maxStandardProgress;
-
-      if (isOutOfSpace) segExtracted.classList.add('is-overflow');
-      else segExtracted.classList.remove('is-overflow');
-
-      if (simStatusBadge) {
-        simStatusBadge.className = isOutOfSpace ? 'sim-status-badge is-danger' : 'sim-status-badge is-safe';
-        simStatusBadge.textContent = isOutOfSpace
-          ? 'Extraction Failed \u00B7 0.0 GB Free'
-          : 'Free Space Dropping \u00B7 ' + freeGb.toFixed(1) + ' GB';
-      }
-      if (simHeadline) {
-        simHeadline.textContent = isOutOfSpace
-          ? 'Stopped at ' + Math.round(maxStandardProgress * 100) + '% \u2014 Out of disk space'
-          : 'Standard Extract (' + Math.round(Math.min(simProgress, 1) * 100) + '%)';
-      }
-      if (errorOverlay) {
-        if (isOutOfSpace) {
-          if (errorTextEl) {
-            var deficitGb = Math.max(0, ARCHIVE_SIZE_GB - INITIAL_FREE_GB);
-            errorTextEl.textContent = 'Not enough disk space \u2014 Standard extractor needs ' + deficitGb.toFixed(0) + ' GB more';
-          }
-          errorOverlay.removeAttribute('hidden');
-        } else {
-          errorOverlay.setAttribute('hidden', '');
-        }
-      }
-      if (metricFree) {
-        metricFree.className = isOutOfSpace ? 'ssd-metric-val is-danger' : 'ssd-metric-val';
-      }
-      if (telemetryText) {
-        telemetryText.textContent = isOutOfSpace
-          ? 'Standard extractors keep the entire ' + ARCHIVE_SIZE_GB.toFixed(0) + ' GB archive until the end, filling your drive at ' + INITIAL_FREE_GB.toFixed(0) + ' GB.'
-          : 'Standard extractors duplicate data on disk \u2014 watching your remaining ' + INITIAL_FREE_GB.toFixed(0) + ' GB disappear.';
-      }
-    }
-
-    var extractedPct = (extractedGb / TOTAL_DISK_GB) * 100;
-    var archivePct = (archiveGb / TOTAL_DISK_GB) * 100;
-    var freePct = Math.max(0, 100 - extractedPct - archivePct);
-
-    segExtracted.style.width = extractedPct.toFixed(2) + '%';
-    segArchive.style.width = archivePct.toFixed(2) + '%';
-    segFree.style.width = freePct.toFixed(2) + '%';
-
-    updateSegLabelVisibility(segExtracted, extractedPct);
-    updateSegLabelVisibility(segArchive, archivePct);
-    updateSegLabelVisibility(segFree, freePct);
-
-    if (metricExtracted) metricExtracted.textContent = extractedGb.toFixed(1) + ' GB';
-    if (metricArchive) metricArchive.textContent = archiveGb.toFixed(1) + ' GB';
-    if (metricFree) metricFree.textContent = freeGb.toFixed(1) + ' GB';
-    if (metricSaved) metricSaved.textContent = savedGb.toFixed(1) + ' GB';
-  }
-
-  function simLoop(ts) {
-    if (!simLastTs) simLastTs = ts;
-    var dt = Math.min((ts - simLastTs) / 1000, 0.1);
-    simLastTs = ts;
-
-    if (!simPaused && simInView && !prefersReducedMotion) {
-      var speed = simMode === 'zeroextract' ? 0.14 : 0.11;
-      simProgress += dt * speed;
-      var maxStdLoop = Math.min(1, INITIAL_FREE_GB / ARCHIVE_SIZE_GB) + 0.24;
-      if (simMode === 'zeroextract' && simProgress > 1.08) {
-        simProgress = 0.04;
-      } else if (simMode === 'standard' && simProgress > maxStdLoop) {
-        simProgress = 0.02;
-      }
-      renderSimulator();
-    }
-    window.requestAnimationFrame(simLoop);
-  }
-
-  for (var sp = 0; sp < simPresetBtns.length; sp++) {
-    simPresetBtns[sp].addEventListener('click', function () {
-      var arch = parseFloat(this.getAttribute('data-preset-archive') || '100');
-      var free = parseFloat(this.getAttribute('data-preset-free') || '12');
-      var file = this.getAttribute('data-preset-file') || 'Archive.zip';
-      ARCHIVE_SIZE_GB = arch;
-      INITIAL_FREE_GB = free;
-      ACTIVE_FILENAME = file;
-      for (var j = 0; j < simPresetBtns.length; j++) {
-        var active = simPresetBtns[j] === this;
-        simPresetBtns[j].classList.toggle('is-active', active);
-        simPresetBtns[j].setAttribute('aria-pressed', active ? 'true' : 'false');
-      }
-      syncScenarioControls();
-      simProgress = simMode === 'zeroextract' ? (prefersReducedMotion ? 0.58 : 0.08) : (prefersReducedMotion ? Math.min(0.9, (INITIAL_FREE_GB / ARCHIVE_SIZE_GB) + 0.04) : 0.03);
-      renderSimulator();
-    });
-  }
-
-  function handleCustomSliderInput() {
-    if (simArchiveSlider) ARCHIVE_SIZE_GB = parseFloat(simArchiveSlider.value || '100');
-    if (simFreeSlider) INITIAL_FREE_GB = parseFloat(simFreeSlider.value || '12');
-    ACTIVE_FILENAME = 'Custom_' + ARCHIVE_SIZE_GB.toFixed(0) + 'GB.zip';
-    for (var j = 0; j < simPresetBtns.length; j++) {
-      simPresetBtns[j].classList.remove('is-active');
-      simPresetBtns[j].setAttribute('aria-pressed', 'false');
-    }
-    syncScenarioControls();
-    renderSimulator();
-  }
-
-  if (simArchiveSlider) simArchiveSlider.addEventListener('input', handleCustomSliderInput);
-  if (simFreeSlider) simFreeSlider.addEventListener('input', handleCustomSliderInput);
-
-  for (var sm = 0; sm < simModeBtns.length; sm++) {
-    simModeBtns[sm].addEventListener('click', function () {
-      var mode = this.getAttribute('data-sim-mode');
-      if (!mode) return;
-      simMode = mode;
-      for (var j = 0; j < simModeBtns.length; j++) {
-        simModeBtns[j].setAttribute('aria-pressed', simModeBtns[j] === this ? 'true' : 'false');
-      }
-      simProgress = simMode === 'zeroextract' ? (prefersReducedMotion ? 0.58 : 0.08) : (prefersReducedMotion ? Math.min(0.9, (INITIAL_FREE_GB / ARCHIVE_SIZE_GB) + 0.04) : 0.03);
-      renderSimulator();
-    });
-  }
-
-  if (pauseShowcaseBtn) {
-    setSimButtonState(simPaused);
-    pauseShowcaseBtn.addEventListener('click', function () {
-      simPaused = !simPaused;
-      setSimButtonState(simPaused);
-    });
-  }
-
-  if (simSection && 'IntersectionObserver' in window) {
-    var simObs = new IntersectionObserver(function (entries) {
-      for (var i = 0; i < entries.length; i++) {
-        simInView = entries[i].isIntersecting;
-      }
-    }, { threshold: 0.08 });
-    simObs.observe(simSection);
-  }
-
-  syncScenarioControls();
-  renderSimulator();
-  window.requestAnimationFrame(simLoop);
-
-  /* ==========================================================================
-   * 4. Interactive Desktop GUI Preview (#gui-surface)
-   * ========================================================================== */
-  var guiPauseBtn = document.getElementById('gui-pause-btn');
-  var guiStatusPill = document.getElementById('gui-status-pill');
-  var guiProgressFill = document.getElementById('gui-progress-fill');
-  var guiPeakSaved = document.getElementById('gui-peak-saved');
-  var guiActivityLog = document.getElementById('gui-activity-log');
-
-  var guiPaused = false;
-  var guiProgress = 68;
-
-  if (guiPauseBtn) {
-    guiPauseBtn.addEventListener('click', function () {
-      guiPaused = !guiPaused;
-      guiPauseBtn.setAttribute('aria-pressed', guiPaused ? 'true' : 'false');
-      guiPauseBtn.textContent = guiPaused ? 'Resume Extraction' : 'Pause Extraction';
-
-      if (guiStatusPill) {
-        guiStatusPill.textContent = guiPaused ? 'Paused' : 'Extracting in place';
-        if (guiPaused) guiStatusPill.classList.add('is-paused');
-        else guiStatusPill.classList.remove('is-paused');
-      }
-
-      if (guiActivityLog) {
-        guiActivityLog.textContent = guiPaused
-          ? 'Extraction paused safely. Progress saved \u2014 resume anytime.'
-          : 'Archive verified. Unpacking files and freeing disk space automatically...';
-      }
-    });
-
-    window.setInterval(function () {
-      if (guiPaused || prefersReducedMotion) return;
-      guiProgress += 0.4;
-      if (guiProgress > 96) guiProgress = 34;
-      if (guiProgressFill) guiProgressFill.style.width = guiProgress.toFixed(1) + '%';
-      if (guiPeakSaved) {
-        var saved = (guiProgress * 0.5).toFixed(2);
-        guiPeakSaved.textContent = 'Space Saved: ' + saved + ' GB';
-      }
-    }, 650);
-  }
-
-  /* ==========================================================================
-   * 5. Universal Format Support Tabs (#features)
-   * ========================================================================== */
-  function bindTabs(tabs, onSelect) {
-    function select(tab) {
-      tabs.forEach(function (candidate) {
-        var selected = candidate === tab;
-        candidate.setAttribute('aria-selected', String(selected));
-        candidate.tabIndex = selected ? 0 : -1;
-        var panel = document.getElementById(candidate.getAttribute('aria-controls'));
-        if (panel) panel.hidden = !selected;
+        anim = requestAnimationFrame(step);
       });
-      onSelect(tab);
-    }
-    tabs.forEach(function (tab, index) {
-      tab.addEventListener('click', function () { select(tab); });
-      tab.addEventListener('keydown', function (event) {
-        var next;
-        if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
-        else if (event.key === 'ArrowLeft') next = (index + tabs.length - 1) % tabs.length;
-        else if (event.key === 'Home') next = 0;
-        else if (event.key === 'End') next = tabs.length - 1;
-        else return;
-        event.preventDefault();
-        select(tabs[next]);
-        tabs[next].focus();
+      el.addEventListener('mouseleave', function () {
+        cancelAnimationFrame(anim);
+        el.textContent = orig;
+        el.style.width = '';
       });
     });
-    return select;
-  }
 
-  var reclaimTextEl = document.getElementById('cast-reclaim-text');
-  bindTabs(document.querySelectorAll('[data-engine]'), function (tab) {
-    if (reclaimTextEl) reclaimTextEl.textContent = tab.getAttribute('data-reclaim');
-  });
-
-  /* ==========================================================================
-   * 6. Developer Corner CLI Presets & Clipboard Copy (#cli-surface)
-   * ========================================================================== */
-  var activeCliPanel = document.getElementById('cli-panel-extract');
-  var copyCliBtn = document.getElementById('copy-cli-btn');
-  var cliCopyStatus = document.getElementById('cli-copy-status');
-  bindTabs(document.querySelectorAll('[data-cli]'), function (tab) {
-    activeCliPanel = document.getElementById(tab.getAttribute('aria-controls'));
-  });
-
-  function copyTextSafe(text, btn, statusEl) {
-    if (!text) return;
-    function flashCopied() {
-      if (statusEl) statusEl.textContent = 'Copied to clipboard.';
-      if (!btn) return;
-      var labelSpan = btn.querySelector('.cast-copy-label');
-      var orig = labelSpan ? labelSpan.getAttribute('data-orig-label') || labelSpan.textContent : btn.textContent;
-      if (labelSpan && !labelSpan.getAttribute('data-orig-label')) {
-        labelSpan.setAttribute('data-orig-label', orig);
-      }
-      btn.classList.add('is-copied');
-      if (labelSpan) labelSpan.textContent = 'Copied!';
-      window.setTimeout(function () {
-        btn.classList.remove('is-copied');
-        if (labelSpan) labelSpan.textContent = orig;
-        if (statusEl) statusEl.textContent = '';
-      }, 2000);
-    }
-
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      navigator.clipboard.writeText(text).then(flashCopied, function () {
-        fallbackCopy(text, flashCopied);
+    var mBtn = document.getElementById('mobile-menu-toggle');
+    var mDrawer = document.getElementById('mobile-drawer');
+    if (mBtn && mDrawer) {
+      mBtn.addEventListener('click', function () {
+        var open = mBtn.getAttribute('aria-expanded') === 'true';
+        mBtn.setAttribute('aria-expanded', String(!open));
+        mDrawer.hidden = open;
       });
-    } else {
-      fallbackCopy(text, flashCopied);
+      mDrawer.querySelectorAll('a').forEach(function (a) {
+        a.addEventListener('click', function () {
+          mDrawer.hidden = true;
+          mBtn.setAttribute('aria-expanded', 'false');
+        });
+      });
     }
-  }
+  })();
 
-  function fallbackCopy(text, onSuccess) {
-    var ta = document.createElement('textarea');
-    ta.value = text;
-    ta.setAttribute('readonly', '');
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
+  /* 2. Daylight Three.js WaveGridBackground */
+  (function initWaveGrid() {
+    var canvas = document.getElementById('wave-grid-canvas');
+    if (!canvas || typeof THREE === 'undefined') return;
+    var renderer;
     try {
-      document.execCommand('copy');
-      onSuccess();
-    } catch (_) {
-      /* ignore */
+      renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true });
+    } catch (err) { return; }
+
+    var GRID = 30;
+    var CUBE_W = 0.82, CUBE_H = 2.6, GAP = 0.05;
+    var SPACING = CUBE_W + GAP;
+    var BOUNDS = GRID * SPACING;
+    var MAX_TRAIL = 24;
+
+    var scene = new THREE.Scene();
+    var camera = new THREE.PerspectiveCamera(40, 1.5, 0.1, 300);
+
+    function fitCamera() {
+      var w = canvas.clientWidth || window.innerWidth;
+      var h = canvas.clientHeight || 600;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      var vFov = THREE.MathUtils.degToRad(camera.fov) * 0.5;
+      var hFov = Math.atan(Math.tan(vFov) * camera.aspect);
+      var half = BOUNDS * 0.5;
+      return Math.min(half / Math.tan(vFov), half / Math.tan(hFov)) * 0.86 + CUBE_H * 0.45;
     }
-    document.body.removeChild(ta);
-  }
 
-  if (copyCliBtn) {
-    copyCliBtn.addEventListener('click', function () {
-      var commandEl = activeCliPanel && activeCliPanel.querySelector('.term-cmd');
-      if (commandEl) copyTextSafe(commandEl.textContent, copyCliBtn, cliCopyStatus);
-    });
-  }
+    var camRadius = fitCamera();
+    var mouse = new THREE.Vector2(0, 0);
+    var lerpedMouse = new THREE.Vector2(0, 0);
 
-  /* ==========================================================================
-   * 6b. FAQ Accordions (#faq) & Download Platform Tabs (#download)
-   * ========================================================================== */
-  var faqButtons = document.querySelectorAll('.faq-question');
-  for (var fb = 0; fb < faqButtons.length; fb++) {
-    faqButtons[fb].addEventListener('click', function () {
-      var expanded = this.getAttribute('aria-expanded') === 'true';
-      var panelId = this.getAttribute('aria-controls');
-      var panel = panelId ? document.getElementById(panelId) : null;
-      var item = this.closest('.faq-item');
-      this.setAttribute('aria-expanded', expanded ? 'false' : 'true');
-      if (panel) {
-        if (expanded) panel.setAttribute('hidden', '');
-        else panel.removeAttribute('hidden');
+    function positionCamera(mx, my) {
+      var alpha = my * Math.PI * 0.03 + 0.16;
+      var beta = mx * Math.PI * 0.05;
+      camera.position.set(
+        -camRadius * Math.cos(alpha) * Math.sin(beta),
+        camRadius * Math.cos(alpha) * Math.cos(beta),
+        camRadius * Math.sin(alpha)
+      );
+      camera.up.set(0, 0, -1);
+      camera.lookAt(0, 0, 0);
+    }
+    positionCamera(0, 0);
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.92));
+    var keyLight = new THREE.DirectionalLight(0x93c5fd, 1.35);
+    keyLight.position.set(-16, 14, 8);
+    scene.add(keyLight);
+    var fillLight = new THREE.DirectionalLight(0x34d399, 0.65);
+    fillLight.position.set(14, 10, -8);
+    scene.add(fillLight);
+
+    var trailVecs = [];
+    for (var ti = 0; ti < MAX_TRAIL; ti++) trailVecs.push(new THREE.Vector4(0, 0, 99, 0));
+
+    var uniforms = {
+      uTrails: { value: trailVecs },
+      uTrailCount: { value: 0 },
+      uWaveSpeed: { value: 6.0 },
+      uWaveFreq: { value: 1.25 },
+      uWaveWidth: { value: 3.1 },
+      uFadeTime: { value: 2.0 },
+      uAmplitude: { value: 0.6 },
+      uMaxHeight: { value: 0.62 },
+      uColorBase: { value: new THREE.Color('#EEF4FB') },
+      uColorHigh: { value: new THREE.Color('#0284C7') }
+    };
+
+    var count = GRID * GRID;
+    var geo = new THREE.BoxGeometry(CUBE_W, CUBE_H, CUBE_W);
+    var offAttr = new THREE.InstancedBufferAttribute(new Float32Array(count * 2), 2);
+    geo.setAttribute('aOffset', offAttr);
+
+    var mat = new THREE.MeshPhongMaterial({ color: 0xffffff, shininess: 30 });
+    mat.onBeforeCompile = function (shader) {
+      Object.assign(shader.uniforms, uniforms);
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', [
+          '#include <common>',
+          'varying float vHeight;',
+          'attribute vec2 aOffset;',
+          'uniform vec4 uTrails[24];',
+          'uniform int uTrailCount;',
+          'uniform float uWaveSpeed;',
+          'uniform float uWaveFreq;',
+          'uniform float uWaveWidth;',
+          'uniform float uFadeTime;',
+          'uniform float uAmplitude;',
+          'uniform float uMaxHeight;'
+        ].join('\n'))
+        .replace('#include <begin_vertex>', [
+          '#include <begin_vertex>',
+          'vHeight = 0.0;',
+          'if (position.y > 0.0) {',
+          '  float waveHeight = 0.0;',
+          '  float totalWeight = 0.0;',
+          '  for (int i = 0; i < 24; i++) {',
+          '    if (i >= uTrailCount) break;',
+          '    vec4 td = uTrails[i];',
+          '    float dist = length(aOffset - td.xy);',
+          '    float wavefront = uWaveSpeed * td.z;',
+          '    float relDist = dist - wavefront;',
+          '    float win = exp(-(relDist * relDist) / (uWaveWidth * uWaveWidth));',
+          '    float fade = exp(-td.z / uFadeTime);',
+          '    float atten = 1.0 / (1.0 + dist * 0.09);',
+          '    float w = fade * win * atten * td.w;',
+          '    waveHeight += w * cos(uWaveFreq * relDist);',
+          '    totalWeight += w;',
+          '  }',
+          '  waveHeight /= max(totalWeight, 1.0);',
+          '  float disp = clamp(waveHeight * uAmplitude, -uMaxHeight, uMaxHeight);',
+          '  transformed.y += disp;',
+          '  vHeight = disp;',
+          '}'
+        ].join('\n'));
+
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', [
+          '#include <common>',
+          'varying float vHeight;',
+          'uniform vec3 uColorBase;',
+          'uniform vec3 uColorHigh;',
+          'uniform float uMaxHeight;'
+        ].join('\n'))
+        .replace('#include <color_fragment>', [
+          '#include <color_fragment>',
+          'float t = clamp(abs(vHeight) / max(uMaxHeight, 0.001), 0.0, 1.0);',
+          'diffuseColor.rgb = mix(uColorBase, uColorHigh, t);'
+        ].join('\n'));
+    };
+
+    var mesh = new THREE.InstancedMesh(geo, mat, count);
+    var dummy = new THREE.Object3D();
+    var offset = ((GRID - 1) * SPACING) * 0.5;
+    for (var i = 0; i < GRID; i++) {
+      for (var j = 0; j < GRID; j++) {
+        var idx = i * GRID + j;
+        var x = i * SPACING - offset;
+        var z = j * SPACING - offset;
+        dummy.position.set(x, 0, z);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(idx, dummy.matrix);
+        offAttr.setXY(idx, x, z);
       }
-      if (item) item.classList.toggle('is-open', !expanded);
-    });
-  }
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    offAttr.needsUpdate = true;
+    scene.add(mesh);
 
-  var dlTabs = Array.from(document.querySelectorAll('[data-dl-tab]'));
-  var dlPanels = document.querySelectorAll('[data-dl-panel]');
-  var selectDownloadTab = bindTabs(dlTabs, function (tab) {
-    var target = tab.getAttribute('data-dl-tab');
-    dlPanels.forEach(function (panel) {
-      panel.hidden = panel.getAttribute('data-dl-panel') !== target;
+    var rayPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(BOUNDS * 1.4, BOUNDS * 1.4),
+      new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, visible: false })
+    );
+    rayPlane.rotation.x = -Math.PI / 2;
+    rayPlane.updateMatrixWorld(true);
+    var raycaster = new THREE.Raycaster();
+    var pointerNDC = new THREE.Vector2();
+    var trail = [];
+    var lastPt = null, idleTimer = 0, autoTimer = 1.2;
+
+    function pushRipple(x, z, s) {
+      if (trail.length >= MAX_TRAIL) trail.shift();
+      trail.push({ x: x, z: z, age: 0, s: s });
+    }
+    pushRipple(0, 0, 1.0);
+
+    var heroStage = document.querySelector('.hero-stage');
+    if (heroStage) {
+      heroStage.addEventListener('pointermove', function (e) {
+        var rect = canvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        pointerNDC.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+        mouse.copy(pointerNDC);
+        raycaster.setFromCamera(pointerNDC, camera);
+        var hits = raycaster.intersectObject(rayPlane);
+        if (hits.length) {
+          var p = hits[0].point;
+          if (!lastPt || Math.hypot(p.x - lastPt.x, p.z - lastPt.z) > 0.35) {
+            pushRipple(p.x, p.z, 1.0);
+            lastPt = { x: p.x, z: p.z };
+            idleTimer = 0;
+          }
+        }
+      }, { passive: true });
+    }
+
+    function resize() {
+      var w = Math.max(1, canvas.clientWidth);
+      var h = Math.max(1, canvas.clientHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setSize(w, h, false);
+      camRadius = fitCamera();
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    var inHero = true, lastNow = performance.now();
+    if ('IntersectionObserver' in window) {
+      new IntersectionObserver(function (entries) { inHero = entries[0].isIntersecting; }, { rootMargin: '120px' }).observe(canvas);
+    }
+
+    function tick(now) {
+      var dt = Math.min((now - lastNow) / 1000, 0.05);
+      lastNow = now;
+      if (inHero && !document.hidden) {
+        if (!reduced) {
+          for (var k = trail.length - 1; k >= 0; k--) {
+            trail[k].age += dt;
+            if (trail[k].age > 6.0) trail.splice(k, 1);
+          }
+          idleTimer += dt;
+          if (idleTimer > 1.8) {
+            autoTimer += dt;
+            if (autoTimer > 1.35) {
+              pushRipple((Math.random() - 0.5) * BOUNDS * 0.55, (Math.random() - 0.5) * BOUNDS * 0.55, 0.9);
+              autoTimer = 0;
+            }
+          }
+        }
+        uniforms.uTrailCount.value = trail.length;
+        for (var m = 0; m < trail.length; m++) trailVecs[m].set(trail[m].x, trail[m].z, trail[m].age, trail[m].s);
+        lerpedMouse.x += (mouse.x - lerpedMouse.x) * 0.05;
+        lerpedMouse.y += (mouse.y - lerpedMouse.y) * 0.05;
+        positionCamera(lerpedMouse.x, lerpedMouse.y);
+        renderer.render(scene, camera);
+      }
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  })();
+
+  /* 3. FlipFadeText + CursorCard Floating Previews + ElasticStack + StatsCounter */
+  (function initHeroExtras() {
+    var flipEl = document.getElementById('v14-flip-word');
+    var words = ['ZERO EXTRA SPACE', 'TAIL-TO-HEAD', 'CRASH-SAFE', '100% OFFLINE'];
+    var wi = 0;
+    if (flipEl && !reduced) {
+      setInterval(function () {
+        flipEl.classList.add('is-swapping');
+        setTimeout(function () {
+          wi = (wi + 1) % words.length;
+          flipEl.textContent = words[wi];
+          flipEl.classList.remove('is-swapping');
+        }, 240);
+      }, 2800);
+    }
+
+    var card = document.getElementById('v14-cursor-card');
+    var cpTag = document.getElementById('cp-tag');
+    var cpTitle = document.getElementById('cp-title');
+    var cpDesc = document.getElementById('cp-desc');
+    document.querySelectorAll('.cursor-term').forEach(function (term) {
+      function show(e) {
+        if (!card) return;
+        if (cpTag) cpTag.textContent = term.getAttribute('data-preview-tag') || '';
+        if (cpTitle) cpTitle.textContent = term.getAttribute('data-preview-title') || '';
+        if (cpDesc) cpDesc.textContent = term.getAttribute('data-preview-desc') || '';
+        card.hidden = false;
+        if (e && e.clientX) {
+          card.style.transform = 'translate(' + Math.min(window.innerWidth - 270, Math.max(12, e.clientX - 128)) + 'px,' + (e.clientY + 20) + 'px)';
+        } else {
+          var r = term.getBoundingClientRect();
+          card.style.transform = 'translate(' + Math.min(window.innerWidth - 270, Math.max(12, r.left)) + 'px,' + (r.bottom + 8) + 'px)';
+        }
+      }
+      term.addEventListener('pointerenter', show);
+      term.addEventListener('pointermove', show);
+      term.addEventListener('focus', show);
+      term.addEventListener('pointerleave', function () { if (card) card.hidden = true; });
+      term.addEventListener('blur', function () { if (card) card.hidden = true; });
     });
+
+    var stackItems = document.querySelectorAll('.elastic-item');
+    var stackRead = document.getElementById('v14-elastic-readout');
+    stackItems.forEach(function (item) {
+      function activate() {
+        stackItems.forEach(function (x) { x.classList.remove('is-active'); });
+        item.classList.add('is-active');
+        if (stackRead) stackRead.textContent = item.getAttribute('data-es-name') || '';
+      }
+      item.addEventListener('mouseenter', activate);
+      item.addEventListener('click', activate);
+    });
+
+    function animateCounter(el) {
+      if (el.dataset.counted) return;
+      el.dataset.counted = '1';
+      var target = parseFloat(el.getAttribute('data-counter-target') || '0');
+      var decimals = parseInt(el.getAttribute('data-counter-decimals') || '0', 10);
+      var suffix = el.getAttribute('data-counter-suffix') || '';
+      if (reduced) { el.textContent = target.toFixed(decimals) + suffix; return; }
+      var start = performance.now();
+      function step(now) {
+        var p = Math.min(1, (now - start) / 1000);
+        var eased = 1 - Math.pow(1 - p, 3);
+        el.textContent = (target * eased).toFixed(decimals) + suffix;
+        if (p < 1) requestAnimationFrame(step);
+      }
+      requestAnimationFrame(step);
+    }
+    var counters = document.querySelectorAll('[data-counter-target]');
+    if ('IntersectionObserver' in window) {
+      var io = new IntersectionObserver(function (entries) {
+        entries.forEach(function (entry) {
+          if (!entry.isIntersecting) return;
+          animateCounter(entry.target);
+          io.unobserve(entry.target);
+        });
+      }, { threshold: 0.25 });
+      counters.forEach(function (c) { io.observe(c); });
+    } else {
+      counters.forEach(animateCounter);
+    }
+  })();
+
+  /* 4. Cinema Video + Sound Toggle + Theater Modal */
+  (function initVideo() {
+    var vid = document.getElementById('v14-demo-video');
+    var modalVid = document.getElementById('v14-modal-video');
+    var fab = document.getElementById('v14-sound-fab');
+    var svg = document.getElementById('v14-sound-svg');
+    var label = document.getElementById('v14-sound-label');
+    var playBtn = document.getElementById('v14-play-btn');
+    var muteBtn = document.getElementById('v14-mute-btn');
+    var theaterBtn = document.getElementById('v14-theater-btn');
+    var dialog = document.getElementById('v14-cinema-dialog');
+    var modalSound = document.getElementById('v14-modal-sound');
+    var modalClose = document.getElementById('v14-modal-close');
+
+    function syncMute(muted) {
+      if (vid) vid.muted = muted;
+      if (modalVid) modalVid.muted = muted;
+      if (svg) {
+        svg.innerHTML = muted
+          ? '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>'
+          : '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>';
+      }
+      if (fab) fab.classList.toggle('is-unmuted', !muted);
+      if (label) label.textContent = muted ? 'Muted \u00b7 Tap for SFX' : 'SFX On \u00b7 Tap to Mute';
+      if (muteBtn) { muteBtn.textContent = muted ? 'Unmute SFX' : 'Mute SFX'; muteBtn.classList.toggle('is-unmuted', !muted); }
+      if (modalSound) modalSound.textContent = muted ? 'Unmute SFX' : 'Mute SFX';
+    }
+    function toggleMute() { syncMute(vid ? !vid.muted : false); }
+    if (fab) fab.addEventListener('click', toggleMute);
+    if (muteBtn) muteBtn.addEventListener('click', toggleMute);
+    if (modalSound) modalSound.addEventListener('click', toggleMute);
+
+    if (playBtn && vid) {
+      playBtn.addEventListener('click', function () {
+        if (vid.paused) { vid.play().catch(function () {}); playBtn.textContent = 'Pause'; }
+        else { vid.pause(); playBtn.textContent = 'Play'; }
+      });
+    }
+    if (theaterBtn && dialog && modalVid) {
+      theaterBtn.addEventListener('click', function () {
+        if (vid) modalVid.currentTime = vid.currentTime;
+        if (typeof dialog.showModal === 'function') dialog.showModal();
+        else dialog.setAttribute('open', '');
+        modalVid.play().catch(function () {});
+      });
+    }
+    if (modalClose && dialog && modalVid) {
+      modalClose.addEventListener('click', function () {
+        modalVid.pause();
+        if (typeof dialog.close === 'function') dialog.close();
+        else dialog.removeAttribute('open');
+      });
+    }
+    if (dialog && modalVid) {
+      dialog.addEventListener('click', function (e) { if (e.target === dialog) { modalVid.pause(); dialog.close(); } });
+      dialog.addEventListener('close', function () { modalVid.pause(); });
+    }
+  })();
+
+  /* 5. Interactive Storage Lab + Daylight 3D SSD Vault + Split Wiper */
+  (function initStorageLab() {
+    var archSize = 100, freeSize = 12, simMode = 'zero', simProgress = 0, simPaused = false, lastTime = nowFn();
+    var zeroBtn = document.getElementById('v14-sim-zero');
+    var stdBtn = document.getElementById('v14-sim-std');
+    var badge = document.getElementById('v14-sim-badge');
+    var fnameEl = document.getElementById('v14-sim-fname');
+    var pctEl = document.getElementById('v14-sim-pct');
+    var segExt = document.getElementById('v14-seg-ext');
+    var segArch = document.getElementById('v14-seg-arch');
+    var barErr = document.getElementById('v14-bar-err');
+    var valExt = document.getElementById('v14-val-ext');
+    var valArch = document.getElementById('v14-val-arch');
+    var valFree = document.getElementById('v14-val-free');
+    var chartRead = document.getElementById('v14-chart-readout');
+    var flatArea = document.getElementById('v14-flat-area');
+    var flatLine = document.getElementById('v14-flat-line');
+    var flatDot = document.getElementById('v14-flat-dot');
+    var archSlider = document.getElementById('v14-arch-slider');
+    var freeSlider = document.getElementById('v14-free-slider');
+    var archOut = document.getElementById('v14-arch-out');
+    var freeOut = document.getElementById('v14-free-out');
+
+    function setSimMode(m) {
+      simMode = m; simProgress = 0;
+      if (zeroBtn) { zeroBtn.classList.toggle('is-active', m === 'zero'); zeroBtn.setAttribute('aria-pressed', String(m === 'zero')); }
+      if (stdBtn) { stdBtn.classList.toggle('is-active', m === 'std'); stdBtn.setAttribute('aria-pressed', String(m === 'std')); }
+    }
+    if (zeroBtn) zeroBtn.addEventListener('click', function () { setSimMode('zero'); });
+    if (stdBtn) stdBtn.addEventListener('click', function () { setSimMode('std'); });
+
+    document.querySelectorAll('.chip-btn[data-arch]').forEach(function (chip) {
+      chip.addEventListener('click', function () {
+        document.querySelectorAll('.chip-btn[data-arch]').forEach(function (c) { c.classList.remove('is-active'); });
+        chip.classList.add('is-active');
+        archSize = parseFloat(chip.getAttribute('data-arch'));
+        freeSize = parseFloat(chip.getAttribute('data-free'));
+        if (archSlider) archSlider.value = String(archSize);
+        if (freeSlider) freeSlider.value = String(freeSize);
+        if (archOut) archOut.textContent = archSize + ' GB';
+        if (freeOut) freeOut.textContent = freeSize + ' GB';
+        if (fnameEl) fnameEl.textContent = chip.getAttribute('data-name') || 'Archive.zip';
+        simProgress = 0;
+      });
+    });
+
+    if (archSlider) archSlider.addEventListener('input', function () { archSize = parseFloat(archSlider.value); if (archOut) archOut.textContent = archSize + ' GB'; simProgress = 0; });
+    if (freeSlider) freeSlider.addEventListener('input', function () { freeSize = parseFloat(freeSlider.value); if (freeOut) freeOut.textContent = freeSize + ' GB'; simProgress = 0; });
+
+    var pauseBtn = document.getElementById('v14-sim-pause');
+    var replayBtn = document.getElementById('v14-sim-replay');
+    if (pauseBtn) pauseBtn.addEventListener('click', function () { simPaused = !simPaused; pauseBtn.textContent = simPaused ? 'Resume' : 'Pause'; });
+    if (replayBtn) replayBtn.addEventListener('click', function () { simProgress = 0; simPaused = false; if (pauseBtn) pauseBtn.textContent = 'Pause'; });
+
+    function stepSim(now) {
+      var dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
+      if (!simPaused && !reduced) {
+        simProgress += dt * 0.22;
+        if (simProgress > 1.25) simProgress = 0;
+      }
+      var p = Math.min(1, reduced ? 0.65 : simProgress);
+      var cap = archSize + freeSize;
+      var ext = p * archSize;
+      var archLeft = simMode === 'zero' ? (1 - p) * archSize : archSize;
+      var failRatio = freeSize / Math.max(1, archSize);
+      var choked = simMode === 'std' && p >= failRatio;
+      var shownExt = choked ? freeSize : ext;
+      var freeNow = Math.max(0, cap - shownExt - archLeft);
+
+      if (segExt) {
+        var extPct = (shownExt / cap) * 100;
+        segExt.style.width = extPct.toFixed(1) + '%';
+        var extLbl = segExt.querySelector('span');
+        if (extLbl) extLbl.style.opacity = segExt.clientWidth < 68 ? '0' : '1';
+      }
+      if (segArch) {
+        var archPct = (archLeft / cap) * 100;
+        segArch.style.width = archPct.toFixed(1) + '%';
+        var archLbl = segArch.querySelector('span');
+        if (archLbl) archLbl.style.opacity = segArch.clientWidth < 60 ? '0' : '1';
+      }
+      if (barErr) {
+        barErr.hidden = !choked;
+        if (choked) barErr.textContent = 'Drive Full — Standard extractor needs ' + Math.max(1, Math.round(archSize - freeSize)) + ' GB more!';
+      }
+      if (pctEl) pctEl.textContent = choked ? 'Failed at ' + Math.round(failRatio * 100) + '%' : 'Unpacking ' + Math.round(p * 100) + '%';
+      if (valExt) valExt.textContent = shownExt.toFixed(1) + ' GB';
+      if (valArch) valArch.textContent = archLeft.toFixed(1) + ' GB';
+      if (valFree) valFree.textContent = freeNow.toFixed(1) + ' GB';
+      if (badge) {
+        badge.className = 'status-badge ' + (choked ? 'is-danger' : 'is-safe');
+        badge.textContent = choked ? 'Drive Full · 0.0 GB left' : 'Safe · ' + freeNow.toFixed(1) + ' GB flat';
+      }
+
+      if (flatLine && flatArea && flatDot && chartRead) {
+        var xEnd = Math.max(4, Math.min(556, p * 556));
+        if (simMode === 'zero') {
+          flatLine.setAttribute('d', 'M0,24 L' + xEnd.toFixed(1) + ',24');
+          flatLine.setAttribute('stroke', '#059669');
+          flatArea.setAttribute('d', 'M0,24 L' + xEnd.toFixed(1) + ',24 L' + xEnd.toFixed(1) + ',68 L0,68 Z');
+          flatArea.setAttribute('fill', 'rgba(5,150,105,0.18)');
+          flatDot.setAttribute('cx', xEnd.toFixed(1));
+          flatDot.setAttribute('cy', '24');
+          flatDot.setAttribute('fill', '#059669');
+          chartRead.textContent = 'Locked flat at ' + freeSize.toFixed(1) + ' GB';
+        } else {
+          var dropX = Math.min(xEnd, failRatio * 556);
+          var dropY = 24 + (Math.min(p, failRatio) / Math.max(0.01, failRatio)) * 42;
+          flatLine.setAttribute('d', 'M0,24 L' + dropX.toFixed(1) + ',' + dropY.toFixed(1));
+          flatLine.setAttribute('stroke', '#DC2626');
+          flatArea.setAttribute('d', 'M0,24 L' + dropX.toFixed(1) + ',' + dropY.toFixed(1) + ' L' + dropX.toFixed(1) + ',68 L0,68 Z');
+          flatArea.setAttribute('fill', 'rgba(220,38,38,0.18)');
+          flatDot.setAttribute('cx', dropX.toFixed(1));
+          flatDot.setAttribute('cy', dropY.toFixed(1));
+          flatDot.setAttribute('fill', '#DC2626');
+          chartRead.textContent = choked ? 'Crashed at 0.0 GB free' : 'Draining: ' + freeNow.toFixed(1) + ' GB left';
+        }
+      }
+      raf(stepSim);
+    }
+    if (zeroBtn || stdBtn || segExt || flatLine) raf(stepSim);
+
+    /* Daylight 3D SSD Vault */
+    var vaultCanvas = document.getElementById('v14-three-canvas');
+    var vaultBox = document.getElementById('v14-three-box');
+    var v3Zero = document.getElementById('v14-3d-zero');
+    var v3Std = document.getElementById('v14-3d-std');
+    var v3Pause = document.getElementById('v14-3d-pause');
+    var v3Note = document.getElementById('v14-3d-note');
+
+    if (vaultCanvas && vaultBox && typeof THREE !== 'undefined') {
+      var vRenderer;
+      try { vRenderer = new THREE.WebGLRenderer({ canvas: vaultCanvas, antialias: true, alpha: true }); }
+      catch (e) { vRenderer = null; }
+      if (vRenderer) {
+        var vScene = new THREE.Scene();
+        var vCam = new THREE.PerspectiveCamera(42, 1.4, 0.1, 100);
+        vCam.position.set(0, 3.2, 7.6);
+        vCam.lookAt(0, 0, 0);
+
+        vScene.add(new THREE.AmbientLight(0xffffff, 1.0));
+        var dLight = new THREE.DirectionalLight(0x93c5fd, 1.1);
+        dLight.position.set(5, 8, 6);
+        vScene.add(dLight);
+
+        var rootGrp = new THREE.Group();
+        vScene.add(rootGrp);
+
+        var cage = new THREE.LineSegments(
+          new THREE.EdgesGeometry(new THREE.BoxGeometry(4.2, 2.6, 2.6)),
+          new THREE.LineBasicMaterial({ color: 0x0284c7, transparent: true, opacity: 0.65 })
+        );
+        rootGrp.add(cage);
+
+        var cubes = [];
+        var cGeo = new THREE.BoxGeometry(0.46, 0.46, 0.46);
+        for (var ix = 0; ix < 6; ix++) {
+          for (var iy = 0; iy < 3; iy++) {
+            for (var iz = 0; iz < 3; iz++) {
+              var cMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.28, metalness: 0.15 });
+              var c = new THREE.Mesh(cGeo, cMat);
+              var bx = -1.5 + ix * 0.6, by = -0.65 + iy * 0.65, bz = -0.65 + iz * 0.65;
+              c.position.set(bx, by, bz);
+              c.userData = { bx: bx, by: by, bz: bz };
+              rootGrp.add(c);
+              cubes.push(c);
+            }
+          }
+        }
+
+        var vMode = 'zero', vPaused = false, vTime = 0, dragging = false, px = 0, py = 0, rotY = 0.45, rotX = 0.18;
+        vaultBox.addEventListener('pointerdown', function (e) { dragging = true; px = e.clientX; py = e.clientY; });
+        window.addEventListener('pointerup', function () { dragging = false; });
+        window.addEventListener('pointermove', function (e) {
+          if (!dragging) return;
+          rotY += (e.clientX - px) * 0.008;
+          rotX = Math.max(-0.7, Math.min(0.7, rotX + (e.clientY - py) * 0.006));
+          px = e.clientX; py = e.clientY;
+        });
+
+        if (v3Zero) v3Zero.addEventListener('click', function () {
+          vMode = 'zero'; vTime = 0; v3Zero.classList.add('is-active'); if (v3Std) v3Std.classList.remove('is-active');
+          if (v3Note) v3Note.textContent = 'Blue archive clusters transform inside the exact same drive footprint into emerald unpacked files — zero overflow.';
+        });
+        if (v3Std) v3Std.addEventListener('click', function () {
+          vMode = 'std'; vTime = 0; v3Std.classList.add('is-active'); if (v3Zero) v3Zero.classList.remove('is-active');
+          if (v3Note) v3Note.textContent = 'Standard extractors force every cube out simultaneously — overflowing the SSD chamber in red.';
+        });
+        if (v3Pause) v3Pause.addEventListener('click', function () { vPaused = !vPaused; v3Pause.textContent = vPaused ? 'Resume 3D' : 'Pause 3D'; });
+
+        function resizeVault() {
+          var w = Math.max(1, vaultBox.clientWidth), h = Math.max(1, vaultBox.clientHeight);
+          vCam.aspect = w / h; vCam.updateProjectionMatrix();
+          vRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+          vRenderer.setSize(w, h, false);
+        }
+        window.addEventListener('resize', resizeVault); resizeVault();
+
+        function loopVault() {
+          if (!vPaused && !reduced) { vTime += 0.009; if (!dragging) rotY += 0.0035; }
+          var cycle = (vTime % 1.4) / 1.4, threshold = Math.floor(cycle * cubes.length);
+          for (var i = 0; i < cubes.length; i++) {
+            var m = cubes[i];
+            if (vMode === 'zero') {
+              var done = i <= threshold;
+              m.material.color.setHex(done ? 0x059669 : 0x2563eb);
+              m.position.set(m.userData.bx, m.userData.by, m.userData.bz);
+              m.scale.setScalar(done ? 0.94 : 1.0);
+            } else {
+              var over = i <= threshold;
+              m.material.color.setHex(over ? 0xdc2626 : 0x2563eb);
+              var push = over ? 1.55 : 1.0;
+              m.position.set(m.userData.bx * push, m.userData.by * push, m.userData.bz * push);
+              m.scale.setScalar(1.0);
+            }
+          }
+          cage.material.color.setHex(vMode === 'zero' ? 0x0284c7 : 0xdc2626);
+          rootGrp.rotation.y = rotY; rootGrp.rotation.x = rotX;
+          vRenderer.render(vScene, vCam);
+          requestAnimationFrame(loopVault);
+        }
+        requestAnimationFrame(loopVault);
+      }
+    }
+
+    var wipeRange = document.getElementById('v14-wipe-range');
+    var wipeZero = document.getElementById('v14-wipe-zero');
+    var wipeHandle = document.getElementById('v14-wipe-handle');
+    var wipeReadout = document.getElementById('v14-wipe-readout');
+    if (wipeRange && wipeZero && wipeHandle) {
+      wipeRange.addEventListener('input', function () {
+        var val = wipeRange.value;
+        wipeZero.style.clipPath = 'inset(0 ' + (100 - val) + '% 0 0)';
+        wipeHandle.style.left = val + '%';
+        if (wipeReadout) wipeReadout.textContent = val + '% Split';
+      });
+    }
+  })();
+
+  /* 6. Interactive 3D Page-Flip Field Book */
+  (function initBook() {
+    var wrap = document.getElementById('v14-book-wrap');
+    var cover = document.getElementById('v14-book-cover');
+    var sheet1 = document.querySelector('.book-sheet[data-sheet="0"]');
+    var sheet2 = document.querySelector('.book-sheet[data-sheet="1"]');
+    var sheets = [sheet1, sheet2].filter(Boolean);
+    var prevBtn = document.getElementById('v14-book-prev');
+    var nextBtn = document.getElementById('v14-book-next');
+    var resetBtn = document.getElementById('v14-book-reset');
+    var closeBarBtn = document.getElementById('v14-book-close-bar');
+    var statusEl = document.getElementById('v14-book-status');
+    if (!wrap || !cover) return;
+
+    // step: 0 = closed, 1 = cover open (showing page 01), 2 = page 01 flipped (showing 02), 3 = all flipped (showing 04)
+    var step = 0;
+    var labels = ['Cover Closed', 'Page 01 of 04', 'Page 02\u201303', 'Back Summary'];
+
+    function sync() {
+      var isOpen = step > 0;
+      wrap.classList.toggle('is-open', isOpen);
+      cover.classList.toggle('is-flipped', isOpen);
+      cover.style.zIndex = isOpen ? '1' : '4';
+
+      sheets.forEach(function (sh, idx) {
+        var flipped = step >= idx + 2;
+        sh.classList.toggle('is-flipped', flipped);
+        sh.style.zIndex = flipped ? String(idx + 2) : String(3 - idx);
+      });
+
+      if (prevBtn) prevBtn.disabled = step === 0;
+      if (nextBtn) {
+        nextBtn.disabled = step === 3;
+        nextBtn.textContent = step === 0 ? 'Open Cover \u2192' : step === 3 ? 'End of Book' : 'Next Page \u2192';
+      }
+      if (closeBarBtn) closeBarBtn.hidden = !isOpen;
+      if (statusEl) statusEl.textContent = labels[step] || '';
+    }
+
+    cover.addEventListener('click', function () {
+      step = step === 0 ? 1 : 0;
+      sync();
+    });
+    sheets.forEach(function (sh, idx) {
+      sh.addEventListener('click', function () {
+        if (step === idx + 1) step = idx + 2;
+        else if (step >= idx + 2) step = idx + 1;
+        sync();
+      });
+    });
+    if (prevBtn) prevBtn.addEventListener('click', function () { if (step > 0) { step--; sync(); } });
+    if (nextBtn) nextBtn.addEventListener('click', function () { if (step < 3) { step++; sync(); } });
+    if (resetBtn) resetBtn.addEventListener('click', function () { step = 0; sync(); });
+    if (closeBarBtn) closeBarBtn.addEventListener('click', function () { step = 0; sync(); });
+    sync();
+  })();
+
+  /* 7. Engine Architecture Bento */
+  (function initBento() {
+    var tileBg = document.getElementById('bento-tile-bg');
+    if (tileBg) {
+      var litSet = new Set([5, 14, 29, 41, 56, 72, 85, 99, 112, 127]);
+      var html = '';
+      for (var i = 0; i < 144; i++) html += '<span class="' + (litSet.has(i) ? 'is-lit' : '') + '"></span>';
+      tileBg.innerHTML = html;
+    }
+
+    var formats = [
+      { title: 'Tail-to-Head ZIP & ZIP64 Truncation', desc: 'Extracts members from archive tail backwards, flushes each file, then calls SetEndOfFile / ftruncate so the archive physically shrinks in lockstep.', badge: 'Built-in \u00b7 0.00 GB Extra' },
+      { title: 'Crash-Safe RAR4 Store Progressive Unlink', desc: 'Streams split .part1.rar Store archives with HMAC journals, SHA-256 readback checks, and automatic deletion of completed intermediate parts.', badge: 'Built-in \u00b7 Sparse + Unlink' },
+      { title: 'Conservative RAR5 Extent Scanner (v0.4.0)', desc: 'Maps conservative RAR5 member extents and verifies free space budgets upfront before extracting or reclaiming eligible blocks safely.', badge: 'v0.4.0 \u00b7 Preflight Verified' },
+      { title: 'Guarded 7z Block Reclamation (v0.4.0 Beta)', desc: 'Maps validated independent 7z streams to archive files and punches sparse holes only after verified write + readback integrity checks pass.', badge: 'v0.4.0 \u00b7 Guarded Beta' },
+      { title: 'Source-Preserving TAR / GZ / BZ2 / XZ', desc: 'Streams standard TAR family archives safely with upfront path-traversal checks and accurate filesystem headroom validation.', badge: 'Built-in \u00b7 Source Safe' }
+    ];
+
+    var chips = document.querySelectorAll('.bento-chip[data-bento-idx]');
+    var cursor = document.getElementById('bento-cursor');
+    var titleEl = document.getElementById('bento-format-title');
+    var descEl = document.getElementById('bento-format-desc');
+    var badgeEl = document.getElementById('bento-format-badge');
+    var stops = ['15%', '32%', '50%', '68%', '84%'];
+
+    chips.forEach(function (chip) {
+      chip.addEventListener('click', function () {
+        var idx = parseInt(chip.getAttribute('data-bento-idx'), 10);
+        chips.forEach(function (c, i) { c.classList.toggle('is-selected', i === idx); c.setAttribute('aria-selected', String(i === idx)); });
+        if (cursor) cursor.style.left = stops[idx] || '50%';
+        var item = formats[idx];
+        if (item) {
+          if (titleEl) titleEl.textContent = item.title;
+          if (descEl) descEl.textContent = item.desc;
+          if (badgeEl) badgeEl.textContent = item.badge;
+        }
+      });
+    });
+
+    var pauseBtn = document.getElementById('bento-pause-btn');
+    var pauseLbl = document.getElementById('bento-pause-label');
+    var pauseDesc = document.getElementById('bento-pause-desc');
+    if (pauseBtn && pauseLbl) {
+      pauseBtn.addEventListener('click', function () {
+        var next = pauseBtn.getAttribute('aria-pressed') !== 'true';
+        pauseBtn.setAttribute('aria-pressed', String(next));
+        pauseLbl.textContent = next ? 'Resume' : 'Pause';
+        if (pauseDesc) {
+          pauseDesc.textContent = next
+            ? 'Extraction journal sealed cleanly. Reopen anytime to resume right from the verified checkpoint.'
+            : 'HMAC-authenticated sidecar journals track every finished extent so power cuts never corrupt your drive.';
+        }
+      });
+    }
+  })();
+
+  /* 8. Daylight Pixel-Dissolve TapReveal Cards */
+  document.querySelectorAll('[data-tap-reveal]').forEach(function (card, cardIdx) {
+    var canvas = card.querySelector('.tap-canvas');
+    var hideBtn = card.querySelector('.tap-hide-btn');
+    if (!canvas) return;
+    var ctx = canvas.getContext('2d');
+    var cell = 9, cols = 0, rows = 0, w = 0, h = 0, state = 'sealed';
+    var pal = { base: '#FFFFFF', shades: ['#eff4fb', '#e5edf8', '#d9e4f4'], twinkle: '#38bdf8', flash: '#0f172a' };
+
+    function shade(i) {
+      var v = ((i * 2654435761 + cardIdx * 97) >>> 0) % 10;
+      return pal.shades[v < 6 ? 0 : v < 9 ? 1 : 2];
+    }
+    function paintCell(i, color) {
+      var x = (i % cols) * cell, y = Math.floor(i / cols) * cell;
+      ctx.fillStyle = pal.base; ctx.fillRect(x, y, cell, cell);
+      ctx.fillStyle = color; ctx.fillRect(x, y, cell - 1, cell - 1);
+    }
+    function paintAll() {
+      if (state !== 'sealed') return;
+      ctx.fillStyle = pal.base; ctx.fillRect(0, 0, w, h);
+      for (var i = 0; i < cols * rows; i++) paintCell(i, shade(i));
+    }
+    function resize() {
+      w = card.clientWidth || 300; h = card.clientHeight || 190;
+      var dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = w * dpr; canvas.height = h * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      cols = Math.ceil(w / cell); rows = Math.ceil(h / cell);
+      if (state === 'sealed') paintAll();
+    }
+    resize();
+    window.addEventListener('resize', resize);
+
+    function shimmer() {
+      if (state === 'sealed' && !reduced && cols * rows > 0) {
+        for (var k = 0; k < 2; k++) {
+          var idx = Math.floor(Math.random() * cols * rows);
+          paintCell(idx, Math.random() < 0.4 ? pal.twinkle : pal.shades[2]);
+        }
+      }
+      requestAnimationFrame(shimmer);
+    }
+    requestAnimationFrame(shimmer);
+
+    function revealFrom(ox, oy) {
+      if (state !== 'sealed') return;
+      state = 'revealing'; card.classList.add('is-revealed');
+      if (reduced) { state = 'open'; ctx.clearRect(0, 0, w, h); return; }
+      var reach = Math.max(Math.hypot(ox, oy), Math.hypot(w - ox, oy), Math.hypot(ox, h - oy), Math.hypot(w - ox, h - oy)) || 1;
+      var count = cols * rows, times = new Float32Array(count), order = new Uint32Array(count);
+      for (var i = 0; i < count; i++) {
+        times[i] = (Math.hypot((i % cols) * cell + cell * 0.5 - ox, Math.floor(i / cols) * cell + cell * 0.5 - oy) / reach) * 440 + Math.random() * 120;
+        order[i] = i;
+      }
+      order.sort(function (a, b) { return times[a] - times[b]; });
+      var lit = 0, cleared = 0, started = -1;
+      function step(now) {
+        if (started < 0) started = now;
+        var el = now - started;
+        while (lit < count && times[order[lit]] <= el) paintCell(order[lit++], pal.flash);
+        while (cleared < lit && times[order[cleared]] + 65 <= el) {
+          var idx = order[cleared++];
+          ctx.clearRect((idx % cols) * cell, Math.floor(idx / cols) * cell, cell, cell);
+        }
+        if (cleared < count) requestAnimationFrame(step);
+        else { state = 'open'; ctx.clearRect(0, 0, w, h); }
+      }
+      requestAnimationFrame(step);
+    }
+
+    card.addEventListener('click', function (e) {
+      if (state !== 'sealed') return;
+      var r = card.getBoundingClientRect();
+      revealFrom(e.clientX - r.left, e.clientY - r.top);
+    });
+    if (hideBtn) {
+      hideBtn.addEventListener('click', function (e) {
+        e.stopPropagation(); state = 'sealed'; card.classList.remove('is-revealed'); paintAll();
+      });
+    }
   });
 
-  var platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';
-  var isMobile = /Android|iPad|iPhone|iPod/i.test(navigator.userAgent || '') ||
-    (platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  if (!isMobile) {
-    var platformTab = /^Mac/i.test(platform) ? 'macos' : /^Linux/i.test(platform) ? 'linux' : 'windows';
-    var initialTab = dlTabs.find(function (tab) { return tab.getAttribute('data-dl-tab') === platformTab; });
-    if (initialTab) selectDownloadTab(initialTab);
-  }
-
-  var copyShaBtn = document.getElementById('copy-sha-btn');
-  var releaseShaEl = document.getElementById('release-sha256');
-  var dlCopyStatus = document.getElementById('dl-copy-status');
-  if (copyShaBtn && releaseShaEl) {
-    copyShaBtn.addEventListener('click', function () {
-      var shaText = (releaseShaEl.textContent || '').trim();
-      if (!/^[a-f0-9]{64}$/i.test(shaText)) return;
-      copyTextSafe(shaText, copyShaBtn, dlCopyStatus);
-    });
-  }
-
-  var copyDlCliBtn = document.getElementById('copy-dl-cli-btn');
-  var dlLinuxCmdEl = document.getElementById('dl-linux-cmd');
-  if (copyDlCliBtn && dlLinuxCmdEl) {
-    copyDlCliBtn.addEventListener('click', function () {
-      copyTextSafe(dlLinuxCmdEl.textContent, copyDlCliBtn, dlCopyStatus);
-    });
-  }
-
-  /* ==========================================================================
-   * 7. Technical Spec Slide-Over Drawer (#guide-drawer)
-   * ========================================================================== */
-  var TECH_GUIDES = {
-    win32: {
-      meta: 'Windows NTFS & ReFS',
-      title: 'Win32 Sparse Files & Tail Truncation',
-      paragraphs: [
-        'On Windows, ZeroExtract uses FSCTL_SET_SPARSE and FSCTL_SET_ZERO_DATA via DeviceIoControl on NTFS and ReFS volumes, plus SetEndOfFile for tail truncation.',
-        'Single ZIP/ZIP64 archives extract tail-to-head with reverse tail truncation after durable member completion; multipart RAR4 Store (-m0) archives punch 64 KB-aligned holes and progressively unlink finished volumes; compressed RAR/RAR5 and 7z archives retain sources via external decoders.'
-      ],
-      code: 'DeviceIoControl(handle, FSCTL_SET_SPARSE, ...)\nDeviceIoControl(handle, FSCTL_SET_ZERO_DATA, &range, ...)\nSetEndOfFile(handle) // shrinks ZIP tail on disk'
-    },
-    linux: {
-      meta: 'Linux ext4, XFS & Btrfs',
-      title: 'Linux fallocate(PUNCH_HOLE)',
-      paragraphs: [
-        'On Linux, ZeroExtract uses fallocate(2) with FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE to deallocate filesystem extents in-place without shifting remaining offsets.',
-        'For reverse-order ZIP extraction, ftruncate(2) shrinks the archive tail after every completed entry, returning blocks to the kernel allocator immediately.'
-      ],
-      code: 'fallocate(fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, offset, length);\nftruncate(fd, new_tail_offset);'
-    },
-    headroom: {
-      meta: 'Preflight & Crash Recovery',
-      title: 'Unified Preflight, Flags & Journaling',
-      paragraphs: [
-        'CLI extraction, CLI --dry-run, GUI extraction, GUI dry-run, and the GUI Test button all share run_preflight(): validating integrity, selecting strategy, simulating per-filesystem budgets, and identifying any first over-budget step before mutating disk.',
-        'During extraction, --min-headroom enforces a safety cushion (default 10 MiB), --extract-here unpacks directly to the archive parent folder, and sidecar journals (.zeroextract-journal.json, .rar-store-journal.json, .zip-multi-journal.json) enable crash recovery.'
-      ],
-      code: 'zeroextract archive.zip --dry-run\nzeroextract archive.zip --extract-here --min-headroom 536870912'
-    },
-    tests: {
-      meta: 'CI Matrix · Windows, macOS & Ubuntu',
-      title: 'Automated Unit, GUI & E2E Tests',
-      paragraphs: [
-        'Release CI runs on Python 3.9, 3.12, and 3.13 across Windows, Ubuntu, and macOS 15 on Apple silicon and Intel.',
-        'The tests include offscreen desktop interactions and low-space extraction and recovery on APFS disk images.'
-      ],
-      code: 'python -m pytest tests/unit\npython tests/run_e2e_tests.py --tier all'
-    }
-  };
-
-  var guideTriggers = document.querySelectorAll('[data-guide]');
-  var drawerBackdrop = document.getElementById('guide-drawer-backdrop');
-  var drawerEl = document.getElementById('guide-drawer');
-  var drawerMeta = document.getElementById('guide-drawer-meta');
-  var drawerTitle = document.getElementById('guide-drawer-title');
-  var drawerBody = document.getElementById('guide-drawer-body');
-  var drawerCloseBtn = document.getElementById('close-guide-drawer');
-  var previousGuideBtn = document.getElementById('prev-guide');
-  var nextGuideBtn = document.getElementById('next-guide');
-  var guideKeys = Array.from(guideTriggers, function (trigger) { return trigger.getAttribute('data-guide'); });
-  var activeGuide = '';
-  var lastGuideTrigger = null;
-
-  function showGuide(key) {
-    var guide = TECH_GUIDES[key];
-    activeGuide = key;
-    if (drawerMeta) drawerMeta.textContent = guide.meta;
-    if (drawerTitle) drawerTitle.textContent = guide.title;
-    if (drawerBody) {
-      while (drawerBody.firstChild) drawerBody.removeChild(drawerBody.firstChild);
-      for (var i = 0; i < guide.paragraphs.length; i++) {
-        var p = document.createElement('p');
-        p.textContent = guide.paragraphs[i];
-        drawerBody.appendChild(p);
+  /* 9. HighlightGrid + TwistingRibbon */
+  (function initGridAndRibbon() {
+    var grid = document.getElementById('v14-highlight-grid');
+    var pill = document.getElementById('v14-hg-pill');
+    if (grid && pill) {
+      var cells = Array.from(grid.querySelectorAll('.hg-cell'));
+      function moveTo(cell) {
+        var gr = grid.getBoundingClientRect(), cr = cell.getBoundingClientRect();
+        pill.style.opacity = '1';
+        pill.style.transform = 'translate(' + (cr.left - gr.left) + 'px,' + (cr.top - gr.top) + 'px)';
+        pill.style.width = cr.width + 'px'; pill.style.height = cr.height + 'px';
+        pill.style.backgroundColor = cell.getAttribute('data-hg-color') || '#2563EB';
+        cells.forEach(function (c) { c.classList.toggle('is-active', c === cell); });
       }
-      if (guide.code) {
-        var pre = document.createElement('pre');
-        pre.className = 'guide-drawer-code';
-        pre.textContent = guide.code;
-        drawerBody.appendChild(pre);
+      cells.forEach(function (c) {
+        c.addEventListener('mouseenter', function () { moveTo(c); });
+        c.addEventListener('focus', function () { moveTo(c); });
+      });
+      window.addEventListener('resize', function () { var act = grid.querySelector('.hg-cell.is-active') || cells[0]; if (act) moveTo(act); });
+      if (cells[0]) setTimeout(function () { moveTo(cells[0]); }, 80);
+    }
+
+    var rCanvas = document.getElementById('v14-twisting-ribbon');
+    if (rCanvas) {
+      var rCtx = rCanvas.getContext('2d'), SEG = 200, t = 0;
+      function resizeR() {
+        var dpr = Math.min(window.devicePixelRatio || 1, 2);
+        rCanvas.width = Math.max(1, rCanvas.clientWidth * dpr);
+        rCanvas.height = Math.max(1, rCanvas.clientHeight * dpr);
+        rCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      window.addEventListener('resize', resizeR); resizeR();
+      function lerp(a, b, f) { return [Math.round(a[0] + (b[0] - a[0]) * f), Math.round(a[1] + (b[1] - a[1]) * f), Math.round(a[2] + (b[2] - a[2]) * f)]; }
+      function frameR() {
+        var w = rCanvas.clientWidth || 800, h = rCanvas.clientHeight || 110;
+        rCtx.clearRect(0, 0, w, h);
+        if (!reduced) t += 0.02;
+        var pts = [], tops = [], bots = [], tws = [];
+        for (var i = 0; i <= SEG; i++) {
+          var pr = i / SEG;
+          pts.push({ x: pr * w * 1.15 - w * 0.07, y: h * 0.5 + Math.sin(pr * Math.PI * 3.5 + t * 0.8) * 28 + Math.sin(pr * Math.PI * 7 + t * 1.2) * 8 });
+        }
+        for (var i = 0; i <= SEG; i++) {
+          var dx = i === 0 ? pts[1].x - pts[0].x : i === SEG ? pts[SEG].x - pts[SEG - 1].x : pts[i + 1].x - pts[i - 1].x;
+          var dy = i === 0 ? pts[1].y - pts[0].y : i === SEG ? pts[SEG].y - pts[SEG - 1].y : pts[i + 1].y - pts[i - 1].y;
+          var len = Math.hypot(dx, dy) || 1, nx = -dy / len, ny = dx / len;
+          var tw = Math.cos((i / SEG) * Math.PI * 6 + t * 0.6), rw = 10 * Math.abs(tw) * (tw >= 0 ? 1 : -1);
+          tws.push(tw); tops.push({ x: pts[i].x + nx * rw, y: pts[i].y + ny * rw }); bots.push({ x: pts[i].x - nx * rw, y: pts[i].y - ny * rw });
+        }
+        var cA = [2, 132, 199], cB = [5, 150, 105], cC = [234, 88, 12], face = [37, 99, 235];
+        for (var i = 0; i < SEG; i++) {
+          var cyc = (((i / SEG) * 2 + t * 0.25) % 1 + 1) % 1;
+          var fold = cyc < 1 / 3 ? lerp(cA, cB, cyc * 3) : cyc < 2 / 3 ? lerp(cB, cC, (cyc - 1 / 3) * 3) : lerp(cC, cA, (cyc - 2 / 3) * 3);
+          var c = lerp(fold, face, Math.pow(Math.abs(tws[i]), 1.2));
+          rCtx.fillStyle = 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')';
+          rCtx.beginPath(); rCtx.moveTo(tops[i].x, tops[i].y); rCtx.lineTo(tops[i + 1].x, tops[i + 1].y); rCtx.lineTo(bots[i + 1].x, bots[i + 1].y); rCtx.lineTo(bots[i].x, bots[i].y); rCtx.closePath(); rCtx.fill();
+        }
+        requestAnimationFrame(frameR);
+      }
+      requestAnimationFrame(frameR);
+    }
+  })();
+
+  /* 10. Plushy + OS Tabs + Copy Buttons + FaqAccordion */
+  (function initDownloadFaq() {
+    var pL = document.getElementById('v14-pupil-l'), pR = document.getElementById('v14-pupil-r');
+    var plushyBtn = document.getElementById('v14-plushy-btn'), plushyBubble = document.getElementById('v14-plushy-bubble');
+    var quotes = ['v0.4.0 \u00b7 Zero double space!', 'RAR5 & 7z block reclaim!', '100% offline & MIT!', 'Safe tail truncation!'], qi = 0;
+    if (pL && pR && !reduced) {
+      window.addEventListener('pointermove', function (e) {
+        var r = plushyBtn ? plushyBtn.getBoundingClientRect() : null;
+        if (!r) return;
+        var dx = Math.max(-2.6, Math.min(2.6, (e.clientX - (r.left + r.width * 0.5)) / 90));
+        var dy = Math.max(-2.2, Math.min(2.2, (e.clientY - (r.top + r.height * 0.5)) / 90));
+        var tr = 'translate(' + dx.toFixed(1) + 'px,' + dy.toFixed(1) + 'px)';
+        pL.style.transform = tr; pR.style.transform = tr;
+      }, { passive: true });
+    }
+    if (plushyBtn && plushyBubble) {
+      plushyBtn.addEventListener('click', function () { qi = (qi + 1) % quotes.length; plushyBubble.textContent = quotes[qi]; });
+    }
+
+    var dlTabs = Array.from(document.querySelectorAll('[data-dl-tab]'));
+    var dlPanels = document.querySelectorAll('[data-dl-panel]');
+    if (dlTabs.length) {
+      var selectDownloadTab = function (tab) {
+        var target = tab.getAttribute('data-dl-tab');
+        dlTabs.forEach(function (candidate) {
+          var selected = candidate === tab;
+          candidate.classList.toggle('is-active', selected);
+          candidate.setAttribute('aria-selected', String(selected));
+          candidate.tabIndex = selected ? 0 : -1;
+        });
+        dlPanels.forEach(function (panel) {
+          panel.hidden = panel.getAttribute('data-dl-panel') !== target;
+        });
+      };
+      dlTabs.forEach(function (tab, index) {
+        tab.addEventListener('click', function () { selectDownloadTab(tab); });
+        tab.addEventListener('keydown', function (event) {
+          var next;
+          if (event.key === 'ArrowRight') next = (index + 1) % dlTabs.length;
+          else if (event.key === 'ArrowLeft') next = (index + dlTabs.length - 1) % dlTabs.length;
+          else if (event.key === 'Home') next = 0;
+          else if (event.key === 'End') next = dlTabs.length - 1;
+          else return;
+          if (typeof event.preventDefault === 'function') event.preventDefault();
+          selectDownloadTab(dlTabs[next]);
+          dlTabs[next].focus();
+        });
+      });
+
+      var platform = (typeof navigator !== 'undefined' && ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform)) || '';
+      var isMobile = typeof navigator !== 'undefined' && (/Android|iPad|iPhone|iPod/i.test(navigator.userAgent || '') || (platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+      if (!isMobile) {
+        var platformTab = /^Mac/i.test(platform) ? 'macos' : /^Linux/i.test(platform) ? 'linux' : 'windows';
+        var initialTab = dlTabs.find(function (tab) { return tab.getAttribute('data-dl-tab') === platformTab; });
+        if (initialTab) selectDownloadTab(initialTab);
+      } else {
+        selectDownloadTab(dlTabs[0]);
       }
     }
-    drawerEl.scrollTop = 0;
-  }
 
-  function openGuideDrawer(key, triggerEl) {
-    if (!TECH_GUIDES[key] || !drawerBackdrop || !drawerEl) return;
-    lastGuideTrigger = triggerEl;
-    showGuide(key);
-    drawerBackdrop.removeAttribute('hidden');
-    document.body.classList.add('drawer-open');
-    if (drawerCloseBtn && typeof drawerCloseBtn.focus === 'function') {
-      drawerCloseBtn.focus();
+    var dlCopyStatus = document.getElementById('dl-copy-status');
+    function wireCopy(btnId, codeId, idleText) {
+      var btn = document.getElementById(btnId), code = document.getElementById(codeId);
+      if (!btn || !code) return;
+      btn.addEventListener('click', function () {
+        var text = (code.textContent || '').trim();
+        if (btnId === 'copy-sha-btn' && !/^[a-f0-9]{64}$/i.test(text)) return;
+        if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          navigator.clipboard.writeText(text).catch(function () {});
+        }
+        var labelSpan = btn.querySelector('.cast-copy-label');
+        if (labelSpan) labelSpan.textContent = 'Copied!';
+        else btn.textContent = 'Copied!';
+        if (dlCopyStatus) dlCopyStatus.textContent = 'Copied to clipboard.';
+        setTimeout(function () {
+          if (labelSpan) labelSpan.textContent = idleText;
+          else btn.textContent = idleText;
+          if (dlCopyStatus) dlCopyStatus.textContent = '';
+        }, 1600);
+      });
     }
-  }
+    wireCopy('copy-sha-btn', 'release-sha256', 'Copy SHA-256');
+    wireCopy('copy-dl-cli-btn', 'dl-linux-cmd', 'Copy Command');
 
-  function closeGuideDrawer() {
-    if (!drawerBackdrop) return;
-    drawerBackdrop.setAttribute('hidden', '');
-    document.body.classList.remove('drawer-open');
-    if (lastGuideTrigger && typeof lastGuideTrigger.focus === 'function') {
-      lastGuideTrigger.focus();
-    }
-  }
-
-  for (var gt = 0; gt < guideTriggers.length; gt++) {
-    guideTriggers[gt].addEventListener('click', function () {
-      var key = this.getAttribute('data-guide');
-      if (key) openGuideDrawer(key, this);
+    document.querySelectorAll('.v14-faq-trigger').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var item = btn.closest('.v14-faq-item');
+        var isOpen = item.classList.contains('is-open');
+        document.querySelectorAll('.v14-faq-item').forEach(function (x) {
+          x.classList.remove('is-open');
+          x.querySelector('.v14-faq-trigger').setAttribute('aria-expanded', 'false');
+          x.querySelector('.faq-pm').textContent = '+';
+        });
+        if (!isOpen) {
+          item.classList.add('is-open');
+          btn.setAttribute('aria-expanded', 'true');
+          btn.querySelector('.faq-pm').textContent = '\u2212';
+        }
+      });
     });
-  }
+  })();
 
-  if (drawerCloseBtn) {
-    drawerCloseBtn.addEventListener('click', closeGuideDrawer);
-  }
-  function moveGuide(offset) {
-    var index = guideKeys.indexOf(activeGuide);
-    if (index >= 0) showGuide(guideKeys[(index + offset + guideKeys.length) % guideKeys.length]);
-  }
-  if (previousGuideBtn) previousGuideBtn.addEventListener('click', function () { moveGuide(-1); });
-  if (nextGuideBtn) nextGuideBtn.addEventListener('click', function () { moveGuide(1); });
+  /* 11. Daylight AnimatedFooter + GlassDock Proximity Magnification */
+  (function initFooterAndDock() {
+    var footer = document.getElementById('v14-footer');
+    var wordmark = document.getElementById('v14-footer-wordmark');
+    if (wordmark) {
+      'ZeroExtract'.split('').forEach(function (ch, idx) {
+        var sp = document.createElement('span');
+        sp.textContent = ch;
+        sp.style.transitionDelay = (Math.abs(idx - 5) * 45) + 'ms';
+        wordmark.appendChild(sp);
+      });
+    }
+    if (footer && 'IntersectionObserver' in window) {
+      new IntersectionObserver(function (entries) { if (entries[0].isIntersecting) footer.classList.add('is-revealed'); }, { threshold: 0.2 }).observe(footer);
+    } else if (footer) {
+      footer.classList.add('is-revealed');
+    }
 
-  if (drawerBackdrop) {
-    drawerBackdrop.addEventListener('click', function (ev) {
-      if (ev.target === drawerBackdrop) closeGuideDrawer();
-    });
-  }
-
-  /* Keep keyboard focus in the open guide and let Escape close either drawer. */
-  document.addEventListener('keydown', function (ev) {
-    if (ev.key === 'Tab' && drawerEl && drawerBackdrop && !drawerBackdrop.hasAttribute('hidden')) {
-      var focusable = drawerEl.querySelectorAll('button:not([disabled]), a[href]');
-      if (!focusable.length) {
-        ev.preventDefault();
-        return;
+    var ramp = '....:::===++xxXX##01';
+    function setupAsciiWing(canvasId, side) {
+      var canvas = document.getElementById(canvasId);
+      if (!canvas) return null;
+      var ctx = canvas.getContext('2d'), COLS = 52, ROWS = 24, CS = 14;
+      canvas.width = COLS * CS; canvas.height = ROWS * CS;
+      var cells = [];
+      for (var r = 0; r < ROWS; r++) {
+        for (var c = 0; c < COLS; c++) {
+          var nx = side < 0 ? c / COLS : 1 - c / COLS;
+          var ny = (r - ROWS * 0.5) / (ROWS * 0.5);
+          var wave = Math.sin(nx * 5.2 + ny * 3.1) * 0.5 + 0.5;
+          var falloff = Math.max(0, 1 - nx * 0.92 - Math.abs(ny) * 0.38);
+          var val = falloff * (0.4 + 0.6 * wave);
+          if (val > 0.16) cells.push({ c: c, r: r, ch: ramp[Math.min(ramp.length - 1, Math.floor(val * ramp.length))], litUntil: 0 });
+        }
       }
-      var first = focusable[0];
-      var last = focusable[focusable.length - 1];
-      var current = document.activeElement;
-      if ((ev.shiftKey && current === first) || (!ev.shiftKey && current === last) || !drawerEl.contains(current)) {
-        ev.preventDefault();
-        (ev.shiftKey ? last : first).focus();
-      }
-      return;
+      return { canvas: canvas, ctx: ctx, cells: cells, cols: COLS, rows: ROWS, cs: CS };
     }
-    if (ev.key !== 'Escape') return;
-    if (drawerBackdrop && !drawerBackdrop.hasAttribute('hidden')) {
-      ev.preventDefault();
-      closeGuideDrawer();
-      return;
-    }
-    if (mobileDrawer && !mobileDrawer.hasAttribute('hidden')) {
-      ev.preventDefault();
-      setDrawerOpen(false);
-    }
-  });
+    var leftWing = setupAsciiWing('ascii-left-canvas', -1);
+    var rightWing = setupAsciiWing('ascii-right-canvas', 1);
+    var wings = [leftWing, rightWing].filter(Boolean);
+    var leftWrap = document.getElementById('ascii-left-wrap'), rightWrap = document.getElementById('ascii-right-wrap');
 
-  /* ==========================================================================
-   * 8. Live GitHub Release Metadata Updater (Version, Size, SHA-256)
-   *    Falls back silently to the static HTML values on network/rate-limit errors.
-   * ========================================================================== */
+    if (footer && wings.length) {
+      footer.addEventListener('pointermove', function (e) {
+        var now = Date.now(), rect = footer.getBoundingClientRect();
+        var px = ((e.clientX - rect.left) / Math.max(1, rect.width) - 0.5) * 20;
+        var py = ((e.clientY - rect.top) / Math.max(1, rect.height) - 0.5) * 14;
+        if (leftWrap) leftWrap.style.transform = 'translate(' + px.toFixed(1) + 'px,' + (-py).toFixed(1) + 'px)';
+        if (rightWrap) rightWrap.style.transform = 'translate(' + (-px).toFixed(1) + 'px,' + (-py).toFixed(1) + 'px)';
+        wings.forEach(function (w) {
+          var cr = w.canvas.getBoundingClientRect();
+          if (!cr.width) return;
+          var mc = ((e.clientX - cr.left) / cr.width) * w.cols, mr = ((e.clientY - cr.top) / cr.height) * w.rows;
+          w.cells.forEach(function (cell) {
+            if (Math.hypot(mc - cell.c, mr - cell.r) < 5.5 && Math.random() < 0.45) cell.litUntil = now + 340;
+          });
+        });
+      }, { passive: true });
+
+      function drawAscii() {
+        var now = Date.now();
+        wings.forEach(function (w) {
+          w.ctx.clearRect(0, 0, w.cols * w.cs, w.rows * w.cs);
+          w.ctx.font = '12px monospace'; w.ctx.textAlign = 'center'; w.ctx.textBaseline = 'middle';
+          for (var i = 0; i < w.cells.length; i++) {
+            var cell = w.cells[i], lit = cell.litUntil > now, x = cell.c * w.cs, y = cell.r * w.cs;
+            if (lit) { w.ctx.fillStyle = '#0284C7'; w.ctx.fillRect(x, y, w.cs, w.cs); w.ctx.fillStyle = '#FFFFFF'; }
+            else { w.ctx.fillStyle = 'rgba(2, 132, 199, 0.24)'; }
+            w.ctx.fillText(cell.ch, x + w.cs * 0.5, y + w.cs * 0.5);
+          }
+        });
+        requestAnimationFrame(drawAscii);
+      }
+      requestAnimationFrame(drawAscii);
+    }
+
+    // Floating GlassDock reveal on scroll + proximity magnification
+    var dock = document.getElementById('v14-glass-dock');
+    if (dock) {
+      function updateDockVis() {
+        dock.classList.toggle('is-visible', window.scrollY > 180);
+      }
+      window.addEventListener('scroll', updateDockVis, { passive: true });
+      updateDockVis();
+    }
+    if (dock && !reduced) {
+      var dockItems = Array.from(dock.querySelectorAll('.dock-item'));
+      dock.addEventListener('mousemove', function (e) {
+        dockItems.forEach(function (item) {
+          var r = item.getBoundingClientRect();
+          var dist = Math.abs(e.clientX - (r.left + r.width * 0.5));
+          var scale = 1 + Math.max(0, 1 - dist / 110) * 0.34;
+          item.style.transform = 'scale(' + scale.toFixed(3) + ') translateY(' + (-((scale - 1) * 14)).toFixed(1) + 'px)';
+        });
+      });
+      dock.addEventListener('mouseleave', function () {
+        dockItems.forEach(function (item) { item.style.transform = ''; });
+      });
+    }
+  })();
+
+  /* 12. Live GitHub Release Metadata Updater (Version, Size, SHA-256) */
   (function syncLatestRelease() {
     if (typeof window.fetch !== 'function') return;
 
@@ -950,33 +1327,33 @@
         var cachedRaw = sessionStorage.getItem(CACHE_KEY);
         if (cachedRaw) {
           var cached = JSON.parse(cachedRaw);
-          if (cached && typeof cached.ts === 'number' && (Date.now() - cached.ts) < CACHE_TTL_MS &&
-              applyReleaseData(cached.data)) {
+          if (cached && cached.ts && Date.now() - cached.ts < CACHE_TTL_MS && applyReleaseData(cached.data)) {
             return;
           }
         }
       }
     } catch (_) {
-      /* ignore storage errors */
+      /* ignore */
     }
 
     window.fetch(API_URL, { headers: { Accept: 'application/vnd.github+json' } })
-      .then(function (resp) {
-        if (!resp || !resp.ok) return null;
-        return resp.json();
+      .then(function (res) {
+        if (!res || !res.ok) throw new Error('HTTP ' + (res ? res.status : 'err'));
+        return res.json();
       })
       .then(function (data) {
-        if (!applyReleaseData(data)) return;
-        try {
-          if (window.sessionStorage) {
-            sessionStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), data: data }));
+        if (applyReleaseData(data)) {
+          try {
+            if (window.sessionStorage) {
+              sessionStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), data: data }));
+            }
+          } catch (_) {
+            /* ignore */
           }
-        } catch (_) {
-          /* ignore storage errors */
         }
       })
       .catch(function () {
-        /* keep static HTML fallback values */
+        /* keep static HTML fallback intact */
       });
   })();
 })();

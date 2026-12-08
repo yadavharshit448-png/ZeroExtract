@@ -1,0 +1,822 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ZeroExtract v0.3.2 — Blueprint Isometric Engineering Lab</title>
+  <meta name="description" content="In-place, zero-extra-space archive extractor for Windows, macOS, and Linux. Extract massive ZIP, ZIP64, and uncompressed split RAR archives with 10 MiB headroom.">
+  <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="../assets/shared-v11.css">
+  <script src="../assets/shared-v11.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to engineering specification</a>
+
+  <!-- Top CAD Blueprint Header -->
+  <header class="cad-header" id="top">
+    <div class="cad-header__inner">
+      <a href="#top" class="brand" aria-label="ZeroExtract Blueprint Home">
+        <img src="../assets/favicon.svg" alt="" width="28" height="28">
+        <span class="brand__text">
+          <span class="brand__name">ZEROEXTRACT</span>
+          <span class="brand__tag">LAB SPEC // v0.3.2</span>
+        </span>
+      </a>
+
+      <nav class="cad-nav" aria-label="Blueprint sections">
+        <a href="#dwg-cutaway">3D Cutaway</a>
+        <a href="#dwg-calculator">Capacity Calc</a>
+        <a href="#dwg-scrolly">4-Stage Lab</a>
+        <a href="#dwg-pipeline">Pipeline SVG</a>
+        <a href="#dwg-explorer">Explorer IPC</a>
+      </nav>
+
+      <div class="cad-header__actions">
+        <button type="button" class="btn btn--ghost" id="open-manual-top" aria-haspopup="dialog" aria-label="Open CLI and SHA-256 manual">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M2.5 3.5h11v9h-11z" stroke="currentColor" stroke-width="1.5"/>
+            <path d="M5 6.5l2 1.5-2 1.5M8.5 9.5h2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span>CLI &amp; SHA-256</span>
+        </button>
+        <a class="btn btn--primary" href="https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.3.2/ZeroExtract-0.3.2-windows-x86_64.exe" download>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M8 2.5v8m0 0L4.8 7.3M8 10.5l3.2-3.2M3 13.5h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span>Download .exe</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <!-- DWG-01: HERO & 3D ISOMETRIC SSD NAND CUTAWAY BLOCK -->
+    <section class="cad-section hero-section" id="dwg-cutaway" aria-labelledby="hero-title">
+      <div class="container">
+        <div class="cad-sheet-meta">
+          <span class="dwg-code">DWG-01 // SYSTEM OVERVIEW &amp; ISOMETRIC NAND MODEL</span>
+          <span class="dwg-scale">SCALE 1:1 · HEADROOM 10 MiB · EXIT CODES 0/1/2/130</span>
+        </div>
+
+        <div class="hero-grid">
+          <div class="hero-copy">
+            <div class="status-pill">
+              <span class="status-dot" aria-hidden="true"></span>
+              <span>RELEASE v0.3.2 · ZERO CORE DEPENDENCIES · MIT LICENSE</span>
+            </div>
+
+            <h1 id="hero-title" class="hero-title">
+              Unpack 50 GB games when your SSD only has 55 GB free.
+            </h1>
+
+            <p class="hero-lead">
+              Standard extractors write the entire unpacked output before letting you delete the download, forcing a 2x space requirement. ZeroExtract unpacks tail-to-head, verifies every byte, and reclaims finished archive sectors live on disk.
+            </p>
+
+            <div class="hero-cta-row">
+              <a class="btn btn--primary btn--lg" href="https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.3.2/ZeroExtract-0.3.2-windows-x86_64.exe" download>
+                <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+                  <path d="M9 2.5v9m0 0L5.5 8M9 11.5L12.5 8M3 14.5h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                <span>Download Windows .exe (40.1 MB)</span>
+              </a>
+              <button type="button" class="btn btn--secondary btn--lg" id="open-manual-hero" aria-haspopup="dialog">
+                <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+                  <rect x="2.5" y="2.5" width="13" height="13" rx="2" stroke="currentColor" stroke-width="1.6"/>
+                  <path d="M6 7h6M6 10h4M6 13h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                </svg>
+                <span>Checksum &amp; CLI Manual</span>
+              </button>
+            </div>
+
+            <div class="spec-grid" aria-label="Core engineering specifications">
+              <div class="spec-cell">
+                <span class="spec-cell__label">DEFAULT HEADROOM</span>
+                <strong class="spec-cell__val">10 MiB</strong>
+                <span class="spec-cell__sub"><code>--min-headroom</code></span>
+              </div>
+              <div class="spec-cell">
+                <span class="spec-cell__label">STREAM / PUNCH</span>
+                <strong class="spec-cell__val">1 MiB / 64 KiB</strong>
+                <span class="spec-cell__sub"><code>--chunk-size</code> / NTFS</span>
+              </div>
+              <div class="spec-cell">
+                <span class="spec-cell__label">PREFLIGHT GUARD</span>
+                <strong class="spec-cell__val">0-Byte Mutate</strong>
+                <span class="spec-cell__sub"><code>run_preflight()</code></span>
+              </div>
+              <div class="spec-cell">
+                <span class="spec-cell__label">PLATFORMS</span>
+                <strong class="spec-cell__val">Win · Mac · Linux</strong>
+                <span class="spec-cell__sub">Python 3.9+ / PySide6</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Interactive 3D Isometric SSD NAND Cutaway Block -->
+          <div class="cutaway-panel" aria-labelledby="cutaway-heading">
+            <div class="cutaway-panel__head">
+              <div>
+                <span class="panel-kicker">CAD MODULE // 3D NAND CUTAWAY</span>
+                <h2 id="cutaway-heading" class="panel-title">Isometric SSD Sector Reclamation</h2>
+              </div>
+              <span class="badge badge--cyan" id="nand-stage-badge">0% · READY</span>
+            </div>
+
+            <div class="cutaway-viewport" id="nand-viewport">
+              <canvas id="nand-canvas" aria-label="Interactive 3D Isometric SSD NAND Cutaway Block showing cobalt wireframe enclosure, amber source blocks shrinking, and cyan extracted sectors appearing"></canvas>
+
+              <!-- Safe SVG Fallback if WebGL or Three.js CDN is unavailable -->
+              <div class="cutaway-fallback" id="nand-fallback" hidden>
+                <svg viewBox="0 0 360 220" width="360" height="220" aria-hidden="true">
+                  <polygon points="180,22 320,86 180,150 40,86" fill="none" stroke="#0A2540" stroke-width="2"/>
+                  <polygon points="40,86 180,150 180,200 40,136" fill="#EFF4FA" stroke="#0A2540" stroke-width="2"/>
+                  <polygon points="320,86 180,150 180,200 320,136" fill="#E2ECF7" stroke="#0A2540" stroke-width="2"/>
+                  <polygon id="fallback-src-poly" points="180,36 286,86 180,136 74,86" fill="#D97706" fill-opacity="0.72" stroke="#0A2540" stroke-width="1.5"/>
+                  <polygon id="fallback-ext-poly" points="92,102 180,142 180,166 92,126" fill="#0284C7" fill-opacity="0.85" stroke="#0A2540" stroke-width="1.5"/>
+                </svg>
+                <p class="fallback-caption">2D Isometric Blueprint Projection active (WebGL unavailable). Use controls below to step reclamation.</p>
+              </div>
+
+              <div class="viewport-hud viewport-hud--tl">
+                <span class="hud-tag">DRAG TO ORBIT · ISOMETRIC CAM</span>
+              </div>
+
+              <div class="viewport-hud viewport-hud--br" aria-live="polite">
+                <div class="hud-stat">
+                  <span class="hud-dot hud-dot--amber" aria-hidden="true"></span>
+                  <span>Source Tail: <strong id="hud-source-gb">50.0 GB</strong></span>
+                </div>
+                <div class="hud-stat">
+                  <span class="hud-dot hud-dot--cyan" aria-hidden="true"></span>
+                  <span>Extracted: <strong id="hud-extracted-gb">0.0 GB</strong></span>
+                </div>
+                <div class="hud-stat">
+                  <span class="hud-dot hud-dot--emerald" aria-hidden="true"></span>
+                  <span>Free Cushion: <strong id="hud-free-gb">5.0 GB</strong></span>
+                </div>
+              </div>
+            </div>
+
+            <div class="cutaway-controls">
+              <div class="cutaway-scrubber-row">
+                <label for="nand-scrubber" class="mono-label">RECLAIM CYCLE</label>
+                <input type="range" id="nand-scrubber" min="0" max="100" value="0" aria-label="Scrub SSD sector reclamation progress from 0 to 100 percent">
+                <span class="mono-val" id="nand-pct-readout">0%</span>
+              </div>
+              <div class="cutaway-btn-row">
+                <button type="button" class="btn btn--sm btn--primary" id="nand-play-btn">Simulate Extract</button>
+                <button type="button" class="btn btn--sm btn--secondary" id="nand-step-btn">Step +25%</button>
+                <button type="button" class="btn btn--sm btn--ghost" id="nand-reset-btn">Reset</button>
+                <span class="legend-inline">
+                  <i class="swatch swatch--cobalt" aria-hidden="true"></i>Wireframe
+                  <i class="swatch swatch--amber" aria-hidden="true"></i>Source
+                  <i class="swatch swatch--cyan" aria-hidden="true"></i>Extracted
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- DWG-02: INTERACTIVE DRIVE CAPACITY CALCULATOR -->
+    <section class="cad-section reveal-block" id="dwg-calculator" aria-labelledby="calc-heading">
+      <div class="container">
+        <div class="cad-sheet-meta">
+          <span class="dwg-code">DWG-02 // DRIVE CAPACITY &amp; PREFLIGHT BUDGET SIMULATOR</span>
+          <span class="dwg-scale">GUARD: run_preflight() · DEFAULT HEADROOM: 10 MiB</span>
+        </div>
+
+        <div class="section-header">
+          <h2 id="calc-heading" class="section-title">Prove the 2x Space Trap Before You Unpack</h2>
+          <p class="section-sub">Adjust archive payload and remaining drive free space to compare standard extractors against ZeroExtract across reclaimable and source-retained formats.</p>
+        </div>
+
+        <div class="calc-grid">
+          <div class="cad-panel calc-inputs">
+            <div class="slider-group">
+              <div class="slider-group__top">
+                <label for="calc-archive-slider">Archive Size (already on drive)</label>
+                <output id="calc-archive-out" for="calc-archive-slider" class="mono-pill">50 GB</output>
+              </div>
+              <input type="range" id="calc-archive-slider" min="10" max="200" step="1" value="50">
+              <div class="slider-ticks"><span>10 GB</span><span>100 GB</span><span>200 GB</span></div>
+            </div>
+
+            <div class="slider-group">
+              <div class="slider-group__top">
+                <label for="calc-free-slider">Remaining Free Drive Space</label>
+                <output id="calc-free-out" for="calc-free-slider" class="mono-pill">5 GB</output>
+              </div>
+              <input type="range" id="calc-free-slider" min="1" max="220" step="1" value="5">
+              <div class="slider-ticks"><span>1 GB</span><span>110 GB</span><span>220 GB</span></div>
+            </div>
+
+            <fieldset class="format-fieldset">
+              <legend class="mono-label">ARCHIVE ENGINE &amp; LAYOUT</legend>
+              <div class="format-pills" role="radiogroup" aria-label="Select archive format">
+                <button type="button" class="fmt-pill is-active" data-format="zip" aria-pressed="true">ZIP / ZIP64</button>
+                <button type="button" class="fmt-pill" data-format="rar-store" aria-pressed="false">Split RAR4 (-m0)</button>
+                <button type="button" class="fmt-pill" data-format="z01" aria-pressed="false">Multipart .z01</button>
+                <button type="button" class="fmt-pill" data-format="7z" aria-pressed="false">Compressed .7z / RAR5</button>
+              </div>
+            </fieldset>
+
+            <div class="calc-note" id="calc-engine-note">
+              <strong>ZIP / ZIP64 Reverse Tail-Truncation:</strong> Extracts members tail-to-head to <code>.unpack_part</code>, verifies CRC32 + <code>os.fsync</code>, promotes via <code>durable_replace</code>, and truncates tail via <code>SetEndOfFile</code> / <code>ftruncate</code>.
+            </div>
+          </div>
+
+          <div class="cad-panel calc-results" aria-live="polite">
+            <div class="compare-card compare-card--standard" id="std-result-card">
+              <div class="compare-card__head">
+                <div>
+                  <span class="panel-kicker">LEGACY EXTRACTORS (WINRAR / 7-ZIP / EXPLORER)</span>
+                  <h3>Standard Forward Extraction</h3>
+                </div>
+                <span class="status-badge status-badge--red" id="std-badge">FAILS · INSUFFICIENT SPACE</span>
+              </div>
+              <div class="meter-track" aria-hidden="true">
+                <div class="meter-fill meter-fill--red" id="std-bar" style="width: 100%;"></div>
+              </div>
+              <p class="compare-card__detail" id="std-detail">
+                Requires <strong>50.00 GB</strong> extra free space while keeping the <strong>50 GB</strong> archive intact. With <strong>5.00 GB</strong> free, extraction aborts <strong>45.00 GB</strong> short.
+              </p>
+            </div>
+
+            <div class="compare-card compare-card--zero" id="zx-result-card">
+              <div class="compare-card__head">
+                <div>
+                  <span class="panel-kicker">ZEROEXTRACT ENGINE · run_preflight()</span>
+                  <h3 id="zx-mode-title">In-Place Tail Reclamation</h3>
+                </div>
+                <span class="status-badge status-badge--emerald" id="zx-badge">SUCCEEDS · 10 MiB HEADROOM</span>
+              </div>
+              <div class="meter-track" aria-hidden="true">
+                <div class="meter-fill meter-fill--emerald" id="zx-bar" style="width: 18%;"></div>
+              </div>
+              <p class="compare-card__detail" id="zx-detail">
+                Peak temporary spike is bounded to the largest active member + <strong>10 MiB</strong> headroom (~<strong>2.51 GB</strong> peak for typical multi-file game payloads). Remaining headroom: <strong>2.49 GB</strong>.
+              </p>
+            </div>
+
+            <div class="calc-telemetry-strip">
+              <div>
+                <span class="mono-label">PEAK OVERHEAD</span>
+                <strong id="tel-peak">~2.51 GB</strong>
+              </div>
+              <div>
+                <span class="mono-label">RECLAIMED LIVE</span>
+                <strong id="tel-reclaimed">50.0 GB</strong>
+              </div>
+              <div>
+                <span class="mono-label">PREFLIGHT VERDICT</span>
+                <strong id="tel-verdict">WITHIN BUDGET (EXIT 0)</strong>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- DWG-03: STICKY SCROLLYTELLING 4-STAGE CHAPTER + REAL APP VIDEO MONITOR -->
+    <section class="cad-section scrolly-section" id="dwg-scrolly" aria-labelledby="scrolly-heading">
+      <div class="container">
+        <div class="cad-sheet-meta">
+          <span class="dwg-code">DWG-03 // EXECUTION TRACE &amp; LIVE GUI MONITOR</span>
+          <span class="dwg-scale">SYNCED VIDEO CHAPTERS · 13.2s RECORDING</span>
+        </div>
+
+        <div class="section-header">
+          <h2 id="scrolly-heading" class="section-title">Four-Stage In-Place Execution</h2>
+          <p class="section-sub">Scroll through each engineering stage or click a stage card to seek the live ZeroExtract desktop recording and inspect active disk callouts.</p>
+        </div>
+
+        <div class="scrolly-layout">
+          <!-- Left: 4 Scrollytelling Stage Cards -->
+          <div class="scrolly-steps" id="scrolly-steps">
+            <article class="stage-card is-active" data-stage="0" data-seek="0.2" tabindex="0">
+              <div class="stage-card__head">
+                <span class="stage-num">01</span>
+                <div>
+                  <span class="mono-label">STAGE 01 · T+0.2s</span>
+                  <h3>Intake &amp; Single-Instance Lock</h3>
+                </div>
+              </div>
+              <p>Drop a <code>.zip</code>, <code>.rar</code>, or <code>.7z</code> into the PySide6 desktop app or trigger one of the 5 Explorer context-menu actions. <code>zeroextract-explorer.exe</code> coalesces multi-selections over a SID-restricted Windows named pipe and acquires <code>_acquire_archive_lock</code>.</p>
+              <ul class="stage-specs">
+                <li><span>Target discovery:</span> Detects single ZIP/ZIP64, split <code>.part1.rar</code>, or <code>.z01</code> volume sets.</li>
+                <li><span>Zero mutation:</span> Source archive remains 100% read-only during intake.</li>
+              </ul>
+            </article>
+
+            <article class="stage-card" data-stage="1" data-seek="2.2" tabindex="0">
+              <div class="stage-card__head">
+                <span class="stage-num">02</span>
+                <div>
+                  <span class="mono-label">STAGE 02 · T+2.2s</span>
+                  <h3>Unified Preflight Guard</h3>
+                </div>
+              </div>
+              <p>Before touching a byte on disk, CLI, GUI, and <code>--dry-run</code> invoke <code>run_preflight()</code> (<code>PreflightShield.inspect()</code>). It validates headers, CRCs, passwords, Zip Slip traversal (<code>PathTraversalError</code>), and per-filesystem <code>st_dev</code> byte budgets.</p>
+              <ul class="stage-specs">
+                <li><span>Budget guard:</span> Simulates peak allocation step-by-step against <code>--min-headroom 10 MiB</code>.</li>
+                <li><span>Early abort:</span> Reports <code>first_over_budget</code> and exits cleanly (code <code>1</code>) if unsafe.</li>
+              </ul>
+            </article>
+
+            <article class="stage-card" data-stage="2" data-seek="5.2" tabindex="0">
+              <div class="stage-card__head">
+                <span class="stage-num">03</span>
+                <div>
+                  <span class="mono-label">STAGE 03 · T+5.2s</span>
+                  <h3>Truncation &amp; Sparse Punching</h3>
+                </div>
+              </div>
+              <p>Members extract tail-to-head into <code>.unpack_part</code> staging files, flush via <code>os.fsync</code>, verify CRC32 or 16 MiB SHA-256 batches, and promote via <code>durable_replace</code>. Finished archive tails shrink via Win32 <code>SetEndOfFile</code> / POSIX <code>ftruncate</code>, or punch 64 KiB holes via <code>FSCTL_SET_ZERO_DATA</code> / <code>fallocate</code>.</p>
+              <ul class="stage-specs">
+                <li><span>Multipart ZIP:</span> Unlinks finished slices progressively with HMAC-signed journal state.</li>
+                <li><span>Compressed .7z / RAR5:</span> Retains original archive safely using verified upfront budget.</li>
+              </ul>
+            </article>
+
+            <article class="stage-card" data-stage="3" data-seek="11.5" tabindex="0">
+              <div class="stage-card__head">
+                <span class="stage-num">04</span>
+                <div>
+                  <span class="mono-label">STAGE 04 · T+11.5s</span>
+                  <h3>Verification &amp; Clean Completion</h3>
+                </div>
+              </div>
+              <p>Once the final head entry promotes and truncates, the resume journal and <code>.cursor</code> checkpoints are cleaned up. All extracted files are verified on disk with zero leftover archive footprint and exit code <code>0</code>.</p>
+              <ul class="stage-specs">
+                <li><span>Crash resilience:</span> Interrupted runs resume cleanly from the last verified journal checkpoint.</li>
+                <li><span>EOCD recovery:</span> Damaged ZIPs can be rescued with <code>--recover</code> after in-memory CRC proof.</li>
+              </ul>
+            </article>
+          </div>
+
+          <!-- Right: Sticky Real App Video Monitor -->
+          <div class="monitor-column">
+            <div class="cad-monitor">
+              <div class="cad-monitor__bar">
+                <div class="monitor-dots" aria-hidden="true">
+                  <span></span><span></span><span></span>
+                </div>
+                <span class="monitor-title">ZEROEXTRACT GUI // LIVE CAPTURE (120 MB IN-PLACE)</span>
+                <span class="badge badge--emerald" id="monitor-stage-tag">01 INTAKE</span>
+              </div>
+
+              <div class="monitor-screen">
+                <video
+                  id="demo-video"
+                  src="../assets/zeroextract-demo.mp4"
+                  poster="../assets/zeroextract-demo-poster.jpg"
+                  controls
+                  playsinline
+                  muted
+                  loop
+                  preload="metadata"
+                  aria-label="Real ZeroExtract desktop application recording showing archive intake, preflight check, live tail truncation, and completion"
+                ></video>
+              </div>
+
+              <div class="monitor-chapters" role="group" aria-label="Jump to video stage">
+                <button type="button" class="chap-btn is-active" data-stage="0" data-seek="0.2">01 Intake (0.2s)</button>
+                <button type="button" class="chap-btn" data-stage="1" data-seek="2.2">02 Preflight (2.2s)</button>
+                <button type="button" class="chap-btn" data-stage="2" data-seek="5.2">03 Truncate (5.2s)</button>
+                <button type="button" class="chap-btn" data-stage="3" data-seek="11.5">04 Complete (11.5s)</button>
+              </div>
+
+              <div class="monitor-callout" id="monitor-callout" aria-live="polite">
+                <div class="callout-head">
+                  <span class="callout-code" id="callout-code">CALLOUT // 01-INTAKE</span>
+                  <span class="callout-syscalls" id="callout-syscalls">_acquire_archive_lock · NamedPipe IPC</span>
+                </div>
+                <p id="callout-text">Drop archive onto the PySide6 window or launch from Windows Explorer. Target format and volume boundaries are mapped with zero disk writes.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- DWG-04: ANIMATED SVG BLUEPRINT PIPELINE SCHEMATIC -->
+    <section class="cad-section reveal-block" id="dwg-pipeline" aria-labelledby="pipeline-heading">
+      <div class="container">
+        <div class="cad-sheet-meta">
+          <span class="dwg-code">DWG-04 // ARCHITECTURAL PIPELINE SCHEMATIC</span>
+          <span class="dwg-scale">CLICK ANY NODE TO OPEN TECHNICAL SPEC DIALOG</span>
+        </div>
+
+        <div class="section-header">
+          <h2 id="pipeline-heading" class="section-title">Interactive Blueprint Pipeline Schematic</h2>
+          <p class="section-sub">Trace every phase from Windows Explorer IPC and <code>run_preflight()</code> down to kernel-level tail truncation and sparse hole punching. Select any node for syscall details.</p>
+        </div>
+
+        <div class="cad-panel schematic-wrap">
+          <svg class="pipeline-svg" viewBox="0 0 1040 360" role="img" aria-label="Interactive ZeroExtract engineering pipeline schematic with 7 clickable stage nodes">
+            <defs>
+              <marker id="arrow-cyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#0284C7"/>
+              </marker>
+              <marker id="arrow-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/>
+              </marker>
+            </defs>
+
+            <!-- Background Blueprint Grid Inside SVG -->
+            <rect x="8" y="8" width="1024" height="344" rx="10" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.5"/>
+
+            <!-- Animated Flow Conduits -->
+            <path class="flow-line" d="M 190 110 L 245 110" marker-end="url(#arrow-cyan)"/>
+            <path class="flow-line" d="M 415 110 L 470 110" marker-end="url(#arrow-cyan)"/>
+            <path class="flow-line" d="M 640 110 L 695 110" marker-end="url(#arrow-cyan)"/>
+            <path class="flow-line flow-line--branch" d="M 780 156 L 780 198 L 330 198 L 330 220" marker-end="url(#arrow-cyan)"/>
+            <path class="flow-line flow-line--emerald" d="M 415 268 L 470 268" marker-end="url(#arrow-emerald)"/>
+            <path class="flow-line flow-line--emerald" d="M 640 268 L 695 268" marker-end="url(#arrow-emerald)"/>
+
+            <!-- Node 1: Intake & IPC -->
+            <g class="svg-node" data-node="intake" tabindex="0" role="button" aria-label="Inspect Node 01: Intake and Explorer IPC">
+              <rect x="24" y="64" width="166" height="92" rx="6" class="node-box"/>
+              <text x="36" y="88" class="node-kicker">NODE 01 // INTAKE</text>
+              <text x="36" y="112" class="node-title">Explorer IPC &amp; Lock</text>
+              <text x="36" y="134" class="node-meta">cli/explorer.py</text>
+              <text x="148" y="88" class="node-inspect">SPEC +</text>
+            </g>
+
+            <!-- Node 2: Preflight -->
+            <g class="svg-node" data-node="preflight" tabindex="0" role="button" aria-label="Inspect Node 02: Unified Preflight Guard">
+              <rect x="248" y="64" width="168" height="92" rx="6" class="node-box"/>
+              <text x="260" y="88" class="node-kicker">NODE 02 // GUARD</text>
+              <text x="260" y="112" class="node-title">run_preflight()</text>
+              <text x="260" y="134" class="node-meta">0-byte CRC &amp; Budget</text>
+              <text x="374" y="88" class="node-inspect">SPEC +</text>
+            </g>
+
+            <!-- Node 3: Format Router -->
+            <g class="svg-node" data-node="router" tabindex="0" role="button" aria-label="Inspect Node 03: Format Strategy Router">
+              <rect x="472" y="64" width="168" height="92" rx="6" class="node-box"/>
+              <text x="484" y="88" class="node-kicker">NODE 03 // ROUTE</text>
+              <text x="484" y="112" class="node-title">Format Dispatch</text>
+              <text x="484" y="134" class="node-meta">ZIP / RAR4 / .z01 / 7z</text>
+              <text x="598" y="88" class="node-inspect">SPEC +</text>
+            </g>
+
+            <!-- Node 4: Atomic Staging -->
+            <g class="svg-node" data-node="staging" tabindex="0" role="button" aria-label="Inspect Node 04: Atomic Staging and Promotion">
+              <rect x="696" y="64" width="168" height="92" rx="6" class="node-box"/>
+              <text x="708" y="88" class="node-kicker">NODE 04 // STAGE</text>
+              <text x="708" y="112" class="node-title">.unpack_part</text>
+              <text x="708" y="134" class="node-meta">os.fsync + replace</text>
+              <text x="822" y="88" class="node-inspect">SPEC +</text>
+            </g>
+
+            <!-- Node 5: Reclaim Engine -->
+            <g class="svg-node" data-node="reclaim" tabindex="0" role="button" aria-label="Inspect Node 05: Kernel Reclaim Engine">
+              <rect x="248" y="222" width="168" height="92" rx="6" class="node-box node-box--accent"/>
+              <text x="260" y="246" class="node-kicker">NODE 05 // RECLAIM</text>
+              <text x="260" y="270" class="node-title">Truncate / Punch</text>
+              <text x="260" y="292" class="node-meta">SetEndOfFile / ZERO_DATA</text>
+              <text x="374" y="246" class="node-inspect">SPEC +</text>
+            </g>
+
+            <!-- Node 6: Journal & Recovery -->
+            <g class="svg-node" data-node="journal" tabindex="0" role="button" aria-label="Inspect Node 06: Authenticated Resume Journal">
+              <rect x="472" y="222" width="168" height="92" rx="6" class="node-box"/>
+              <text x="484" y="246" class="node-kicker">NODE 06 // STATE</text>
+              <text x="484" y="270" class="node-title">HMAC Journal</text>
+              <text x="484" y="292" class="node-meta">.cursor &amp; --recover</text>
+              <text x="598" y="246" class="node-inspect">SPEC +</text>
+            </g>
+
+            <!-- Node 7: Output Verified -->
+            <g class="svg-node" data-node="verify" tabindex="0" role="button" aria-label="Inspect Node 07: Verified Completion and Exit Codes">
+              <rect x="696" y="222" width="168" height="92" rx="6" class="node-box node-box--emerald"/>
+              <text x="708" y="246" class="node-kicker">NODE 07 // DONE</text>
+              <text x="708" y="270" class="node-title">Verified Output</text>
+              <text x="708" y="292" class="node-meta">Exit Codes 0/1/2/130</text>
+              <text x="822" y="246" class="node-inspect">SPEC +</text>
+            </g>
+
+            <!-- Side Annotation Badge -->
+            <rect x="880" y="64" width="138" height="250" rx="6" fill="#EFF4FA" stroke="#CBD5E1" stroke-dasharray="4 4"/>
+            <text x="892" y="92" class="node-kicker">SAFETY RULES</text>
+            <text x="892" y="122" class="side-text">1. Never reclaim</text>
+            <text x="892" y="139" class="side-text">before fsync.</text>
+            <text x="892" y="170" class="side-text">2. Reject Zip Slip</text>
+            <text x="892" y="187" class="side-text">before write.</text>
+            <text x="892" y="218" class="side-text">3. Retain .7z &amp;</text>
+            <text x="892" y="235" class="side-text">compressed RAR.</text>
+            <text x="892" y="266" class="side-text">4. Hold 10 MiB</text>
+            <text x="892" y="283" class="side-text">headroom guard.</text>
+          </svg>
+
+          <div class="schematic-quick-btns" aria-label="Quick node spec buttons">
+            <button type="button" class="btn btn--sm btn--secondary" data-node="intake">01 Intake</button>
+            <button type="button" class="btn btn--sm btn--secondary" data-node="preflight">02 Preflight</button>
+            <button type="button" class="btn btn--sm btn--secondary" data-node="router">03 Format Router</button>
+            <button type="button" class="btn btn--sm btn--secondary" data-node="staging">04 Staging</button>
+            <button type="button" class="btn btn--sm btn--secondary" data-node="reclaim">05 Reclaim</button>
+            <button type="button" class="btn btn--sm btn--secondary" data-node="journal">06 Journal</button>
+            <button type="button" class="btn btn--sm btn--secondary" data-node="verify">07 Exit Codes</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- DWG-05: FORMAT MATRIX & INTERACTIVE WINDOWS EXPLORER CONTEXT MENU -->
+    <section class="cad-section reveal-block" id="dwg-explorer" aria-labelledby="explorer-heading">
+      <div class="container">
+        <div class="cad-sheet-meta">
+          <span class="dwg-code">DWG-05 // FORMAT MATRIX &amp; EXPLORER 5-ITEM IPC INSPECTOR</span>
+          <span class="dwg-scale">zeroextract-explorer.exe · NAMED PIPE + MUTUAL HMAC</span>
+        </div>
+
+        <div class="section-header">
+          <h2 id="explorer-heading" class="section-title">Format Guarantees &amp; Explorer Right-Click Blueprint</h2>
+          <p class="section-sub">Honest support boundaries by archive type, paired with an interactive Windows File Explorer cascading context menu inspector.</p>
+        </div>
+
+        <div class="dual-lab-grid">
+          <!-- Left: Format Behavior Matrix -->
+          <div class="cad-panel">
+            <div class="panel-header-inline">
+              <span class="panel-kicker">RECLAMATION vs RETENTION</span>
+              <h3>Format Support Matrix</h3>
+            </div>
+
+            <div class="format-table-wrap">
+              <table class="cad-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Archive Type</th>
+                    <th scope="col">Reclamation Mechanism</th>
+                    <th scope="col">Source State</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>ZIP / ZIP64</strong></td>
+                    <td>Reverse tail-to-head truncation (<code>SetEndOfFile</code> / <code>ftruncate</code>)</td>
+                    <td><span class="tag tag--cyan">Shrunk Live</span></td>
+                  </tr>
+                  <tr>
+                    <td><strong>Split RAR4 (<code>-m0</code>)</strong></td>
+                    <td>64 KiB sparse punch (<code>FSCTL_SET_ZERO_DATA</code> / <code>fallocate</code>) + slice unlink</td>
+                    <td><span class="tag tag--cyan">Punched &amp; Unlinked</span></td>
+                  </tr>
+                  <tr>
+                    <td><strong>Multipart <code>.z01</code> / <code>.zip.001</code></strong></td>
+                    <td>Member-span mapping + progressive slice unlink (retains on <code>bit 3</code>)</td>
+                    <td><span class="tag tag--cyan">Slices Removed</span></td>
+                  </tr>
+                  <tr>
+                    <td><strong>Compressed RAR4/RAR5</strong></td>
+                    <td>External <code>UnRAR</code> + <code>run_preflight()</code> upfront budget check</td>
+                    <td><span class="tag tag--emerald">Source Retained</span></td>
+                  </tr>
+                  <tr>
+                    <td><strong><code>.7z</code> / <code>.7z.001</code></strong></td>
+                    <td>External <code>7-Zip</code> + <code>run_preflight()</code> upfront budget check</td>
+                    <td><span class="tag tag--emerald">Source Retained</span></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="honesty-box">
+              <strong>Engineering Honesty:</strong> Solid <code>.7z</code> and compressed RAR5 streams depend across blocks and cannot drop pieces mid-stream without risking data loss. ZeroExtract keeps those archives intact and enforces an upfront <code>run_preflight()</code> free-space check first.
+            </div>
+          </div>
+
+          <!-- Right: Interactive Windows Explorer 5-Item Context Menu Blueprint -->
+          <div class="cad-panel explorer-panel">
+            <div class="panel-header-inline">
+              <span class="panel-kicker">WINDOWS SHELL INTEGRATION</span>
+              <h3>Interactive Explorer 5-Entry Menu</h3>
+            </div>
+
+            <div class="explorer-sim">
+              <div class="explorer-file-row">
+                <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path d="M4 2.5h8l4 4V17a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1Z" fill="#EFF4FA" stroke="#0A2540" stroke-width="1.5"/>
+                  <path d="M9 3v14M7 5.5h4M7 8.5h4M7 11.5h4" stroke="#0284C7" stroke-width="1.4"/>
+                </svg>
+                <span><strong>CyberRPG_Build_032.zip</strong> · 48.4 GB · Right-clicked in File Explorer</span>
+              </div>
+
+              <div class="context-menu-shell" role="listbox" aria-label="ZeroExtract Windows Explorer context menu entries">
+                <div class="context-menu-header">
+                  <img src="../assets/favicon.svg" alt="" width="16" height="16">
+                  <span>ZeroExtract</span>
+                  <span class="caret" aria-hidden="true">&#9656;</span>
+                </div>
+                <button type="button" class="ctx-item is-active" data-ctx="open" role="option" aria-selected="true">
+                  <span class="ctx-item__num">01</span>
+                  <span class="ctx-item__label">Open with ZeroExtract</span>
+                </button>
+                <button type="button" class="ctx-item" data-ctx="dialog" role="option" aria-selected="false">
+                  <span class="ctx-item__num">02</span>
+                  <span class="ctx-item__label">Extract files...</span>
+                </button>
+                <button type="button" class="ctx-item" data-ctx="folder" role="option" aria-selected="false">
+                  <span class="ctx-item__num">03</span>
+                  <span class="ctx-item__label">Extract to archive folder (No Extra Space)</span>
+                </button>
+                <button type="button" class="ctx-item" data-ctx="here" role="option" aria-selected="false">
+                  <span class="ctx-item__num">04</span>
+                  <span class="ctx-item__label">Extract Here (No Extra Space)</span>
+                </button>
+                <button type="button" class="ctx-item" data-ctx="test" role="option" aria-selected="false">
+                  <span class="ctx-item__num">05</span>
+                  <span class="ctx-item__label">Test archive (Dry-Run)</span>
+                </button>
+              </div>
+
+              <div class="ctx-blueprint-readout" id="ctx-readout" aria-live="polite">
+                <div class="ctx-readout__row">
+                  <span class="mono-label">IPC ACTION</span>
+                  <code id="ctx-action-code">ACTIONS["open"]</code>
+                </div>
+                <div class="ctx-readout__row">
+                  <span class="mono-label">CLI EQUIVALENT</span>
+                  <code id="ctx-cli-code">zeroextract --gui "CyberRPG_Build_032.zip"</code>
+                </div>
+                <p id="ctx-desc">Forwards selection over current-user SID-restricted Windows named pipe (<code>FILE_FLAG_FIRST_PIPE_INSTANCE</code>, <code>PIPE_REJECT_REMOTE_CLIENTS</code>, mutual HMAC) and opens the file tree in the running GUI window without starting extraction.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- DWG-06: DOWNLOAD, VERIFICATION & SMARTSCREEN BRIEF -->
+    <section class="cad-section reveal-block" id="dwg-download" aria-labelledby="dl-heading">
+      <div class="container">
+        <div class="cad-sheet-meta">
+          <span class="dwg-code">DWG-06 // RELEASE VERIFICATION &amp; ARTIFACT CHECKSUM</span>
+          <span class="dwg-scale">v0.3.2 · WINDOWS x86_64 · 40.1 MB</span>
+        </div>
+
+        <div class="cad-panel download-sheet">
+          <div class="download-sheet__main">
+            <span class="panel-kicker">STANDALONE WINDOWS BUILD</span>
+            <h2 id="dl-heading" class="section-title">Download &amp; Verify ZeroExtract v0.3.2</h2>
+            <p class="section-sub">Bundled executable requires no Python installation. Because the free open-source release is not commercially code-signed, Windows SmartScreen may show <em>"Windows protected your PC"</em> — verify the SHA-256 below, then click <strong>More info &rarr; Run anyway</strong>.</p>
+
+            <div class="hash-box">
+              <div class="hash-box__meta">
+                <span class="mono-label">SHA-256 (ZeroExtract-0.3.2-windows-x86_64.exe · 40.1 MB)</span>
+                <button type="button" class="btn btn--sm btn--ghost" id="copy-sha-btn">Copy SHA-256</button>
+              </div>
+              <code class="hash-code" id="sha-value">6c88e056ab18ca520b16a0501b347b5d75b0a397576bb7560e5536458de5ad50</code>
+            </div>
+
+            <div class="hero-cta-row">
+              <a class="btn btn--primary btn--lg" href="https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.3.2/ZeroExtract-0.3.2-windows-x86_64.exe" download>
+                <span>Download ZeroExtract-0.3.2-windows-x86_64.exe</span>
+              </a>
+              <button type="button" class="btn btn--secondary btn--lg" id="open-manual-footer" aria-haspopup="dialog">
+                <span>Open Full CLI &amp; Checksum Manual</span>
+              </button>
+            </div>
+          </div>
+
+          <aside class="download-sheet__side" aria-label="Quick CLI verification snippet">
+            <span class="mono-label">POWERSHELL VERIFICATION</span>
+            <pre class="cli-snippet"><code>Get-FileHash .\ZeroExtract-0.3.2-windows-x86_64.exe -Algorithm SHA256
+
+# Simulate before extracting:
+.\ZeroExtract-0.3.2-windows-x86_64.exe "Game.zip" --dry-run
+
+# Custom headroom (default 10 MiB):
+.\ZeroExtract-0.3.2-windows-x86_64.exe "Game.zip" --min-headroom 10485760</code></pre>
+            <div class="exit-codes-mini">
+              <span><code>0</code> Success</span>
+              <span><code>1</code> Preflight / Error</span>
+              <span><code>2</code> Bad Args</span>
+              <span><code>130</code> Ctrl+C</span>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="cad-footer">
+    <div class="container cad-footer__inner">
+      <div class="cad-footer__brand">
+        <img src="../assets/favicon.svg" alt="" width="22" height="22">
+        <span><strong>ZeroExtract v0.3.2</strong> · Blueprint Isometric Engineering Lab · MIT License</span>
+      </div>
+      <div class="cad-footer__links">
+        <a href="https://github.com/yadavharshit448-png/ZeroExtract" target="_blank" rel="noopener">GitHub Repository</a>
+        <a href="https://github.com/yadavharshit448-png/ZeroExtract/releases/tag/v0.3.2" target="_blank" rel="noopener">v0.3.2 Release Notes</a>
+        <a href="#top">Back to Top</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- DIALOG 1: SVG PIPELINE NODE INSPECTOR -->
+  <dialog id="node-dialog" closedby="any" aria-labelledby="node-dialog-title">
+    <div class="dialog-shell">
+      <div class="dialog-head">
+        <div>
+          <span class="panel-kicker" id="node-dialog-kicker">PIPELINE NODE SPEC</span>
+          <h2 id="node-dialog-title">Node Details</h2>
+        </div>
+        <button type="button" class="dialog-close" data-close-dialog="node-dialog" aria-label="Close node inspector">Close</button>
+      </div>
+      <div class="dialog-body">
+        <p id="node-dialog-summary" class="dialog-lead"></p>
+        <div class="dialog-spec-grid">
+          <div class="dialog-spec-item">
+            <span class="mono-label">MODULE / SYMBOL</span>
+            <code id="node-dialog-module"></code>
+          </div>
+          <div class="dialog-spec-item">
+            <span class="mono-label">SYSTEM CALLS / PRIMITIVES</span>
+            <code id="node-dialog-syscalls"></code>
+          </div>
+        </div>
+        <div class="dialog-guarantees">
+          <span class="mono-label">SAFETY &amp; FAILURE GUARDS</span>
+          <ul id="node-dialog-guards"></ul>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- DIALOG 2: CHECKSUM & CLI REFERENCE MANUAL -->
+  <dialog id="manual-dialog" closedby="any" aria-labelledby="manual-dialog-title">
+    <div class="dialog-shell dialog-shell--wide">
+      <div class="dialog-head">
+        <div>
+          <span class="panel-kicker">TECHNICAL REFERENCE MANUAL // v0.3.2</span>
+          <h2 id="manual-dialog-title">Checksum Verification &amp; CLI Specification</h2>
+        </div>
+        <button type="button" class="dialog-close" data-close-dialog="manual-dialog" aria-label="Close CLI manual">Close</button>
+      </div>
+
+      <div class="dialog-body">
+        <div class="dialog-section">
+          <div class="hash-box hash-box--compact">
+            <div class="hash-box__meta">
+              <span class="mono-label">WINDOWS x86_64 EXECUTABLE SHA-256 (40.1 MB)</span>
+              <button type="button" class="btn btn--sm btn--ghost" id="copy-sha-modal-btn">Copy Hash</button>
+            </div>
+            <code class="hash-code">6c88e056ab18ca520b16a0501b347b5d75b0a397576bb7560e5536458de5ad50</code>
+          </div>
+          <p class="smartscreen-note"><strong>SmartScreen Note:</strong> Open-source build without commercial Authenticode signature. Verify SHA-256 above, then select <em>More info &rarr; Run anyway</em>.</p>
+        </div>
+
+        <div class="dialog-section">
+          <span class="mono-label">COMMAND-LINE FLAGS</span>
+          <div class="format-table-wrap">
+            <table class="cad-table cad-table--compact">
+              <thead>
+                <tr>
+                  <th scope="col">Flag</th>
+                  <th scope="col">Default / Arg</th>
+                  <th scope="col">Engineering Behavior</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td><code>-o, --output-dir</code></td><td><code>./&lt;stem&gt;/</code></td><td>Target output directory for extracted files</td></tr>
+                <tr><td><code>-p, --password</code></td><td><code>string</code></td><td>Password for encrypted ZIP, RAR, or 7z archives</td></tr>
+                <tr><td><code>--extract-here</code></td><td><code>bool</code></td><td>Extract into archive parent directory without subfolder</td></tr>
+                <tr><td><code>--gui / --extract-dialog</code></td><td><code>bool</code></td><td>Launch PySide6 desktop GUI (or open target picker immediately)</td></tr>
+                <tr><td><code>--dry-run</code></td><td><code>bool</code></td><td>Run <code>run_preflight()</code> + budget simulation with zero disk writes</td></tr>
+                <tr><td><code>--no-verify</code></td><td><code>bool</code></td><td>Skip 0-byte preflight integrity verification pass</td></tr>
+                <tr><td><code>--recover</code></td><td><code>bool</code></td><td>Scan Local File Headers on EOCD-less ZIPs (in-memory CRC check)</td></tr>
+                <tr><td><code>--min-headroom</code></td><td><code>10485760</code> (10 MiB)</td><td>Minimum free disk space cushion preserved during reclamation</td></tr>
+                <tr><td><code>--chunk-size</code></td><td><code>1048576</code> (1 MiB)</td><td>Streaming I/O buffer and sparse punch chunk size</td></tr>
+                <tr><td><code>-q / -v / --version</code></td><td><code>flags</code></td><td>Quiet mode, verbose diagnostics, or print <code>zeroextract 0.3.2</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="dialog-section">
+          <span class="mono-label">PROCESS EXIT CODES</span>
+          <div class="exit-grid">
+            <div class="exit-card"><code>0</code><span>Extraction or dry-run completed and passed verification.</span></div>
+            <div class="exit-card"><code>1</code><span>Runtime, preflight budget exceedance, or verification failure.</span></div>
+            <div class="exit-card"><code>2</code><span>Invalid CLI arguments or missing required flags.</span></div>
+            <div class="exit-card"><code>130</code><span>User interrupted (<code>Ctrl+C</code>); resume journal preserved.</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js" defer></script>
+  <script src="./app.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,862 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#060913">
+  <title>ZeroExtract V13 — Unpack 100 GB Cleanly, Zero Extra Space</title>
+  <meta name="description" content="Extract 100 GB ZIP, RAR, 7z, and split archives in place without needing double free disk space. ZeroExtract v0.4.0 — Free, offline, and MIT open source.">
+  <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" defer></script>
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <div class="scroll-progress" id="scroll-progress" aria-hidden="true"></div>
+
+  <!-- 1. VengeanceUI SpotlightNavbar (Floating Glass Pill + Cursor Spotlight + Ambience Beam) -->
+  <header class="v13-header" id="site-header">
+    <div class="v13-header-inner">
+      <a class="brand-lockup" href="#top" aria-label="ZeroExtract home">
+        <img src="../assets/favicon.svg" alt="" width="24" height="24">
+        <span class="brand-word">ZeroExtract</span>
+        <span class="version-badge">v0.4.0</span>
+      </a>
+
+      <nav class="spotlight-nav" id="spotlight-nav" aria-label="Primary navigation">
+        <ul class="spotlight-list">
+          <li><a href="#film" data-nav-idx="0" class="is-active">Demo</a></li>
+          <li><a href="#monitor" data-nav-idx="1">Simulator</a></li>
+          <li><a href="#bento" data-nav-idx="2">Engine</a></li>
+          <li><a href="#safety" data-nav-idx="3">Safety</a></li>
+          <li><a href="#download" data-nav-idx="4">Download</a></li>
+        </ul>
+        <div class="spotlight-beam" aria-hidden="true"></div>
+        <div class="ambience-beam" aria-hidden="true"></div>
+      </nav>
+
+      <div class="header-actions">
+        <button type="button" id="theme-toggle" class="icon-pill-btn" aria-label="Switch light or dark theme" title="Toggle light/dark mode">
+          <svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+          </svg>
+          <svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+        </button>
+
+        <a class="ghost-pill-btn nav-gh-btn" href="https://github.com/yadavharshit448-png/ZeroExtract" target="_blank" rel="noopener">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/>
+          </svg>
+          <span>GitHub</span>
+        </a>
+
+        <a class="solid-pill-btn nav-dl-btn" href="#download">
+          <span>Get v0.4.0</span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 5v14M19 12l-7 7-7-7"/>
+          </svg>
+        </a>
+
+        <button type="button" id="mobile-menu-toggle" class="icon-pill-btn mobile-only" aria-expanded="false" aria-controls="mobile-drawer" aria-label="Open navigation menu">
+          <svg width="17" height="17" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M3 6H17M3 10H17M3 14H17" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div id="mobile-drawer" class="mobile-drawer" hidden>
+    <nav class="mobile-drawer-nav" aria-label="Mobile menu">
+      <a href="#film">Demo Film</a>
+      <a href="#monitor">Space Monitor &amp; 3D Vault</a>
+      <a href="#bento">Engine Architecture</a>
+      <a href="#safety">Safety &amp; Formats</a>
+      <a href="#faq">FAQ</a>
+      <a href="#download" class="solid-pill-btn mobile-drawer-cta">Download v0.4.0 Free</a>
+    </nav>
+  </div>
+
+  <!-- Hidden SVG Filter Bank (GooeyTextReveal + Aurora Fluted Glass) -->
+  <svg aria-hidden="true" focusable="false" width="0" height="0" style="position:absolute;pointer-events:none">
+    <defs>
+      <filter id="v13-gooey-filter" x="-20%" y="-20%" width="140%" height="140%">
+        <feColorMatrix in="SourceGraphic" type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -9" />
+      </filter>
+    </defs>
+  </svg>
+
+  <main id="main-content">
+    <!-- 2. HERO: VengeanceUI WaveGridBackground (Three.js 3D Instanced Cube Matrix) + Aurora Fluted Glow + GooeyTextReveal + LiquidButton -->
+    <section id="top" class="hero-stage">
+      <div class="wave-grid-wrap" aria-hidden="true">
+        <canvas id="wave-grid-canvas" class="wave-grid-canvas"></canvas>
+        <div class="hero-aurora-fluted"></div>
+        <div class="hero-vignette"></div>
+      </div>
+
+      <div class="page-frame hero-content">
+        <div class="hero-kicker-pill">
+          <span class="kicker-dot" aria-hidden="true"></span>
+          <span>ZeroExtract v0.4.0 · RAR5 / 7z Block Reclaim + Batched ZIP Speedup</span>
+        </div>
+
+        <h1 class="hero-title gooey-reveal" data-gooey-reveal="immediate">
+          <span class="gooey-line">Unpack 100&nbsp;GB archives</span>
+          <span class="gooey-line">with <span class="gradient-ink">zero extra space.</span></span>
+        </h1>
+
+        <p class="hero-subtitle">
+          Normal extractors fail on tight SSDs because they hold the entire archive until the end. ZeroExtract unpacks your files, verifies checksums, and reclaims finished bytes in-place as files land.
+        </p>
+
+        <div class="hero-cta-row">
+          <!-- VengeanceUI LiquidButton (SVG Turbulence + Spring Blob + Inverted Clip Layer + Shockwave) -->
+          <a href="#download" class="liquid-btn liquid-btn-lg" data-liquid-button>
+            <svg class="liquid-svg" aria-hidden="true" focusable="false">
+              <defs>
+                <filter id="lb-filter-1" x="-35%" y="-45%" width="170%" height="190%" color-interpolation-filters="sRGB">
+                  <feTurbulence type="fractalNoise" baseFrequency="0.035 0.08" numOctaves="2" seed="8" result="noise"/>
+                  <feDisplacementMap in="SourceGraphic" in2="noise" scale="5" xChannelSelector="R" yChannelSelector="G"/>
+                </filter>
+                <clipPath id="lb-clip-1" clipPathUnits="userSpaceOnUse">
+                  <ellipse class="lb-clip-ellipse" cx="0" cy="0" rx="0" ry="0"/>
+                </clipPath>
+              </defs>
+              <ellipse class="lb-blob" filter="url(#lb-filter-1)" cx="0" cy="0" rx="0" ry="0"/>
+              <circle class="lb-ripple" filter="url(#lb-filter-1)" cx="0" cy="0" r="0" style="display:none"/>
+            </svg>
+            <span class="lb-content">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+              </svg>
+              <span>Download v0.4.0 Free</span>
+            </span>
+            <span class="lb-inverted" style="clip-path:url(#lb-clip-1);-webkit-clip-path:url(#lb-clip-1)" aria-hidden="true"></span>
+          </a>
+
+          <!-- VengeanceUI RadialGlowButton (CSS @property Conic Shine + Radial Gradient Shift) -->
+          <a href="#film" class="rg-button">
+            <span class="rg-shine" aria-hidden="true"><span></span></span>
+            <span class="rg-bg" aria-hidden="true"></span>
+            <span class="rg-label">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <polygon points="6,4 20,12 6,20"/>
+              </svg>
+              <span>Watch 14s Capture</span>
+            </span>
+          </a>
+        </div>
+
+        <div class="hero-spec-strip" aria-label="Supported environments">
+          <span>ZIP &middot; ZIP64 &middot; RAR4/5 &middot; 7z &middot; TAR</span>
+          <span class="sep-dot" aria-hidden="true"></span>
+          <span>Windows &middot; macOS &middot; Linux</span>
+          <span class="sep-dot" aria-hidden="true"></span>
+          <span>100% Offline &middot; MIT License</span>
+        </div>
+
+        <div class="hero-wave-hint" aria-hidden="true">
+          <span>Move cursor across the 3D field to ripple storage blocks</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. VengeanceUI StatsCounter Telemetry Strip -->
+    <section class="stats-strip ruled-y" aria-label="Key benchmarks">
+      <div class="page-frame stats-grid">
+        <div class="stat-cell">
+          <div class="stat-num" data-counter-target="0" data-counter-decimals="2" data-counter-suffix=" GB">0.00 GB</div>
+          <div class="stat-label">Peak extra space needed on single ZIP tail-reclaim</div>
+        </div>
+        <div class="stat-cell">
+          <div class="stat-num" data-counter-target="64" data-counter-decimals="0" data-counter-suffix=" KiB">64 KiB</div>
+          <div class="stat-label">Cluster-aligned NTFS / APFS / ext4 hole-punching</div>
+        </div>
+        <div class="stat-cell">
+          <div class="stat-num" data-counter-target="100" data-counter-decimals="0" data-counter-suffix="%">100%</div>
+          <div class="stat-label">Offline execution — zero telemetry, zero ads</div>
+        </div>
+        <div class="stat-cell">
+          <div class="stat-num">v0.4.0</div>
+          <div class="stat-label">New RAR5/7z block reclaim &amp; verified ZIP restore</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. VengeanceUI GlowBorderCard: Auto-Playing Cinema Demo Stage -->
+    <section id="film" class="section-pad">
+      <div class="page-frame">
+        <div class="section-head">
+          <span class="eyebrow">Live Desktop Capture</span>
+          <h2 class="section-title gooey-reveal" data-gooey-reveal="scroll">
+            <span class="gooey-line">Watch free space hold steady.</span>
+          </h2>
+          <p class="section-lead">Real capture of ZeroExtract unpacking <code>Starfall_HD_Textures_v2.zip</code> (120.00 MB) in-place while drive headroom stays locked at 9.12&nbsp;GB.</p>
+        </div>
+
+        <div class="glow-border-card film-glow-shell">
+          <div class="glow-inner-surface">
+            <div class="film-frame">
+              <video id="v13-demo-video" width="1920" height="1080" autoplay muted loop playsinline preload="metadata" controls poster="../assets/zeroextract-demo-poster.jpg">
+                <source src="../assets/zeroextract-demo.mp4" type="video/mp4">
+              </video>
+
+              <button type="button" class="sound-fab" id="v13-sound-fab" aria-label="Unmute demo sound effects">
+                <svg id="v13-sound-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+                  <line x1="23" y1="9" x2="17" y2="15"/>
+                  <line x1="17" y1="9" x2="23" y2="15"/>
+                </svg>
+                <span id="v13-sound-label">Muted &middot; Tap for SFX</span>
+              </button>
+            </div>
+
+            <div class="film-toolbar">
+              <div class="film-caption">
+                <img src="../assets/favicon.svg" alt="" width="18" height="18">
+                <span>PySide6 Desktop App &middot; 13.8s Synchronized SFX Capture</span>
+              </div>
+              <div class="film-btn-row">
+                <button type="button" class="tool-pill" id="v13-play-btn">Pause</button>
+                <button type="button" class="tool-pill" id="v13-mute-btn">Unmute SFX</button>
+                <button type="button" class="tool-pill tool-pill-bright" id="v13-theater-btn">Expand Theater</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. Interactive Live Space Monitor + 3D Orbitable SSD Vault + Drag-to-Compare -->
+    <section id="monitor" class="section-pad ruled-top">
+      <div class="page-frame">
+        <div class="section-head">
+          <span class="eyebrow">Interactive Storage Lab</span>
+          <h2 class="section-title gooey-reveal" data-gooey-reveal="scroll">
+            <span class="gooey-line">Simulate tight SSD extraction live.</span>
+          </h2>
+          <p class="section-lead">Test any archive size against remaining free space, inspect the 3D drive footprint, or drag the split handle to compare modes.</p>
+        </div>
+
+        <div class="lab-grid">
+          <!-- Left: Live Space Monitor + Sliders + Horizon Chart -->
+          <div class="glass-panel sim-panel">
+            <div class="panel-top-row">
+              <div class="segmented-switch" role="group" aria-label="Extraction mode">
+                <button type="button" class="seg-btn is-active" id="v13-sim-zero" aria-pressed="true">ZeroExtract</button>
+                <button type="button" class="seg-btn" id="v13-sim-std" aria-pressed="false">Standard Unzipper</button>
+              </div>
+              <span class="status-badge is-safe" id="v13-sim-badge" aria-live="polite">Safe &middot; 12.0 GB flat</span>
+            </div>
+
+            <div class="preset-row" role="group" aria-label="Quick SSD presets">
+              <button type="button" class="chip-btn is-active" data-arch="100" data-free="12" data-name="Game_Backup_100GB.zip">100 GB &middot; 12 GB free</button>
+              <button type="button" class="chip-btn" data-arch="50" data-free="6" data-name="Cyber_Repack_50GB.rar">50 GB &middot; 6 GB free</button>
+              <button type="button" class="chip-btn" data-arch="40" data-free="5" data-name="Dataset_40GB.7z">40 GB &middot; 5 GB free</button>
+            </div>
+
+            <div class="slider-pair">
+              <label class="slider-field">
+                <span class="slider-meta">
+                  <span>Archive size</span>
+                  <strong id="v13-arch-out">100 GB</strong>
+                </span>
+                <input type="range" id="v13-arch-slider" min="10" max="200" step="5" value="100" aria-label="Archive size in gigabytes">
+              </label>
+              <label class="slider-field">
+                <span class="slider-meta">
+                  <span>Free space on drive</span>
+                  <strong id="v13-free-out">12 GB</strong>
+                </span>
+                <input type="range" id="v13-free-slider" min="2" max="50" step="1" value="12" aria-label="Free space in gigabytes">
+              </label>
+            </div>
+
+            <div class="drive-bar-wrap">
+              <div class="drive-bar-head">
+                <strong id="v13-sim-fname">Game_Backup_100GB.zip</strong>
+                <span id="v13-sim-pct">Unpacking 0%</span>
+              </div>
+              <div class="drive-bar" role="img" aria-label="Disk space allocation bar">
+                <div class="db-seg db-ext" id="v13-seg-ext" style="width:0%"><span>Unpacked</span></div>
+                <div class="db-seg db-arch" id="v13-seg-arch" style="width:89%"><span>Archive</span></div>
+                <div class="db-seg db-free" id="v13-seg-free"><span>Free</span></div>
+                <div class="db-err" id="v13-bar-err" hidden>Drive Full — Standard extractor needs 88 GB more!</div>
+              </div>
+              <div class="drive-legend">
+                <span>Unpacked: <strong id="v13-val-ext">0.0 GB</strong></span>
+                <span>Archive Left: <strong id="v13-val-arch">100.0 GB</strong></span>
+                <span>Free: <strong id="v13-val-free">12.0 GB</strong></span>
+              </div>
+            </div>
+
+            <div class="horizon-chart-box">
+              <div class="horizon-head">
+                <span>Free Space Horizon</span>
+                <span id="v13-chart-readout">Locked flat at 12.0 GB</span>
+              </div>
+              <svg class="horizon-svg" viewBox="0 0 560 72" preserveAspectRatio="none" aria-hidden="true">
+                <line x1="0" y1="24" x2="560" y2="24" stroke="rgba(148,163,184,0.22)" stroke-width="1.2" stroke-dasharray="5 5"/>
+                <path id="v13-flat-area" d="M0,24 L0,24 L0,68 L0,68 Z" fill="rgba(16,185,129,0.22)"/>
+                <path id="v13-flat-line" d="M0,24 L0,24" fill="none" stroke="#10B981" stroke-width="3" stroke-linecap="round"/>
+                <circle id="v13-flat-dot" cx="0" cy="24" r="5" fill="#10B981" stroke="#FFFFFF" stroke-width="2"/>
+              </svg>
+            </div>
+
+            <div class="sim-footer-btns">
+              <button type="button" class="tool-pill" id="v13-sim-pause">Pause</button>
+              <button type="button" class="tool-pill" id="v13-sim-replay">Replay</button>
+            </div>
+          </div>
+
+          <!-- Right: Interactive 3D Orbitable SSD Vault -->
+          <div class="glass-panel vault-panel">
+            <div class="panel-top-row">
+              <div class="segmented-switch" role="group" aria-label="3D vault mode">
+                <button type="button" class="seg-btn is-active" id="v13-3d-zero" aria-pressed="true">ZeroExtract 3D</button>
+                <button type="button" class="seg-btn" id="v13-3d-std" aria-pressed="false">Standard 3D</button>
+              </div>
+              <button type="button" class="tool-pill" id="v13-3d-pause">Pause 3D</button>
+            </div>
+
+            <div class="three-vault-stage" id="v13-three-box">
+              <canvas id="v13-three-canvas" aria-label="Interactive 3D storage chamber"></canvas>
+              <span class="vault-drag-hint">Drag to orbit 3D chamber</span>
+            </div>
+
+            <p class="vault-note" id="v13-3d-note">Blue archive clusters transform inside the exact same drive boundary into emerald unpacked files — zero overflow.</p>
+          </div>
+        </div>
+
+        <!-- Interactive Drag-to-Compare Split Wiper -->
+        <div class="wipe-compare-shell" id="v13-wipe-stage">
+          <div class="wipe-layer wipe-std">
+            <span class="wipe-badge wipe-badge-red">Standard Extractor &middot; Fails</span>
+            <h3>Needs 200 GB Free Space</h3>
+            <p>Holds the 100 GB archive while writing 100 GB of unpacked files side-by-side until your SSD hits 0 bytes left.</p>
+            <div class="wipe-meter"><div class="wipe-bar wipe-bar-red" style="width:100%">100% Drive Full &middot; Blocked (-88 GB short)</div></div>
+          </div>
+          <div class="wipe-layer wipe-zero" id="v13-wipe-zero">
+            <span class="wipe-badge wipe-badge-green">ZeroExtract &middot; Fits Cleanly</span>
+            <h3>12 GB Stays Free Forever</h3>
+            <p>Unpacks tail-to-head and punches holes / truncates finished archive extents live so footprint never doubles.</p>
+            <div class="wipe-meter">
+              <div class="wipe-bar wipe-bar-green" style="width:88%">100 GB Unpacked</div>
+              <div class="wipe-bar-free">12 GB Free</div>
+            </div>
+          </div>
+          <div class="wipe-handle" id="v13-wipe-handle" aria-hidden="true">
+            <span class="wipe-knob">&harr;</span>
+          </div>
+          <input type="range" id="v13-wipe-range" class="wipe-range" min="5" max="95" value="50" aria-label="Drag to compare Standard Extractor versus ZeroExtract">
+          <span class="wipe-readout" id="v13-wipe-readout">50% Split</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. VengeanceUI ResearchBentoGrid (Interactive 3-Panel Developer & Architecture Bento) -->
+    <section id="bento" class="section-pad ruled-top">
+      <div class="page-frame">
+        <div class="section-head">
+          <span class="eyebrow">Engine Architecture</span>
+          <h2 class="section-title gooey-reveal" data-gooey-reveal="scroll">
+            <span class="gooey-line">One engine. Every tight-drive scenario.</span>
+          </h2>
+          <p class="section-lead">Click any format chip below to see how ZeroExtract v0.4.0 handles reclamation, budgeting, and crash recovery.</p>
+        </div>
+
+        <div class="research-bento">
+          <!-- Top 12-Col Panel: Interactive Format Selector with Micro-Tile Grid + Floating Cursor -->
+          <article class="bento-panel bento-wide">
+            <div class="bento-tile-backdrop" id="bento-tile-bg" aria-hidden="true"></div>
+            <div class="bento-wide-stage">
+              <div class="bento-brand-row" id="bento-format-row" role="tablist" aria-label="Archive format engines">
+                <button type="button" class="bento-chip is-selected" data-bento-idx="0" role="tab" aria-selected="true">
+                  <span class="bento-chip-code">.ZIP</span>
+                  <small>ZIP / ZIP64</small>
+                </button>
+                <button type="button" class="bento-chip" data-bento-idx="1" role="tab" aria-selected="false">
+                  <span class="bento-chip-code">.RAR4</span>
+                  <small>Store Split</small>
+                </button>
+                <button type="button" class="bento-chip" data-bento-idx="2" role="tab" aria-selected="false">
+                  <span class="bento-chip-code">.RAR5</span>
+                  <small>Block Scan</small>
+                </button>
+                <button type="button" class="bento-chip" data-bento-idx="3" role="tab" aria-selected="false">
+                  <span class="bento-chip-code">.7z</span>
+                  <small>Stream Reclaim</small>
+                </button>
+                <button type="button" class="bento-chip" data-bento-idx="4" role="tab" aria-selected="false">
+                  <span class="bento-chip-code">.TAR</span>
+                  <small>GZ / BZ2 / XZ</small>
+                </button>
+              </div>
+
+              <!-- Animated VengeanceUI ArrowCursor -->
+              <div class="bento-cursor" id="bento-cursor" aria-hidden="true">
+                <svg width="22" height="26" viewBox="0 0 26 30" fill="none">
+                  <path d="M2.2 2.5 22 15.1l-9.4 2.1-4.1 9.1L2.2 2.5Z" fill="#E2FF00" stroke="#060913" stroke-width="2.2" stroke-linejoin="round"/>
+                </svg>
+                <span class="bento-cursor-tag">You</span>
+              </div>
+            </div>
+
+            <div class="bento-copy-foot">
+              <div>
+                <h3 id="bento-format-title">Tail-to-Head ZIP &amp; ZIP64 Truncation</h3>
+                <p id="bento-format-desc">Extracts members from archive tail backwards, flushes each file, then calls <code>SetEndOfFile</code> / <code>ftruncate</code> so the archive physically shrinks in lockstep.</p>
+              </div>
+              <span class="bento-mode-pill" id="bento-format-badge">Built-in &middot; 0.00 GB Extra</span>
+            </div>
+          </article>
+
+          <!-- Bottom-Left 7-Col Panel: Animated Space Budget Comparison Card -->
+          <article class="bento-panel bento-invoice">
+            <div class="bento-dots-bg" aria-hidden="true"></div>
+            <div class="invoice-card-wrap">
+              <div class="invoice-card" id="bento-invoice-card">
+                <div class="inv-head">
+                  <span id="inv-label">Space Budget &middot; 100 GB Pack</span>
+                  <span class="inv-dot" aria-hidden="true"></span>
+                </div>
+                <div class="inv-prices">
+                  <span class="inv-main" id="inv-main">12 GB Free</span>
+                  <span class="inv-old" id="inv-old">200 GB</span>
+                </div>
+                <div class="inv-bars" aria-hidden="true">
+                  <div class="inv-bar-row"><span style="width:74%"></span><em></em></div>
+                  <div class="inv-bar-row"><span style="width:52%"></span><em></em></div>
+                  <div class="inv-bar-row"><span style="width:66%"></span><em></em></div>
+                  <div class="inv-bar-row"><span style="width:42%"></span><em></em></div>
+                </div>
+              </div>
+            </div>
+            <div class="bento-copy-foot">
+              <div>
+                <h3>Preflight Shield upfront.</h3>
+                <p>Simulates per-filesystem headroom and verifies headers &amp; passwords before modifying a single archive byte.</p>
+              </div>
+            </div>
+          </article>
+
+          <!-- Bottom-Right 5-Col Panel: Pulsing Squircle Rings + Pause/Resume Control -->
+          <article class="bento-panel bento-pause">
+            <div class="pause-rings" aria-hidden="true">
+              <span></span><span></span><span></span><span></span><span></span><span></span>
+            </div>
+            <div class="pause-center">
+              <button type="button" class="pause-acid-btn" id="bento-pause-btn" aria-pressed="false">
+                <span id="bento-pause-label">Pause</span>
+              </button>
+              <div class="pause-cursor" aria-hidden="true">
+                <svg width="20" height="24" viewBox="0 0 26 30" fill="none">
+                  <path d="M2.2 2.5 22 15.1l-9.4 2.1-4.1 9.1L2.2 2.5Z" fill="#E2FF00" stroke="#060913" stroke-width="2.2" stroke-linejoin="round"/>
+                </svg>
+                <span>Resume Ready</span>
+              </div>
+            </div>
+            <div class="bento-copy-foot">
+              <div>
+                <h3>Pause anytime. Pick up cleanly.</h3>
+                <p id="bento-pause-desc">HMAC-authenticated sidecar journals track every finished extent so power cuts never corrupt your drive.</p>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7. VengeanceUI TapReveal (Interactive Pixel-Dissolve Safety Cards) + HighlightGrid -->
+    <section id="safety" class="section-pad ruled-top">
+      <div class="page-frame">
+        <div class="section-head">
+          <span class="eyebrow">Safety Under The Hood</span>
+          <h2 class="section-title gooey-reveal" data-gooey-reveal="scroll">
+            <span class="gooey-line">Tap any module to dissolve &amp; inspect.</span>
+          </h2>
+          <p class="section-lead">Interactive pixel-dissolve fields — click any card to reveal the exact kernel safeguards inside ZeroExtract v0.4.0.</p>
+        </div>
+
+        <div class="tap-reveal-grid">
+          <div class="tap-reveal-card" data-tap-reveal data-label="Tap to inspect Tail Truncation">
+            <button type="button" class="tap-hide-btn" aria-label="Seal card again">Hide</button>
+            <div class="tap-inner">
+              <span class="tap-tag">ZIP / ZIP64</span>
+              <h3>Reverse Tail-First Extraction</h3>
+              <p>Members are unpacked from the back of the archive forward. After each file is flushed and CRC32-verified, <code>SetEndOfFile</code> / <code>ftruncate</code> shrinks the archive cleanly.</p>
+            </div>
+            <canvas class="tap-canvas" aria-hidden="true"></canvas>
+            <div class="tap-chip-overlay" aria-hidden="true">
+              <span class="tap-chip">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                <span>Tap to reveal Tail Truncation</span>
+              </span>
+            </div>
+          </div>
+
+          <div class="tap-reveal-card" data-tap-reveal data-label="Tap to inspect Sparse Hole-Punching">
+            <button type="button" class="tap-hide-btn" aria-label="Seal card again">Hide</button>
+            <div class="tap-inner">
+              <span class="tap-tag">NTFS &middot; APFS &middot; EXT4</span>
+              <h3>64 KiB Sparse Hole-Punching</h3>
+              <p>Before intermediate volumes finish, ZeroExtract punches zeroed sparse blocks via <code>FSCTL_SET_ZERO_DATA</code> on Windows and <code>FALLOC_FL_PUNCH_HOLE</code> on Linux.</p>
+            </div>
+            <canvas class="tap-canvas" aria-hidden="true"></canvas>
+            <div class="tap-chip-overlay" aria-hidden="true">
+              <span class="tap-chip">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                <span>Tap to reveal Hole-Punching</span>
+              </span>
+            </div>
+          </div>
+
+          <div class="tap-reveal-card" data-tap-reveal data-label="Tap to inspect v0.4.0 RAR5 & 7z Reclaim">
+            <button type="button" class="tap-hide-btn" aria-label="Seal card again">Hide</button>
+            <div class="tap-inner">
+              <span class="tap-tag">NEW IN v0.4.0</span>
+              <h3>Verified RAR5 &amp; 7z Block Reclaim</h3>
+              <p>Conservative extent scanners map independent blocks and reclaim finished ranges with SHA-256 readback checks and resume-budget validation from allocated extents.</p>
+            </div>
+            <canvas class="tap-canvas" aria-hidden="true"></canvas>
+            <div class="tap-chip-overlay" aria-hidden="true">
+              <span class="tap-chip">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                <span>Tap to reveal RAR5 &amp; 7z Reclaim</span>
+              </span>
+            </div>
+          </div>
+
+          <div class="tap-reveal-card" data-tap-reveal data-label="Tap to inspect Crash-Safe Recovery">
+            <button type="button" class="tap-hide-btn" aria-label="Seal card again">Hide</button>
+            <div class="tap-inner">
+              <span class="tap-tag">INTEGRITY</span>
+              <h3>HMAC Journals &amp; --recover</h3>
+              <p>Dual-slot cursors and HMAC-signed manifests survive sudden shutdowns. Damaged EOCD-less ZIPs can be salvaged safely with <code>--recover</code> after memory verification.</p>
+            </div>
+            <canvas class="tap-canvas" aria-hidden="true"></canvas>
+            <div class="tap-chip-overlay" aria-hidden="true">
+              <span class="tap-chip">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                <span>Tap to reveal Crash Recovery</span>
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <!-- VengeanceUI HighlightGrid: Gliding 2D Color Highlight Matrix -->
+        <div class="highlight-grid-wrap">
+          <div class="hg-caption">Hover cells to glide the kernel highlight matrix</div>
+          <div class="highlight-grid" id="v13-highlight-grid">
+            <div class="hg-highlight" id="v13-hg-pill" aria-hidden="true"></div>
+            <div class="hg-row">
+              <button type="button" class="hg-cell is-active" data-hg-color="#2563EB"><span>( zip / zip64 )</span></button>
+              <button type="button" class="hg-cell" data-hg-color="#059669"><span>( rar4 store )</span></button>
+              <button type="button" class="hg-cell" data-hg-color="#7C3AED"><span>( rar5 / 7z beta )</span></button>
+            </div>
+            <div class="hg-row">
+              <button type="button" class="hg-cell" data-hg-color="#0284C7"><span>( tar.gz / xz )</span></button>
+              <button type="button" class="hg-cell" data-hg-color="#EA580C"><span>( ntfs sparse )</span></button>
+              <button type="button" class="hg-cell" data-hg-color="#0D9488"><span>( apfs / ext4 )</span></button>
+              <button type="button" class="hg-cell" data-hg-color="#DB2777"><span>( hmac journal )</span></button>
+              <button type="button" class="hg-cell" data-hg-color="#4F46E5"><span>( --dry-run cli )</span></button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- VengeanceUI TwistingRibbon Canvas Divider -->
+    <div class="ribbon-divider" aria-hidden="true">
+      <canvas id="v13-twisting-ribbon"></canvas>
+    </div>
+
+    <!-- 8. Download & Offline Verification + Plushy Mascot + VengeanceUI FaqAccordion -->
+    <section id="download" class="section-pad">
+      <div class="page-frame">
+        <div class="dl-stage-wrap">
+          <!-- Plushy Mascot perched cleanly on the download card -->
+          <div class="plushy-stage" id="v13-plushy-stage" aria-hidden="true">
+            <div class="plushy-bubble" id="v13-plushy-bubble">v0.4.0 · Zero double space!</div>
+            <button type="button" id="v13-plushy-btn" class="plushy-rig" tabindex="-1" title="Pet ZeroExtract Plushy">
+              <svg viewBox="0 0 180 120" width="156" height="104" fill="none">
+                <defs>
+                  <linearGradient id="v13Fur" x1="90" y1="16" x2="90" y2="112" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#FFFDF9"/>
+                    <stop offset="65%" stop-color="#F7EFE4"/>
+                    <stop offset="100%" stop-color="#EADBC8"/>
+                  </linearGradient>
+                  <linearGradient id="v13Ear" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="#D99B66"/>
+                    <stop offset="100%" stop-color="#B87642"/>
+                  </linearGradient>
+                </defs>
+                <g class="plushy-head">
+                  <ellipse cx="47" cy="36" rx="17" ry="19" transform="rotate(-18 47 36)" fill="url(#v13Ear)" stroke="#0F172A" stroke-width="2.5"/>
+                  <ellipse cx="48" cy="38" rx="9" ry="10.5" transform="rotate(-18 48 38)" fill="#FAD2D2"/>
+                  <ellipse cx="133" cy="36" rx="17" ry="19" transform="rotate(18 133 36)" fill="url(#v13Ear)" stroke="#0F172A" stroke-width="2.5"/>
+                  <ellipse cx="132" cy="38" rx="9" ry="10.5" transform="rotate(18 132 38)" fill="#FAD2D2"/>
+                  <path d="M24,124 L26,114 C25,58 46,24 90,24 C134,24 155,58 154,114 L156,124 Z" fill="url(#v13Fur)" stroke="#0F172A" stroke-width="2.8" stroke-linejoin="round"/>
+                  <path d="M84,24 C86,15 92,16 90,24 C95,18 99,21 95,25" fill="none" stroke="#0F172A" stroke-width="2.3" stroke-linecap="round"/>
+                  <path d="M32,98 Q90,113 148,98 L151,116 Q90,126 29,116 Z" fill="#2563EB" stroke="#0F172A" stroke-width="2.3" stroke-linejoin="round"/>
+                  <circle cx="90" cy="108" r="5" fill="#E2FF00" stroke="#0F172A" stroke-width="1.8"/>
+                  <ellipse cx="52" cy="76" rx="9" ry="5" fill="#FDA4AF" opacity="0.72"/>
+                  <ellipse cx="128" cy="76" rx="9" ry="5" fill="#FDA4AF" opacity="0.72"/>
+                  <circle cx="67" cy="64" r="9.5" fill="#FFFFFF" stroke="#0F172A" stroke-width="2.2"/>
+                  <g id="v13-pupil-l">
+                    <circle cx="67" cy="64" r="5.6" fill="#0F172A"/>
+                    <circle cx="69" cy="61.6" r="2.1" fill="#FFFFFF"/>
+                  </g>
+                  <circle cx="113" cy="64" r="9.5" fill="#FFFFFF" stroke="#0F172A" stroke-width="2.2"/>
+                  <g id="v13-pupil-r">
+                    <circle cx="113" cy="64" r="5.6" fill="#0F172A"/>
+                    <circle cx="115" cy="61.6" r="2.1" fill="#FFFFFF"/>
+                  </g>
+                  <ellipse cx="90" cy="74" rx="4.6" ry="3.3" fill="#0F172A"/>
+                  <path d="M84,81 Q87,85 90,81 Q93,85 96,81" fill="none" stroke="#0F172A" stroke-width="2.2" stroke-linecap="round"/>
+                </g>
+                <ellipse cx="52" cy="112" rx="14" ry="8.5" fill="#FFFDF9" stroke="#0F172A" stroke-width="2.4"/>
+                <ellipse cx="128" cy="112" rx="14" ry="8.5" fill="#FFFDF9" stroke="#0F172A" stroke-width="2.4"/>
+              </svg>
+            </button>
+          </div>
+
+          <div class="glow-border-card dl-card">
+            <div class="glow-inner-surface dl-card-inner">
+              <div class="dl-header">
+                <span class="eyebrow">Release v0.4.0 &middot; MIT Open Source</span>
+                <h2 class="section-title">Download &amp; Verify Offline</h2>
+                <p class="section-lead">Standalone desktop executables and pure Python CLI. Zero ads, zero accounts, zero network calls.</p>
+              </div>
+
+              <div class="os-tabs" role="tablist" aria-label="Operating system downloads">
+                <button type="button" class="seg-btn is-active" data-v13-os="win" role="tab" aria-selected="true">Windows (.exe)</button>
+                <button type="button" class="seg-btn" data-v13-os="mac" role="tab" aria-selected="false">macOS (.dmg Preview)</button>
+                <button type="button" class="seg-btn" data-v13-os="lin" role="tab" aria-selected="false">Linux / Python CLI</button>
+              </div>
+
+              <div class="os-pane" data-v13-pane="win">
+                <div class="dl-action-row">
+                  <a class="solid-pill-btn dl-primary-btn" href="https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.4.0/zeroextract.exe" target="_blank" rel="noopener">
+                    Download zeroextract.exe (30.8 MB)
+                  </a>
+                  <a class="ghost-pill-btn" href="https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.4.0/zeroextract-explorer.exe" target="_blank" rel="noopener">
+                    Explorer Context Helper
+                  </a>
+                </div>
+                <div class="sha-copy-bar">
+                  <span class="sha-label">SHA-256</span>
+                  <code id="v13-sha-code">6f384d5ce128d7fda24224c496598b4a7f8832f551d0e6def9a81c9fa1ee224b</code>
+                  <button type="button" class="tool-pill" id="v13-copy-sha">Copy SHA-256</button>
+                </div>
+                <p class="dl-note">Open-source binary without an EV code-signing cert. If SmartScreen prompts, check the SHA-256 above and click <strong>More info &rarr; Run anyway</strong>.</p>
+              </div>
+
+              <div class="os-pane" data-v13-pane="mac" hidden>
+                <div class="dl-action-row">
+                  <a class="solid-pill-btn dl-primary-btn" href="https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.4.0/ZeroExtract-macOS-arm64.dmg" target="_blank" rel="noopener">
+                    Apple Silicon (.dmg)
+                  </a>
+                  <a class="ghost-pill-btn" href="https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.4.0/ZeroExtract-macOS-x86_64.dmg" target="_blank" rel="noopener">
+                    Intel Mac (.dmg)
+                  </a>
+                </div>
+                <p class="dl-note">Early preview tested on macOS 15 with APFS space reclamation for uncompressed RAR parts. Unnotarized build: right-click &rarr; Open in Finder on first launch.</p>
+              </div>
+
+              <div class="os-pane" data-v13-pane="lin" hidden>
+                <div class="sha-copy-bar">
+                  <code id="v13-cli-code">pipx install git+https://github.com/yadavharshit448-png/ZeroExtract.git</code>
+                  <button type="button" class="tool-pill" id="v13-copy-cli">Copy Command</button>
+                </div>
+                <p class="dl-note">Requires Python 3.9+ and Git. Headless CLI mode has zero third-party runtime dependencies and supports <code>fallocate</code> hole-punching on ext4/XFS/Btrfs.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- VengeanceUI FaqAccordion -->
+        <div id="faq" class="faq-section">
+          <h2 class="faq-heading">Frequently Asked Questions</h2>
+          <ul class="v13-faq-list" id="v13-faq-list">
+            <li class="v13-faq-item">
+              <button type="button" class="v13-faq-trigger" aria-expanded="false">
+                <span class="faq-pm" aria-hidden="true">+</span>
+                <span class="faq-q">Does ZeroExtract delete my original archive?</span>
+                <span class="faq-chev" aria-hidden="true"></span>
+              </button>
+              <div class="v13-faq-panel">
+                <div class="v13-faq-collapse">
+                  <div class="v13-faq-body">
+                    For single <code>.zip</code>, uncompressed split <code>.part1.rar</code> (Store), and safe multipart ZIP sets, yes — shrinking or removing finished parts live is how ZeroExtract avoids needing 2x disk space. In v0.4.0 you can also enable <em>Keep original archive</em> in the GUI when space allows, and compressed RAR/7z keep the original by default.
+                  </div>
+                </div>
+              </div>
+            </li>
+            <li class="v13-faq-item">
+              <button type="button" class="v13-faq-trigger" aria-expanded="false">
+                <span class="faq-pm" aria-hidden="true">+</span>
+                <span class="faq-q">What if my download is corrupted or I enter the wrong password?</span>
+                <span class="faq-chev" aria-hidden="true"></span>
+              </button>
+              <div class="v13-faq-panel">
+                <div class="v13-faq-collapse">
+                  <div class="v13-faq-body">
+                    Preflight checks headers, CRC32/SHA-256 digests, path traversal guards, and passwords before writing extracted output or freeing any archive bytes. If anything fails, it stops cleanly and leaves your archive intact.
+                  </div>
+                </div>
+              </div>
+            </li>
+            <li class="v13-faq-item">
+              <button type="button" class="v13-faq-trigger" aria-expanded="false">
+                <span class="faq-pm" aria-hidden="true">+</span>
+                <span class="faq-q">What happens if my PC shuts down mid-extraction?</span>
+                <span class="faq-chev" aria-hidden="true"></span>
+              </button>
+              <div class="v13-faq-panel">
+                <div class="v13-faq-collapse">
+                  <div class="v13-faq-body">
+                    ZeroExtract writes HMAC-authenticated checkpoint journals right next to your archive. Reopen the archive or run the same command again to resume cleanly from the last verified extent.
+                  </div>
+                </div>
+              </div>
+            </li>
+            <li class="v13-faq-item">
+              <button type="button" class="v13-faq-trigger" aria-expanded="false">
+                <span class="faq-pm" aria-hidden="true">+</span>
+                <span class="faq-q">What is new in v0.4.0 compared to earlier releases?</span>
+                <span class="faq-chev" aria-hidden="true"></span>
+              </button>
+              <div class="v13-faq-panel">
+                <div class="v13-faq-collapse">
+                  <div class="v13-faq-body">
+                    v0.4.0 introduces guarded RAR5/7z block reclamation, verified ZIP resume restoration, bounded batch throughput speedups for small-file ZIPs, source-preserving TAR family support, and a lighter standalone Windows CLI.
+                  </div>
+                </div>
+              </div>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 9. VengeanceUI AnimatedFooter: Procedural Cursor-Lit ASCII Art + Character-Unmask Giant Wordmark -->
+  <footer class="v13-animated-footer" id="v13-footer">
+    <div class="ascii-backdrop" aria-hidden="true">
+      <div class="ascii-wing ascii-left" id="ascii-left-wrap"><canvas id="ascii-left-canvas"></canvas></div>
+      <div class="ascii-wing ascii-right" id="ascii-right-wrap"><canvas id="ascii-right-canvas"></canvas></div>
+    </div>
+
+    <div class="page-frame footer-content">
+      <div class="footer-top">
+        <div class="footer-brand-col">
+          <div class="footer-brand-row">
+            <img src="../assets/favicon.svg" alt="" width="24" height="24">
+            <strong>ZeroExtract v0.4.0</strong>
+          </div>
+          <p>In-place archive extraction engineered for tight SSDs. Free, offline, and MIT open source.</p>
+        </div>
+        <div class="footer-links-grid">
+          <div>
+            <h4>Product</h4>
+            <a href="#top">Overview</a>
+            <a href="#film">Demo Film</a>
+            <a href="#monitor">Space Monitor</a>
+            <a href="#bento">Engine Bento</a>
+            <a href="#download">Download</a>
+          </div>
+          <div>
+            <h4>Open Source</h4>
+            <a href="https://github.com/yadavharshit448-png/ZeroExtract" target="_blank" rel="noopener">GitHub Repo</a>
+            <a href="https://github.com/yadavharshit448-png/ZeroExtract/releases" target="_blank" rel="noopener">Releases</a>
+            <a href="https://github.com/yadavharshit448-png/ZeroExtract/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+            <a href="https://github.com/yadavharshit448-png/ZeroExtract/blob/main/SECURITY.md" target="_blank" rel="noopener">Security</a>
+            <a href="https://github.com/yadavharshit448-png/ZeroExtract/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a>
+          </div>
+        </div>
+      </div>
+
+      <h2 class="footer-wordmark" id="v13-footer-wordmark" aria-label="ZeroExtract"></h2>
+
+      <div class="footer-legal">
+        <span>ZeroExtract v0.4.0 &middot; MIT License &middot; Copyright 2026 Harshit Yadav</span>
+        <span>100% Offline &middot; Free &amp; Open Source</span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- 10. VengeanceUI AwwwardsNav (Floating Bottom Glass Dock + Expandable Mega-Menu) -->
+  <nav class="awwwards-nav" id="v13-awwwards-nav" aria-label="Quick dock navigation">
+    <div class="aw-mega" id="aw-mega" hidden>
+      <div class="aw-mega-grid">
+        <div class="aw-col">
+          <div class="aw-col-head"><span></span>Explore</div>
+          <a href="#top">3D Wave Hero</a>
+          <a href="#film">14s Demo Film</a>
+          <a href="#monitor">SSD Simulator</a>
+        </div>
+        <div class="aw-col">
+          <div class="aw-col-head"><span></span>Engine</div>
+          <a href="#bento">Format Bento</a>
+          <a href="#safety">Pixel Safety Cards</a>
+          <a href="#v13-highlight-grid">Kernel Matrix</a>
+        </div>
+        <div class="aw-col">
+          <div class="aw-col-head"><span></span>Download</div>
+          <a href="#download">Windows .exe</a>
+          <a href="#download">macOS Preview</a>
+          <a href="#download">Linux CLI</a>
+        </div>
+        <div class="aw-col">
+          <div class="aw-col-head"><span></span>Project</div>
+          <a href="https://github.com/yadavharshit448-png/ZeroExtract" target="_blank" rel="noopener">GitHub &nearr;</a>
+          <a href="https://github.com/yadavharshit448-png/ZeroExtract/releases" target="_blank" rel="noopener">Releases &nearr;</a>
+          <a href="#faq">FAQ</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="aw-bar">
+      <button type="button" class="aw-more-btn" id="aw-more-btn" aria-expanded="false" aria-controls="aw-mega">
+        <svg class="aw-ico-list" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/>
+        </svg>
+        <svg class="aw-ico-close" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" hidden>
+          <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+        </svg>
+        <span>Menu</span>
+      </button>
+      <div class="aw-links" id="aw-links">
+        <a href="#film">Demo</a>
+        <a href="#monitor">Simulator</a>
+        <a href="#bento">Engine</a>
+        <a href="#download">Download</a>
+      </div>
+    </div>
+  </nav>
+
+  <!-- Fullscreen Cinema Modal -->
+  <dialog id="v13-cinema-dialog" class="cinema-modal" closedby="any" aria-labelledby="v13-cinema-title">
+    <div class="cinema-head">
+      <h3 id="v13-cinema-title">ZeroExtract App Demo (13.8s &middot; Motion SFX)</h3>
+      <div class="cinema-head-btns">
+        <button type="button" class="tool-pill" id="v13-modal-sound">Unmute SFX</button>
+        <button type="button" class="tool-pill tool-pill-bright" id="v13-modal-close">Close</button>
+      </div>
+    </div>
+    <div class="cinema-body">
+      <video id="v13-modal-video" width="1920" height="1080" controls playsinline muted loop preload="metadata" poster="../assets/zeroextract-demo-poster.jpg">
+        <source src="../assets/zeroextract-demo.mp4" type="video/mp4">
+      </video>
+    </div>
+  </dialog>
+</body>
+</html>

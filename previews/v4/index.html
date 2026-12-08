@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="tactile-atelier">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0F1F1C">
+  <title>ZeroExtract — Tactile Atelier | Unpack 100 GB Without 200 GB Free</title>
+  <meta name="description" content="Friendly, free, open-source archive extractor for huge ZIP, RAR, 7z, and split downloads without needing double the free disk space.">
+  <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=Fira+Code:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" defer></script>
+  <script src="./app.js" defer></script>
+  <link rel="stylesheet" href="../assets/shared-v11.css">
+  <script src="../assets/shared-v11.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <!-- Centered Capsule Nav with Sliding Pill -->
+  <header class="atelier-header" id="site-header">
+    <div class="atelier-nav-shell">
+      <a class="at-brand" href="#top">
+        <img src="./assets/favicon.svg" alt="" width="24" height="24">
+        <span>ZeroExtract</span>
+        <span class="at-ver" data-release-version>v0.3.2</span>
+      </a>
+
+      <nav class="at-nav" id="at-nav" aria-label="Primary navigation">
+        <span class="nav-pill-slider" id="nav-pill-slider" aria-hidden="true"></span>
+        <a href="#wizard">Format Wizard</a>
+        <a href="#walkthrough">How It Works</a>
+        <a href="#cli-corner">Developers</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+
+      <div class="at-actions">
+        <a class="btn-at btn-at-ghost" href="https://github.com/yadavharshit448-png/ZeroExtract" target="_blank" rel="noopener">GitHub</a>
+        <a class="btn-at btn-at-warm" href="#download">Get Free App</a>
+        <button id="at-menu-btn" class="at-menu-btn" type="button" aria-expanded="false" aria-controls="at-drawer" aria-label="Open menu">
+          <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M3 6H17M3 10H17M3 14H17" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div id="at-drawer" class="at-drawer" hidden>
+    <nav class="at-drawer-nav" aria-label="Mobile menu">
+      <a href="#wizard">Format Diagnostic Wizard</a>
+      <a href="#walkthrough">3-Step Walkthrough</a>
+      <a href="#cli-corner">For Developers &amp; CLI</a>
+      <a href="#faq">Common Questions</a>
+      <a href="#download" class="btn-at btn-at-warm">Download ZeroExtract</a>
+    </nav>
+  </div>
+
+  <main id="main-content">
+    <!-- Deep Forest-Pine Story Hero + 3D Storage Capsule Platter -->
+    <section id="top" class="at-hero">
+      <div class="at-container hero-atelier-grid">
+        <div class="hero-story-col">
+          <div class="at-badge at-enter">
+            <span class="at-dot" aria-hidden="true"></span>
+            <span>Free · Open Source · Windows, macOS &amp; Linux</span>
+          </div>
+          <h1 class="at-h1 at-enter d1">
+            Unpack massive downloads without clearing half your drive.
+          </h1>
+          <p class="at-lead at-enter d2">
+            Downloaded a 100&nbsp;GB game onto an almost-full SSD? ZeroExtract unpacks your files and clears finished archive space as it goes on single ZIPs and split RAR4 Store / safe multi-part ZIP sets—and verifies free space upfront for compressed RAR and 7z.
+          </p>
+
+          <div class="at-hero-ctas at-enter d3">
+            <a class="btn-at btn-at-warm btn-lg" href="#download">Download Free App</a>
+            <a class="btn-at btn-at-pine btn-lg" href="#wizard">Check Your File Type</a>
+          </div>
+
+          <div class="at-trust-row at-enter d4">
+            <div><strong>10 MiB</strong><span>Default headroom</span></div>
+            <div><strong>No Account</strong><span>100% offline &amp; ad-free</span></div>
+            <div><strong>Crash Safe</strong><span>Pause &amp; resume anytime</span></div>
+          </div>
+        </div>
+
+        <!-- Three.js r128 Tactile 3D Storage Capsule Platter -->
+        <div class="hero-platter-col at-enter d2">
+          <div class="platter-card">
+            <div class="platter-head">
+              <span class="platter-title">3D Tactile Storage Platter</span>
+              <div class="platter-cams" role="group" aria-label="3D platter camera views">
+                <button type="button" class="p-cam is-active" data-pcam="iso" aria-pressed="true">Tilt</button>
+                <button type="button" class="p-cam" data-pcam="side" aria-pressed="false">Side</button>
+                <button type="button" class="p-cam" data-pcam="top" aria-pressed="false">Top</button>
+              </div>
+            </div>
+
+            <div class="platter-viewport" id="platter-viewport">
+              <canvas id="platter-canvas" aria-label="Interactive 3D tactile storage capsules showing archive shrinking as files unpack"></canvas>
+              <div id="platter-fallback" class="platter-fallback" hidden>
+                <span>3D Storage Platter unavailable without WebGL.</span>
+              </div>
+              <div id="platter-tooltip" class="platter-tooltip" hidden></div>
+              <div class="platter-legend">
+                <span><i class="p-dot p-dot-warm"></i> Archive</span>
+                <span><i class="p-dot p-dot-mint"></i> Unpacked</span>
+                <span class="p-hint">· Drag to orbit · Hover</span>
+              </div>
+            </div>
+
+            <div class="platter-controls">
+              <div class="platter-metrics">
+                <span>Unpacked: <strong id="p-ext" class="mint-text">48 GB</strong></span>
+                <span>Archive Left: <strong id="p-arc" class="warm-text">52 GB</strong></span>
+                <span>Drive Free: <strong id="p-free">12.0 GB</strong></span>
+              </div>
+              <div class="platter-actions">
+                <button id="p-unpack-btn" class="btn-at btn-at-mint btn-sm" type="button">Simulate 100 GB Unpack</button>
+                <input id="p-scrub" class="platter-scrub" type="range" min="0" max="100" value="48" aria-label="Scrub extraction progress" aria-valuetext="48% unpacked">
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Organic SVG Wave Divider -->
+      <div class="wave-divider" aria-hidden="true">
+        <svg viewBox="0 0 1440 72" preserveAspectRatio="none">
+          <path d="M0,36 C320,82 640,0 960,44 C1180,72 1340,42 1440,26 L1440,72 L0,72 Z" fill="#FAF7F0"/>
+        </svg>
+      </div>
+    </section>
+
+    <!-- Section 2: Interactive "What File Did You Download?" Diagnostic Wizard -->
+    <section id="wizard" class="cream-section">
+      <div class="at-container">
+        <div class="cream-head at-reveal">
+          <span class="cream-eyebrow">Interactive File Wizard</span>
+          <h2 class="cream-h2">What file did you download? Click to see what happens.</h2>
+          <p class="cream-sub">Every archive format works slightly differently. Pick yours below for an instant, plain-English space check.</p>
+        </div>
+
+        <div class="wizard-shell at-reveal">
+          <div class="wizard-tabs" role="tablist" aria-label="Archive file types">
+            <button id="wiz-tab-zip" type="button" role="tab" class="wiz-pill is-active" data-wiz="zip" aria-selected="true" aria-controls="wiz-panel" tabindex="0">.zip / .zip64</button>
+            <button id="wiz-tab-rarstore" type="button" role="tab" class="wiz-pill" data-wiz="rarstore" aria-selected="false" aria-controls="wiz-panel" tabindex="-1">.part1.rar (Store)</button>
+            <button id="wiz-tab-splitzip" type="button" role="tab" class="wiz-pill" data-wiz="splitzip" aria-selected="false" aria-controls="wiz-panel" tabindex="-1">.z01 / .zip.001</button>
+            <button id="wiz-tab-rarcomp" type="button" role="tab" class="wiz-pill" data-wiz="rarcomp" aria-selected="false" aria-controls="wiz-panel" tabindex="-1">Compressed .rar</button>
+            <button id="wiz-tab-7z" type="button" role="tab" class="wiz-pill" data-wiz="7z" aria-selected="false" aria-controls="wiz-panel" tabindex="-1">.7z / .7z.001</button>
+          </div>
+
+          <div id="wiz-panel" class="wizard-stage" role="tabpanel" aria-labelledby="wiz-tab-zip" aria-live="polite">
+            <div class="wiz-summary-col">
+              <span id="wiz-badge" class="wiz-badge badge-mint">Frees Space In-Place</span>
+              <h3 id="wiz-title">Single .ZIP &amp; Large ZIP64 (&gt; 4 GB)</h3>
+              <p id="wiz-desc">ZeroExtract starts at the end of your ZIP and unpacks backwards, shrinking the original file after every completed item so your free disk space stays flat.</p>
+
+              <div class="wiz-facts-grid">
+                <div><small>Extra Tools Needed</small><strong id="wiz-tools">None (built in)</strong></div>
+                <div><small>Original Download</small><strong id="wiz-orig">Shrunk &amp; cleared as it unpacks</strong></div>
+                <div><small>Backup Advice</small><strong id="wiz-backup">Copy to another drive first if you want a backup</strong></div>
+                <div><small>Crash Resume</small><strong id="wiz-resume">Sidecar journal remembers completed files</strong></div>
+              </div>
+            </div>
+
+            <!-- Live Animated Interactive Drive Preview inside Wizard -->
+            <div class="wiz-visual-col">
+              <div class="wiz-drive-card">
+                <div class="wiz-drive-top">
+                  <strong id="wiz-demo-name">Example: 80 GB Download on 10 GB Free</strong>
+                  <button id="wiz-replay-btn" class="btn-at btn-at-outline btn-sm" type="button">Replay Animation</button>
+                </div>
+
+                <div class="wiz-bars">
+                  <div class="wiz-bar-group">
+                    <div class="wiz-bar-lbl"><span>With ZeroExtract</span><strong id="wiz-zx-lbl" class="mint-text">10 GB free stays safe</strong></div>
+                    <div class="wiz-track" role="img" aria-label="ZeroExtract disk usage meter">
+                      <div id="wiz-zx-ext" class="w-fill w-mint" style="width: 55%;"></div>
+                      <div id="wiz-zx-arc" class="w-fill w-warm" style="width: 34%;"></div>
+                    </div>
+                  </div>
+                  <div class="wiz-bar-group">
+                    <div class="wiz-bar-lbl"><span>Standard Extractors</span><strong id="wiz-std-lbl" class="coral-text">Needs 80 GB extra free space</strong></div>
+                    <div class="wiz-track" role="img" aria-label="Standard extractor disk usage meter">
+                      <div id="wiz-std-arc" class="w-fill w-slate" style="width: 89%;"></div>
+                      <div id="wiz-std-need" class="w-fill w-coral" style="width: 11%;"></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 3: Friendly 3-Step Walkthrough & Desktop / Explorer Preview -->
+    <section id="walkthrough" class="cream-section cream-alt">
+      <div class="at-container">
+        <div class="cream-head at-reveal">
+          <span class="cream-eyebrow">Simple 3-Step Flow</span>
+          <h2 class="cream-h2">Drop it in, verify it’s intact, and watch space stay steady.</h2>
+        </div>
+
+        <div class="story-steps-grid at-reveal">
+          <article class="story-step-card">
+            <div class="step-icon-circle">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3V15M12 15L7 10M12 15L17 10M4 19H20" stroke="#C2410C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </div>
+            <h3>1. Drop or right-click</h3>
+            <p>Drag your archive into ZeroExtract, or install the optional Windows Explorer menu to right-click any file directly.</p>
+          </article>
+          <article class="story-step-card">
+            <div class="step-icon-circle">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3L19 6V11.5C19 16.2 15.9 19.9 12 21C8.1 19.9 5 16.2 5 11.5V6L12 3Z" stroke="#059669" stroke-width="2"/><path d="M9 12L11 14L15 9.5" stroke="#059669" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </div>
+            <h3>2. 0-byte safety check</h3>
+            <p>ZeroExtract checks headers, passwords, CRCs, and path safety upfront before touching a single file on your disk.</p>
+          </article>
+          <article class="story-step-card">
+            <div class="step-icon-circle">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="3" stroke="#0F1F1C" stroke-width="2"/><path d="M8 12H16" stroke="#059669" stroke-width="2" stroke-linecap="round"/></svg>
+            </div>
+            <h3>3. Unpack &amp; pause anytime</h3>
+            <p>Atomic progress journals let you pause, close the window, or survive a battery cut and pick up cleanly right where you left off.</p>
+          </article>
+        </div>
+
+        <!-- Tactile Desktop & Explorer Interactive Duo -->
+        <div class="atelier-duo at-reveal">
+          <div class="at-gui-card">
+            <div class="at-gui-head">
+              <div class="at-gui-brand">
+                <img src="./assets/favicon.svg" alt="" width="18" height="18">
+                <strong>ZeroExtract Desktop App</strong>
+              </div>
+              <div class="at-gui-btns">
+                <button id="at-check-btn" class="btn-at btn-at-outline btn-sm" type="button">Check Archive</button>
+                <button id="at-pause-btn" class="btn-at btn-at-warm btn-sm" type="button" aria-pressed="false">Pause</button>
+              </div>
+            </div>
+            <div class="at-gui-fields">
+              <div><small>Archive</small><code>D:\Downloads\Game_Backup_50GB.zip</code></div>
+              <div><small>Destination</small><code>D:\Games\Game_Backup</code></div>
+            </div>
+            <div class="at-gui-stats">
+              <span>Free Disk Space: <strong>5.12 GB</strong></span>
+              <span>Space Saved: <strong id="at-gui-saved" class="mint-text">32.00 GB</strong></span>
+            </div>
+            <div class="at-gui-bar"><div id="at-gui-fill" style="width: 64%;"></div></div>
+            <p id="at-gui-log" class="at-gui-log" aria-live="polite">Archive verified. Unpacking files and shrinking archive tail...</p>
+          </div>
+
+          <div class="at-explorer-card">
+            <span class="cream-eyebrow">Windows Right-Click Menu</span>
+            <h3>One click from File Explorer</h3>
+            <p>Place <code>zeroextract.exe</code> and <code>zeroextract-explorer.exe</code> in <code>dist\</code> and run <code>install_context_menu.bat</code> once to add:</p>
+            <ul class="at-menu-list">
+              <li>Open with ZeroExtract</li>
+              <li>Extract files...</li>
+              <li class="is-featured">Extract to archive folder (No Extra Space)</li>
+              <li>Extract Here (No Extra Space)</li>
+              <li>Test archive (Dry-Run)</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 4: Deep Pine Developer Corner -->
+    <section id="cli-corner" class="pine-section">
+      <div class="at-container">
+        <div class="pine-head at-reveal">
+          <div>
+            <span class="pine-eyebrow">For Developers &amp; Power Users</span>
+            <h2 class="pine-h2">Pure Python stdlib CLI &amp; OS extent syscalls.</h2>
+            <p class="pine-sub">Clean exit codes (<code>0 / 1 / 2 / 130</code>), unified <code>run_preflight()</code>, and automated unit + offscreen GUI + 4-tier E2E testing.</p>
+          </div>
+          <a class="btn-at btn-at-pine" href="https://github.com/yadavharshit448-png/ZeroExtract#option-2-install-from-source-python-39" target="_blank" rel="noopener">Source Setup Guide</a>
+        </div>
+
+        <div class="pine-grid at-reveal">
+          <div class="pine-term">
+            <div class="pine-term-bar">
+              <div class="pine-tabs" role="tablist" aria-label="CLI command presets">
+                <button id="pcli-ext" type="button" role="tab" class="p-tab is-active" data-pcli="extract" aria-selected="true" aria-controls="pcli-panel" tabindex="0">Extract</button>
+                <button id="pcli-dry" type="button" role="tab" class="p-tab" data-pcli="dry" aria-selected="false" aria-controls="pcli-panel" tabindex="-1">--dry-run</button>
+                <button id="pcli-pw" type="button" role="tab" class="p-tab" data-pcli="pw" aria-selected="false" aria-controls="pcli-panel" tabindex="-1">-p Password</button>
+                <button id="pcli-rec" type="button" role="tab" class="p-tab" data-pcli="rec" aria-selected="false" aria-controls="pcli-panel" tabindex="-1">--recover</button>
+              </div>
+              <button id="at-copy-cli" class="btn-at btn-at-pine btn-sm" type="button">Copy</button>
+            </div>
+            <div id="pcli-panel" role="tabpanel" aria-labelledby="pcli-ext">
+              <pre class="pine-pre"><span class="p-dim" data-release-terminal># zeroextract v0.3.2 · CLI</span>
+<span class="p-warm">$</span> <span id="at-cli-cmd">zeroextract "D:\Downloads\GameArchive.zip" -o "D:\Games\GameArchive"</span>
+
+<span id="at-cli-out" class="p-mint">[INFO] Running 0-byte preflight verification on GameArchive.zip...
+[INFO] Extracting 'GameArchive.zip' via reverse tail-truncation...
+[INFO] Extraction complete. Exit code: 0</span></pre>
+            </div>
+          </div>
+
+          <div class="pine-specs">
+            <button type="button" class="pine-spec-btn" data-pspec="win32">
+              <small>Windows NTFS / ReFS</small>
+              <strong>Win32 FSCTL_SET_ZERO_DATA &amp; SetEndOfFile &rarr;</strong>
+            </button>
+            <button type="button" class="pine-spec-btn" data-pspec="linux">
+              <small>Linux ext4 / XFS &amp; macOS APFS</small>
+              <strong>POSIX fallocate(PUNCH_HOLE) &amp; F_PUNCHHOLE &rarr;</strong>
+            </button>
+            <button type="button" class="pine-spec-btn" data-pspec="tests">
+              <small>Automated Quality Suite</small>
+              <strong>Unit, Offscreen GUI &amp; 4-Tier E2E Coverage &rarr;</strong>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 5: Download Hub & FAQ -->
+    <section id="download" class="cream-section">
+      <div class="at-container">
+        <div class="at-dl-hub at-reveal">
+          <div class="at-dl-left">
+            <span class="cream-eyebrow">Official Release · <span data-release-version>v0.3.2</span></span>
+            <h2 class="cream-h2">Download ZeroExtract free.</h2>
+            <p class="cream-sub" data-release-warp-sub>Free &amp; Open Source (MIT) for Windows, macOS, and Linux. 100% offline, zero telemetry.</p>
+
+            <div class="at-os-tabs" role="tablist" aria-label="Choose operating system">
+              <button id="at-os-win" type="button" role="tab" class="at-os-tab is-active" data-atos="windows" aria-selected="true" aria-controls="at-panel-windows" tabindex="0">Windows (.exe)</button>
+              <button id="at-os-mac" type="button" role="tab" class="at-os-tab" data-atos="macos" aria-selected="false" aria-controls="at-panel-macos" tabindex="-1">macOS (.dmg)</button>
+              <button id="at-os-lin" type="button" role="tab" class="at-os-tab" data-atos="linux" aria-selected="false" aria-controls="at-panel-linux" tabindex="-1">Linux / Python CLI</button>
+            </div>
+
+            <div id="at-panel-windows" role="tabpanel" aria-labelledby="at-os-win">
+              <div class="at-dl-btns">
+                <a id="download-exe-btn" class="btn-at btn-at-warm btn-lg" data-release-download="zeroextract.exe" href="https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.3.2/zeroextract.exe" target="_blank" rel="noopener">
+                  <span id="download-exe-label">Download zeroextract.exe (40.1 MB)</span>
+                </a>
+                <a class="btn-at btn-at-outline btn-lg" data-release-download="zeroextract-explorer.exe" href="https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.3.2/zeroextract-explorer.exe" target="_blank" rel="noopener">Explorer Helper<span data-release-size="zeroextract-explorer.exe"></span></a>
+              </div>
+              <p class="at-dl-note"><strong>Windows SmartScreen:</strong> Open-source binary is not EV-signed. Click <em>More info &rarr; Run anyway</em> after checking SHA-256.</p>
+            </div>
+
+            <div id="at-panel-macos" role="tabpanel" aria-labelledby="at-os-mac" hidden>
+              <div class="at-dl-btns">
+                <a class="btn-at btn-at-warm btn-lg" data-release-download="ZeroExtract-macOS-arm64.dmg" href="https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.3.2/ZeroExtract-macOS-arm64.dmg" target="_blank" rel="noopener">Apple Silicon (.dmg)<span data-release-size="ZeroExtract-macOS-arm64.dmg"></span></a>
+                <a class="btn-at btn-at-outline btn-lg" data-release-download="ZeroExtract-macOS-x86_64.dmg" href="https://github.com/yadavharshit448-png/ZeroExtract/releases/download/v0.3.2/ZeroExtract-macOS-x86_64.dmg" target="_blank" rel="noopener">Intel Mac (.dmg)<span data-release-size="ZeroExtract-macOS-x86_64.dmg"></span></a>
+              </div>
+              <p class="at-dl-note"><strong>Early macOS preview:</strong> Tested on macOS 15. Uses ad-hoc signing; approve via <em>System Settings &rarr; Privacy &amp; Security &rarr; Open Anyway</em>.</p>
+            </div>
+
+            <div id="at-panel-linux" role="tabpanel" aria-labelledby="at-os-lin" hidden>
+              <div class="at-linux-box">
+                <code id="at-linux-cmd">pipx install git+https://github.com/yadavharshit448-png/ZeroExtract.git</code>
+                <button id="at-copy-linux" class="btn-at btn-at-warm btn-sm" type="button">Copy</button>
+              </div>
+              <p class="at-dl-note">Requires Python 3.9+ and Git. Core ZIP extraction needs zero external packages.</p>
+            </div>
+          </div>
+
+          <div class="at-dl-right">
+            <div id="at-verify-windows" class="at-sha-card">
+              <div class="at-sha-head"><strong>Windows Verification</strong><span class="mint-pill">MIT License</span></div>
+              <p id="release-asset-meta" class="at-sha-meta"><code>zeroextract.exe</code> · v0.3.2 · 40.1 MB (42,008,366 bytes)</p>
+              <div class="at-sha-row">
+                <code id="release-sha256">6c88e056ab18ca520b16a0501b347b5d75b0a397576bb7560e5536458de5ad50</code>
+                <button id="at-copy-sha" class="btn-at btn-at-outline btn-sm" type="button">Copy</button>
+              </div>
+              <p class="at-sha-extra" data-release-details="zeroextract-explorer.exe">Explorer Helper: <code data-release-digest="zeroextract-explorer.exe">SHA-256 available on GitHub Releases</code></p>
+            </div>
+
+            <div id="at-verify-macos" class="at-sha-card" hidden>
+              <div class="at-sha-head"><strong>macOS Checksums</strong><span class="mint-pill">APFS Ready</span></div>
+              <p class="at-sha-meta">Verify disk images before approving in Gatekeeper:</p>
+              <p class="at-sha-extra"><strong>Apple Silicon:</strong> <code data-release-digest="ZeroExtract-macOS-arm64.dmg">SHA-256 available on GitHub Releases</code></p>
+              <p class="at-sha-extra"><strong>Intel Mac:</strong> <code data-release-digest="ZeroExtract-macOS-x86_64.dmg">SHA-256 available on GitHub Releases</code></p>
+            </div>
+
+            <div id="at-verify-linux" class="at-sha-card" hidden>
+              <div class="at-sha-head"><strong>Linux / Python CLI</strong><span class="mint-pill">Pure Stdlib</span></div>
+              <p class="at-sha-meta">Core ZIP, ZIP64, and RAR4 Store engines run on Python 3.9+ stdlib alone.</p>
+              <p class="at-sha-extra">Optional decoders for compressed files: <code>unrar</code> (RAR4/RAR5) and <code>7z</code> / <code>7zz</code> (7z).</p>
+            </div>
+          </div>
+        </div>
+        <span id="at-copy-status" class="sr-only" aria-live="polite"></span>
+      </div>
+    </section>
+
+    <section id="faq" class="cream-section cream-alt">
+      <div class="at-container at-faq-wrap">
+        <div class="cream-head at-reveal">
+          <span class="cream-eyebrow">Straight Answers</span>
+          <h2 class="cream-h2">Common questions.</h2>
+        </div>
+
+        <div class="at-faq-list at-reveal">
+          <div class="at-faq is-open">
+            <button class="at-faq-q" type="button" aria-expanded="true"><span>Does ZeroExtract delete my original archive?</span><span>-</span></button>
+            <div class="at-faq-a"><p>On single ZIPs, RAR4 Store splits, and safe multi-part ZIP sets, yes—clearing finished archive blocks is how it avoids needing 2× free disk space. Back up to another drive first if you want a copy. Compressed RAR and 7z keep your original file untouched.</p></div>
+          </div>
+          <div class="at-faq">
+            <button class="at-faq-q" type="button" aria-expanded="false"><span>What if the file is broken or my password is wrong?</span><span>+</span></button>
+            <div class="at-faq-a" hidden><p>ZeroExtract verifies headers, checksums, and passwords upfront before modifying a single byte. If anything fails, it stops immediately and leaves your original archive untouched.</p></div>
+          </div>
+          <div class="at-faq">
+            <button class="at-faq-q" type="button" aria-expanded="false"><span>Can I repair a cut-off ZIP download?</span><span>+</span></button>
+            <div class="at-faq-a" hidden><p>Yes—open Advanced in the desktop app and turn on <strong>Fix damaged ZIP</strong>, or pass <code>--recover</code> on the command line.</p></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="at-footer">
+    <div class="at-container at-footer-inner">
+      <span data-release-footer-legal>ZeroExtract v0.3.2 · MIT License · Copyright 2026 Harshit Yadav</span>
+      <div class="at-footer-links">
+        <a href="https://github.com/yadavharshit448-png/ZeroExtract" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/yadavharshit448-png/ZeroExtract/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/yadavharshit448-png/ZeroExtract/issues" target="_blank" rel="noopener">Issues</a>
+        <a href="https://github.com/sponsors/yadavharshit448-png" target="_blank" rel="noopener">Sponsor</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Spec Dialog -->
+  <div id="at-spec-backdrop" class="at-spec-backdrop" hidden>
+    <div class="at-spec-drawer" role="dialog" aria-modal="true" aria-labelledby="at-spec-title">
+      <div class="at-spec-head">
+        <div>
+          <span id="at-spec-eyebrow" class="at-spec-eyebrow">Kernel Syscall</span>
+          <h2 id="at-spec-title">Technical Reference</h2>
+        </div>
+        <button id="at-spec-close" class="btn-at btn-at-outline btn-sm" type="button">Close</button>
+      </div>
+      <div id="at-spec-body" class="at-spec-body"></div>
+      <div class="at-spec-actions">
+        <button id="at-spec-copy" class="btn-at btn-at-warm btn-sm" type="button">Copy Snippet</button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

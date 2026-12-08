@@ -9,6 +9,7 @@ prune Promo Raw
 prune demo
 prune film
 prune launch-film
+prune previews
 prune .agents
 prune .vercel
 global-exclude __pycache__ *.py[cod] *.unpack_part *.tmp *.log

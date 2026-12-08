@@ -1,0 +1,1755 @@
+/* ==========================================================================
+   ZeroExtract v0.3.2 — V6: Blueprint Isometric Engineering Lab
+   Palette:
+     Paper:   #F8FAFC
+     Panel:   #EFF4FA
+     Cobalt:  #0A2540
+     Cyan:    #0284C7 (deep #0369A1 for AA small text on solid fills)
+     Emerald: #059669 (deep #047857 / #065F46 for AA text)
+     Red:     #DC2626
+     Amber:   #D97706
+   Zero violet/purple/indigo. Zero emojis.
+   ========================================================================== */
+
+:root {
+  --bg-paper: #F8FAFC;
+  --bg-panel: #EFF4FA;
+  --bg-white: #FFFFFF;
+  --ink-cobalt: #0A2540;
+  --ink-muted: #334E68;
+  --ink-subtle: #486581;
+  --border-cad: #C7D6E8;
+  --border-strong: #8CA6C4;
+  --accent-cyan: #0284C7;
+  --accent-cyan-aa: #0369A1;
+  --accent-cyan-soft: #E0F2FE;
+  --emerald: #059669;
+  --emerald-aa: #047857;
+  --emerald-soft: #ECFDF5;
+  --red-alert: #DC2626;
+  --red-soft: #FEF2F2;
+  --amber: #D97706;
+  --amber-soft: #FEF3C7;
+
+  --font-display: 'Space Grotesk', system-ui, -apple-system, sans-serif;
+  --font-body: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --shadow-cad: 0 10px 28px -12px rgba(10, 37, 64, 0.14), 0 1px 3px rgba(10, 37, 64, 0.08);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+body {
+  margin: 0;
+  max-width: 100%;
+  overflow-x: clip;
+  font-family: var(--font-body);
+  color: var(--ink-cobalt);
+  background-color: var(--bg-paper);
+  /* Subtle CAD drafting paper minor + major grid */
+  background-image:
+    linear-gradient(to right, rgba(10, 37, 64, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(10, 37, 64, 0.04) 1px, transparent 1px),
+    linear-gradient(to right, rgba(2, 132, 199, 0.065) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(2, 132, 199, 0.065) 1px, transparent 1px);
+  background-size: 24px 24px, 24px 24px, 120px 120px, 120px 120px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+img,
+svg,
+video,
+canvas {
+  display: block;
+  max-width: 100%;
+}
+
+code,
+pre {
+  font-family: var(--font-mono);
+}
+
+code {
+  font-size: 0.86em;
+  background: rgba(2, 132, 199, 0.09);
+  color: var(--ink-cobalt);
+  padding: 2px 5px;
+  border-radius: 4px;
+  word-break: break-word;
+}
+
+:focus-visible {
+  outline: 3px solid var(--accent-cyan);
+  outline-offset: 2px;
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 8px;
+  z-index: 100;
+  background: var(--ink-cobalt);
+  color: #FFFFFF;
+  padding: 10px 16px;
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.skip-link:focus {
+  left: 12px;
+}
+
+.container {
+  width: 100%;
+  max-width: 1280px;
+  margin-inline: auto;
+  padding-inline: 24px;
+}
+
+/* ==========================================================================
+   CAD Header
+   ========================================================================== */
+.cad-header {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: rgba(248, 250, 252, 0.94);
+  backdrop-filter: blur(10px);
+  border-bottom: 1.5px solid var(--border-cad);
+}
+
+.cad-header__inner {
+  max-width: 1280px;
+  margin-inline: auto;
+  padding: 12px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  text-decoration: none;
+  color: var(--ink-cobalt);
+  flex-shrink: 0;
+}
+
+.brand__text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.1;
+}
+
+.brand__name {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 1rem;
+  letter-spacing: 0.04em;
+}
+
+.brand__tag {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  color: var(--accent-cyan-aa);
+  font-weight: 600;
+}
+
+.cad-nav {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.cad-nav a {
+  text-decoration: none;
+  color: var(--ink-muted);
+  font-size: 0.86rem;
+  font-weight: 600;
+  padding: 4px 2px;
+  border-bottom: 2px solid transparent;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.cad-nav a:hover {
+  color: var(--ink-cobalt);
+  border-bottom-color: var(--accent-cyan);
+}
+
+.cad-header__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+   Buttons & Badges
+   ========================================================================== */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-family: var(--font-body);
+  font-weight: 700;
+  font-size: 0.875rem;
+  line-height: 1.2;
+  padding: 9px 15px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid transparent;
+  cursor: pointer;
+  text-decoration: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.btn:active {
+  transform: translateY(1px);
+}
+
+.btn--lg {
+  padding: 13px 20px;
+  font-size: 0.94rem;
+}
+
+.btn--sm {
+  padding: 6px 11px;
+  font-size: 0.78rem;
+}
+
+.btn--primary {
+  background: var(--ink-cobalt);
+  color: #FFFFFF;
+  border-color: var(--ink-cobalt);
+}
+
+.btn--primary:hover {
+  background: #12365B;
+  border-color: #12365B;
+}
+
+.btn--secondary {
+  background: var(--bg-white);
+  color: var(--ink-cobalt);
+  border-color: var(--border-strong);
+}
+
+.btn--secondary:hover {
+  background: var(--bg-panel);
+  border-color: var(--ink-cobalt);
+}
+
+.btn--ghost {
+  background: transparent;
+  color: var(--ink-cobalt);
+  border-color: var(--border-cad);
+}
+
+.btn--ghost:hover {
+  background: var(--bg-panel);
+  border-color: var(--border-strong);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 999px;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.badge--cyan {
+  background: var(--accent-cyan-soft);
+  color: var(--accent-cyan-aa);
+  border: 1px solid rgba(2, 132, 199, 0.35);
+}
+
+.badge--emerald {
+  background: var(--emerald-soft);
+  color: #065F46;
+  border: 1px solid rgba(5, 150, 105, 0.35);
+}
+
+.mono-label {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-subtle);
+}
+
+.panel-kicker {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  color: var(--accent-cyan-aa);
+  margin-bottom: 4px;
+}
+
+/* ==========================================================================
+   CAD Section Framing & Sheet Metadata
+   ========================================================================== */
+.cad-section {
+  padding: 56px 0;
+  border-bottom: 1px solid var(--border-cad);
+  scroll-margin-top: 84px;
+}
+
+.hero-section {
+  padding-top: 34px;
+}
+
+.cad-sheet-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  margin-bottom: 24px;
+  border-bottom: 1.5px solid var(--ink-cobalt);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+}
+
+.dwg-code {
+  color: var(--ink-cobalt);
+}
+
+.dwg-scale {
+  color: var(--ink-subtle);
+}
+
+.section-header {
+  max-width: 780px;
+  margin-bottom: 28px;
+}
+
+.section-title {
+  margin: 0 0 10px;
+  font-family: var(--font-display);
+  font-size: clamp(1.65rem, 2.7vw, 2.3rem);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--ink-cobalt);
+}
+
+.section-sub {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 1rem;
+}
+
+.cad-panel {
+  background: var(--bg-panel);
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: 22px;
+  box-shadow: var(--shadow-cad);
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* ==========================================================================
+   DWG-01: Hero & 3D Isometric NAND Cutaway
+   ========================================================================== */
+.hero-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  gap: 32px;
+  align-items: start;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--bg-white);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ink-cobalt);
+  margin-bottom: 18px;
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--emerald);
+}
+
+.hero-title {
+  margin: 0 0 16px;
+  font-family: var(--font-display);
+  font-size: clamp(2rem, 3.6vw, 3.05rem);
+  line-height: 1.08;
+  letter-spacing: -0.03em;
+  color: var(--ink-cobalt);
+}
+
+.hero-lead {
+  margin: 0 0 24px;
+  font-size: 1.05rem;
+  color: var(--ink-muted);
+  max-width: 60ch;
+}
+
+.hero-cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 26px;
+}
+
+.spec-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.spec-cell {
+  background: var(--bg-white);
+  border: 1px solid var(--border-cad);
+  border-left: 3px solid var(--accent-cyan);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.spec-cell__label {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: var(--ink-subtle);
+}
+
+.spec-cell__val {
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  color: var(--ink-cobalt);
+}
+
+.spec-cell__sub {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+/* 3D Cutaway Panel */
+.cutaway-panel {
+  background: var(--bg-white);
+  border: 1.5px solid var(--ink-cobalt);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-cad);
+  overflow: hidden;
+}
+
+.cutaway-panel__head {
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-cad);
+  padding: 14px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.panel-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.08rem;
+  color: var(--ink-cobalt);
+}
+
+.cutaway-viewport {
+  position: relative;
+  height: 360px;
+  background:
+    radial-gradient(circle at 50% 45%, rgba(2, 132, 199, 0.08), transparent 70%),
+    linear-gradient(to right, rgba(10, 37, 64, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(10, 37, 64, 0.045) 1px, transparent 1px),
+    #F8FAFC;
+  background-size: 100% 100%, 20px 20px, 20px 20px, 100% 100%;
+  cursor: grab;
+  touch-action: pan-y;
+}
+
+.cutaway-viewport:active {
+  cursor: grabbing;
+}
+
+#nand-canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.cutaway-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  text-align: center;
+}
+
+.cutaway-fallback[hidden] {
+  display: none;
+}
+
+.fallback-caption {
+  margin: 8px 0 0;
+  font-size: 0.8rem;
+  color: var(--ink-muted);
+}
+
+.viewport-hud {
+  position: absolute;
+  pointer-events: none;
+}
+
+.viewport-hud--tl {
+  top: 10px;
+  left: 12px;
+}
+
+.viewport-hud--br {
+  bottom: 10px;
+  right: 12px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--ink-cobalt);
+}
+
+.hud-tag {
+  display: inline-block;
+  background: rgba(10, 37, 64, 0.9);
+  color: #FFFFFF;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 4px;
+  letter-spacing: 0.04em;
+}
+
+.hud-stat {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hud-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.hud-dot--amber { background: var(--amber); }
+.hud-dot--cyan { background: var(--accent-cyan); }
+.hud-dot--emerald { background: var(--emerald); }
+
+.cutaway-controls {
+  background: var(--bg-panel);
+  border-top: 1px solid var(--border-cad);
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cutaway-scrubber-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.cutaway-scrubber-row input[type="range"] {
+  flex: 1;
+  accent-color: var(--accent-cyan-aa);
+  cursor: pointer;
+}
+
+.mono-val {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 0.85rem;
+  min-width: 40px;
+  text-align: right;
+  color: var(--ink-cobalt);
+}
+
+.cutaway-btn-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.legend-inline {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+}
+
+.swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin-left: 4px;
+}
+
+.swatch--cobalt { background: var(--ink-cobalt); }
+.swatch--amber { background: var(--amber); }
+.swatch--cyan { background: var(--accent-cyan); }
+
+/* ==========================================================================
+   DWG-02: Interactive Drive Capacity Calculator
+   ========================================================================== */
+.calc-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+  gap: 24px;
+  align-items: stretch;
+}
+
+.calc-inputs {
+  background: var(--bg-white);
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.slider-group__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.slider-group label {
+  font-weight: 700;
+  font-size: 0.94rem;
+}
+
+.mono-pill {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 0.86rem;
+  background: var(--ink-cobalt);
+  color: #FFFFFF;
+  padding: 3px 10px;
+  border-radius: 4px;
+}
+
+.slider-group input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent-cyan-aa);
+  cursor: pointer;
+}
+
+.slider-ticks {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--ink-subtle);
+  margin-top: 4px;
+}
+
+.format-fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.format-fieldset legend {
+  margin-bottom: 8px;
+}
+
+.format-pills {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.fmt-pill {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--border-strong);
+  background: var(--bg-panel);
+  color: var(--ink-cobalt);
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.15s ease;
+}
+
+.fmt-pill.is-active {
+  background: var(--ink-cobalt);
+  color: #FFFFFF;
+  border-color: var(--ink-cobalt);
+}
+
+.calc-note {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-cad);
+  border-left: 3px solid var(--accent-cyan);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  font-size: 0.86rem;
+  color: var(--ink-muted);
+}
+
+.calc-results {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.compare-card {
+  background: var(--bg-white);
+  border: 1.5px solid var(--border-cad);
+  border-radius: var(--radius-sm);
+  padding: 16px;
+}
+
+.compare-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.compare-card__head h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+}
+
+.status-badge {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 4px 9px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.status-badge--red {
+  background: var(--red-soft);
+  color: #B91C1C;
+  border: 1px solid rgba(220, 38, 38, 0.35);
+}
+
+.status-badge--emerald {
+  background: var(--emerald-soft);
+  color: #065F46;
+  border: 1px solid rgba(5, 150, 105, 0.4);
+}
+
+.meter-track {
+  height: 12px;
+  border-radius: 999px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-cad);
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+
+.meter-fill {
+  height: 100%;
+  transition: width 0.22s ease, background-color 0.22s ease;
+}
+
+.meter-fill--red { background: var(--red-alert); }
+.meter-fill--emerald { background: var(--emerald); }
+
+.compare-card__detail {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--ink-muted);
+}
+
+.calc-telemetry-strip {
+  margin-top: auto;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  background: var(--bg-white);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+}
+
+.calc-telemetry-strip strong {
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+  color: var(--ink-cobalt);
+}
+
+/* ==========================================================================
+   DWG-03: Sticky Scrollytelling 4-Stage Chapter + Real Video Monitor
+   ========================================================================== */
+.scrolly-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+  gap: 28px;
+  align-items: start;
+}
+
+.scrolly-layout > *,
+.hero-grid > *,
+.calc-grid > *,
+.dual-lab-grid > *,
+.download-sheet > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.scrolly-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.stage-card {
+  background: var(--bg-white);
+  border: 1.5px solid var(--border-cad);
+  border-radius: var(--radius-md);
+  padding: 20px;
+  cursor: pointer;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+
+.stage-card:hover {
+  border-color: var(--accent-cyan);
+}
+
+.stage-card.is-active {
+  background: var(--bg-panel);
+  border-color: var(--accent-cyan-aa);
+  box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.16), var(--shadow-cad);
+}
+
+.stage-card__head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 10px;
+}
+
+.stage-num {
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-panel);
+  border: 1.5px solid var(--border-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: var(--ink-cobalt);
+  flex-shrink: 0;
+}
+
+.stage-card.is-active .stage-num {
+  background: var(--ink-cobalt);
+  border-color: var(--ink-cobalt);
+  color: #FFFFFF;
+}
+
+.stage-card h3 {
+  margin: 2px 0 0;
+  font-family: var(--font-display);
+  font-size: 1.1rem;
+}
+
+.stage-card p {
+  margin: 0 0 12px;
+  font-size: 0.92rem;
+  color: var(--ink-muted);
+}
+
+.stage-specs {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 0.84rem;
+  color: var(--ink-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.stage-specs span {
+  font-weight: 700;
+  color: var(--ink-cobalt);
+}
+
+.monitor-column {
+  position: sticky;
+  top: 84px;
+}
+
+.cad-monitor {
+  background: var(--bg-white);
+  border: 2px solid var(--ink-cobalt);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-cad);
+  overflow: hidden;
+}
+
+.cad-monitor__bar {
+  background: var(--ink-cobalt);
+  color: #FFFFFF;
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.monitor-dots {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.monitor-dots span {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.35);
+}
+
+.monitor-title {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.monitor-screen {
+  background: #0A192C;
+  aspect-ratio: 16 / 9;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.monitor-screen video {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.monitor-chapters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--bg-panel);
+  border-top: 1px solid var(--border-cad);
+  border-bottom: 1px solid var(--border-cad);
+}
+
+.chap-btn {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 7px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-white);
+  color: var(--ink-cobalt);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.chap-btn.is-active {
+  background: var(--accent-cyan-aa);
+  border-color: var(--accent-cyan-aa);
+  color: #FFFFFF;
+}
+
+.monitor-callout {
+  padding: 14px 16px;
+  background: var(--bg-white);
+}
+
+.callout-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.callout-code {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--accent-cyan-aa);
+}
+
+.callout-syscalls {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--ink-subtle);
+}
+
+.monitor-callout p {
+  margin: 0;
+  font-size: 0.87rem;
+  color: var(--ink-muted);
+}
+
+/* ==========================================================================
+   DWG-04: Animated SVG Blueprint Pipeline Schematic
+   ========================================================================== */
+.schematic-wrap {
+  background: var(--bg-white);
+}
+
+.pipeline-svg {
+  width: 100%;
+  height: auto;
+  margin-bottom: 14px;
+}
+
+.flow-line {
+  fill: none;
+  stroke: var(--accent-cyan);
+  stroke-width: 2.5;
+  stroke-dasharray: 8 6;
+  animation: blueprintFlow 1.4s linear infinite;
+}
+
+.flow-line--emerald {
+  stroke: var(--emerald);
+}
+
+@keyframes blueprintFlow {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+
+.svg-node {
+  cursor: pointer;
+}
+
+.node-box {
+  fill: #EFF4FA;
+  stroke: #0A2540;
+  stroke-width: 1.8;
+  transition: fill 0.15s ease, stroke 0.15s ease;
+}
+
+.node-box--accent {
+  fill: #E0F2FE;
+  stroke: #0284C7;
+}
+
+.node-box--emerald {
+  fill: #ECFDF5;
+  stroke: #059669;
+}
+
+.svg-node:hover .node-box,
+.svg-node:focus-visible .node-box {
+  fill: #FFFFFF;
+  stroke: #0284C7;
+  stroke-width: 2.6;
+}
+
+.node-kicker {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 10px;
+  font-weight: 700;
+  fill: #0369A1;
+}
+
+.node-title {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 15px;
+  font-weight: 700;
+  fill: #0A2540;
+}
+
+.node-meta {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 9.6px;
+  fill: #334E68;
+}
+
+.node-inspect {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  fill: #0A2540;
+}
+
+.side-text {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 9.8px;
+  fill: #334E68;
+}
+
+.schematic-quick-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ==========================================================================
+   DWG-05: Format Matrix & Explorer 5-Item Context Menu Inspector
+   ========================================================================== */
+.dual-lab-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.panel-header-inline {
+  margin-bottom: 14px;
+}
+
+.panel-header-inline h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+}
+
+.format-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  background: var(--bg-white);
+  border: 1px solid var(--border-cad);
+  border-radius: var(--radius-sm);
+}
+
+.cad-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+  text-align: left;
+}
+
+.cad-table th,
+.cad-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-cad);
+  vertical-align: top;
+}
+
+.cad-table thead th {
+  background: var(--bg-panel);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-cobalt);
+}
+
+.cad-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.tag {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 3px 7px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.tag--cyan {
+  background: var(--accent-cyan-soft);
+  color: var(--accent-cyan-aa);
+}
+
+.tag--emerald {
+  background: var(--emerald-soft);
+  color: #065F46;
+}
+
+.honesty-box {
+  margin-top: 14px;
+  background: var(--bg-white);
+  border: 1px solid var(--border-cad);
+  border-left: 3px solid var(--emerald);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  font-size: 0.84rem;
+  color: var(--ink-muted);
+}
+
+/* Windows Explorer Sim */
+.explorer-sim {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.explorer-file-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--bg-white);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  font-size: 0.86rem;
+}
+
+.context-menu-shell {
+  background: var(--bg-white);
+  border: 1.5px solid var(--ink-cobalt);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  box-shadow: 0 12px 24px -12px rgba(10, 37, 64, 0.25);
+}
+
+.context-menu-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-cad);
+  font-weight: 700;
+  font-size: 0.84rem;
+}
+
+.context-menu-header .caret {
+  margin-left: auto;
+  color: var(--ink-subtle);
+}
+
+.ctx-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 0;
+  border-bottom: 1px solid #EEF2F7;
+  background: var(--bg-white);
+  color: var(--ink-cobalt);
+  font-family: var(--font-body);
+  font-size: 0.86rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.ctx-item:last-child {
+  border-bottom: 0;
+}
+
+.ctx-item:hover {
+  background: var(--bg-panel);
+}
+
+.ctx-item.is-active {
+  background: var(--ink-cobalt);
+  color: #FFFFFF;
+}
+
+.ctx-item__num {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  opacity: 0.8;
+}
+
+.ctx-blueprint-readout {
+  background: var(--bg-white);
+  border: 1px solid var(--border-cad);
+  border-radius: var(--radius-sm);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ctx-readout__row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ctx-blueprint-readout p {
+  margin: 4px 0 0;
+  font-size: 0.84rem;
+  color: var(--ink-muted);
+}
+
+/* ==========================================================================
+   DWG-06: Download, SHA-256 & Footer
+   ========================================================================== */
+.download-sheet {
+  background: var(--bg-white);
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 24px;
+  align-items: center;
+}
+
+.hash-box {
+  margin: 18px 0 22px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+}
+
+.hash-box--compact {
+  margin: 0 0 10px;
+}
+
+.hash-box__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.hash-code {
+  display: block;
+  background: var(--bg-white);
+  border: 1px solid var(--border-cad);
+  padding: 8px 10px;
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.download-sheet__side {
+  background: var(--ink-cobalt);
+  color: #F8FAFC;
+  border-radius: var(--radius-sm);
+  padding: 18px;
+}
+
+.download-sheet__side .mono-label {
+  color: #7DD3FC;
+  margin-bottom: 8px;
+}
+
+.cli-snippet {
+  margin: 0 0 14px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  overflow-x: auto;
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.cli-snippet code {
+  background: transparent;
+  color: #F8FAFC;
+  padding: 0;
+}
+
+.exit-codes-mini {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+}
+
+.exit-codes-mini code {
+  background: rgba(255, 255, 255, 0.16);
+  color: #FFFFFF;
+}
+
+.cad-footer {
+  background: var(--bg-panel);
+  padding: 24px 0;
+}
+
+.cad-footer__inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  font-size: 0.85rem;
+  color: var(--ink-muted);
+}
+
+.cad-footer__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cad-footer__links {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.cad-footer__links a {
+  color: var(--ink-cobalt);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.cad-footer__links a:hover {
+  text-decoration: underline;
+  color: var(--accent-cyan-aa);
+}
+
+/* ==========================================================================
+   Native <dialog closedby="any"> Pop-ups
+   ========================================================================== */
+dialog {
+  border: 2px solid var(--ink-cobalt);
+  border-radius: var(--radius-md);
+  padding: 0;
+  max-width: min(640px, calc(100vw - 24px));
+  width: 100%;
+  background: var(--bg-white);
+  color: var(--ink-cobalt);
+  box-shadow: 0 24px 56px -12px rgba(10, 37, 64, 0.38);
+}
+
+dialog#manual-dialog {
+  max-width: min(820px, calc(100vw - 24px));
+}
+
+dialog::backdrop {
+  background: rgba(10, 37, 64, 0.56);
+  backdrop-filter: blur(4px);
+}
+
+.dialog-head {
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-cad);
+  padding: 16px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.dialog-head h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.2rem;
+}
+
+.dialog-close {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 6px 12px;
+  border: 1.5px solid var(--ink-cobalt);
+  border-radius: var(--radius-sm);
+  background: var(--bg-white);
+  color: var(--ink-cobalt);
+  cursor: pointer;
+}
+
+.dialog-close:hover {
+  background: var(--ink-cobalt);
+  color: #FFFFFF;
+}
+
+.dialog-body {
+  padding: 20px;
+  max-height: 75vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.dialog-lead {
+  margin: 0;
+  color: var(--ink-muted);
+}
+
+.dialog-spec-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.dialog-spec-item {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-cad);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dialog-guarantees ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  color: var(--ink-muted);
+  font-size: 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.smartscreen-note {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--ink-muted);
+}
+
+.cad-table--compact th,
+.cad-table--compact td {
+  padding: 7px 10px;
+  font-size: 0.8rem;
+}
+
+.exit-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.exit-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-cad);
+  border-radius: var(--radius-sm);
+  padding: 10px;
+  font-size: 0.82rem;
+  color: var(--ink-muted);
+}
+
+.exit-card code {
+  background: var(--ink-cobalt);
+  color: #FFFFFF;
+  font-weight: 700;
+  padding: 2px 7px;
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+   Scroll-Driven Reveal Animations (@supports + IO Fallback)
+   ========================================================================== */
+@supports (animation-timeline: view()) {
+  @keyframes cadReveal {
+    from {
+      opacity: 0.25;
+      transform: translateY(18px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .reveal-block {
+    animation: cadReveal linear both;
+    animation-timeline: view();
+    animation-range: entry 0% cover 24%;
+  }
+}
+
+@supports not (animation-timeline: view()) {
+  .reveal-block {
+    opacity: 0;
+    transform: translateY(18px);
+    transition: opacity 0.45s ease, transform 0.45s ease;
+  }
+
+  .reveal-block.is-visible {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .flow-line {
+    animation: none;
+  }
+
+  .reveal-block {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+
+  .meter-fill,
+  .btn,
+  .stage-card {
+    transition: none;
+  }
+}
+
+/* ==========================================================================
+   Responsive Breakpoints (1440px down to 390px)
+   ========================================================================== */
+@media (max-width: 1024px) {
+  .cad-nav {
+    display: none;
+  }
+
+  .hero-grid,
+  .calc-grid,
+  .scrolly-layout,
+  .dual-lab-grid,
+  .download-sheet {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .monitor-column {
+    position: static;
+  }
+}
+
+@media (max-width: 600px) {
+  .container {
+    padding-inline: 14px;
+  }
+
+  .cad-header__inner {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .brand {
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .brand__name {
+    font-size: 0.88rem;
+  }
+
+  .brand__tag {
+    font-size: 0.6rem;
+  }
+
+  .cad-header__actions {
+    gap: 6px;
+  }
+
+  .cad-header__actions .btn {
+    padding: 7px 10px;
+    font-size: 0.78rem;
+    gap: 5px;
+    white-space: nowrap;
+  }
+
+  .cad-section {
+    padding: 36px 0;
+  }
+
+  .cad-panel {
+    padding: 16px;
+  }
+
+  .cad-header__actions .btn--ghost span {
+    display: none;
+  }
+
+  .spec-grid,
+  .format-pills,
+  .calc-telemetry-strip,
+  .dialog-spec-grid,
+  .exit-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .monitor-chapters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .cutaway-viewport {
+    height: 280px;
+  }
+
+  .legend-inline {
+    margin-left: 0;
+    width: 100%;
+  }
+}
