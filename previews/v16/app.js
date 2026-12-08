@@ -613,7 +613,7 @@
         renderer = new THREE.WebGLRenderer({ canvas: canvas3d, antialias: true, alpha: true });
       } catch (e) { return; }
 
-      var GRID = 26, CUBE_W = 0.90, CUBE_H = 2.8, GAP = 0.03;
+      var GRID = 27, CUBE_W = 0.921, CUBE_H = 2.8, GAP = 0.014;
       var SPACING = CUBE_W + GAP;
       var BOUNDS = GRID * SPACING;
       var count = GRID * GRID;
@@ -631,12 +631,15 @@
         var half = BOUNDS * 0.5;
         var dist = Math.min(half / Math.tan(vFov), half / Math.tan(hFov)) * 0.84 + CUBE_H * 0.45;
         var alpha = 0.24;
-        camera.position.set(0, dist * Math.cos(alpha), dist * Math.sin(alpha));
+        var camY = dist * Math.cos(alpha);
+        // Snap camera Z to a row center so the view ray never plunges straight down a row gap into dirtCol
+        var camZ = Math.round((dist * Math.sin(alpha)) / SPACING) * SPACING;
+        camera.position.set(0, camY, camZ);
         camera.up.set(0, 0, -1);
         camera.lookAt(0, CUBE_H * 0.2, 0);
       }
 
-      scene.background = new THREE.Color('#2E4621');
+      scene.background = new THREE.Color('#389E46');
       scene.add(new THREE.AmbientLight(0xffffff, 0.92));
       var sun = new THREE.DirectionalLight(0xfef9c3, 1.15);
       sun.position.set(-14, 22, 10);
@@ -691,7 +694,7 @@
             'vec3 dirtCol = vec3(0.49, 0.30, 0.17);',
             'vec3 topCol = mix(grassA, grassB, vSeed);',
             'topCol = mix(topCol, grassC, smoothstep(0.65, 0.95, vSeed));',
-            'float isGrassCap = step(0.88, vLocalY) + step(0.5, vTopFace);',
+            'float isGrassCap = step(0.74, vLocalY) + step(0.5, vTopFace);',
             'vec3 baseCol = mix(dirtCol, topCol, clamp(isGrassCap, 0.0, 1.0));',
             'diffuseColor.rgb = mix(baseCol, baseCol * 0.76, clamp(vPress, 0.0, 1.0));'
           ].join('\n'));
