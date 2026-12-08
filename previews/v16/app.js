@@ -837,6 +837,8 @@
       try {
         renderer = new THREE.WebGLRenderer({ canvas: canvas3d, antialias: true, alpha: true });
       } catch (e) { return; }
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
       var GRID = 27, CUBE_W = 0.921, CUBE_H = 2.8, GAP = 0.014;
       var SPACING = CUBE_W + GAP;
@@ -865,11 +867,23 @@
       }
 
       scene.background = new THREE.Color('#389E46');
-      scene.add(new THREE.AmbientLight(0xffffff, 0.92));
-      var sun = new THREE.DirectionalLight(0xfef9c3, 1.15);
+      scene.add(new THREE.AmbientLight(0xffffff, 0.86));
+      var sun = new THREE.DirectionalLight(0xfef9c3, 1.22);
       sun.position.set(-14, 22, 10);
+      sun.castShadow = true;
+      sun.shadow.mapSize.width = 1024;
+      sun.shadow.mapSize.height = 1024;
+      sun.shadow.camera.near = 4;
+      sun.shadow.camera.far = 54;
+      var sCamR = BOUNDS * 0.62;
+      sun.shadow.camera.left = -sCamR;
+      sun.shadow.camera.right = sCamR;
+      sun.shadow.camera.top = sCamR;
+      sun.shadow.camera.bottom = -sCamR;
+      sun.shadow.bias = -0.0012;
+      sun.shadow.normalBias = 0.035;
       scene.add(sun);
-      var bounce = new THREE.DirectionalLight(0x86efac, 0.55);
+      var bounce = new THREE.DirectionalLight(0x86efac, 0.52);
       bounce.position.set(12, 10, -10);
       scene.add(bounce);
 
@@ -892,7 +906,8 @@
             'varying float vSeed;',
             'varying float vPress;',
             'varying float vLocalY;',
-            'varying float vTopFace;'
+            'varying float vTopFace;',
+            'varying vec2 vFaceUv;'
           ].join('\n'))
           .replace('#include <begin_vertex>', [
             '#include <begin_vertex>',
@@ -900,6 +915,7 @@
             'vPress = aPress;',
             'vLocalY = position.y;',
             'vTopFace = normal.y;',
+            'vFaceUv = uv;',
             'transformed.y -= aPress * 0.88;'
           ].join('\n'));
 
@@ -909,7 +925,8 @@
             'varying float vSeed;',
             'varying float vPress;',
             'varying float vLocalY;',
-            'varying float vTopFace;'
+            'varying float vTopFace;',
+            'varying vec2 vFaceUv;'
           ].join('\n'))
           .replace('#include <color_fragment>', [
             '#include <color_fragment>',
@@ -921,11 +938,31 @@
             'topCol = mix(topCol, grassC, smoothstep(0.65, 0.95, vSeed));',
             'float isGrassCap = step(0.74, vLocalY) + step(0.5, vTopFace);',
             'vec3 baseCol = mix(dirtCol, topCol, clamp(isGrassCap, 0.0, 1.0));',
-            'diffuseColor.rgb = mix(baseCol, baseCol * 0.76, clamp(vPress, 0.0, 1.0));'
+            'float edgeDist = min(min(vFaceUv.x, 1.0 - vFaceUv.x), min(vFaceUv.y, 1.0 - vFaceUv.y));',
+            'float edgeAo = mix(0.86, 1.0, smoothstep(0.0, 0.14, edgeDist));',
+            'float sideShade = mix(0.82, 1.0, clamp(step(0.5, vTopFace) + smoothstep(0.45, 1.4, vLocalY) * 0.55, 0.0, 1.0));',
+            'baseCol *= edgeAo * sideShade;',
+            'diffuseColor.rgb = mix(baseCol, baseCol * 0.65, clamp(vPress, 0.0, 1.0));'
+          ].join('\n'));
+      };
+
+      var depthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+      depthMat.onBeforeCompile = function (shader) {
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', [
+            '#include <common>',
+            'attribute float aPress;'
+          ].join('\n'))
+          .replace('#include <begin_vertex>', [
+            '#include <begin_vertex>',
+            'transformed.y -= aPress * 0.88;'
           ].join('\n'));
       };
 
       var mesh = new THREE.InstancedMesh(geo, mat, count);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.customDepthMaterial = depthMat;
       var dummy = new THREE.Object3D();
       var offset = ((GRID - 1) * SPACING) * 0.5;
       for (var i = 0; i < GRID; i++) {
