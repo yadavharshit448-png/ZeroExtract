@@ -181,3 +181,47 @@ def test_concurrent_reclaimer_is_rejected(case):
             extract_reclaim(archive, root)
     assert hashlib.sha256(archive.read_bytes()).digest() == before
     assert not list(root.iterdir())
+
+
+def test_killed_staging_process_can_resume(case):
+    import subprocess
+    import time
+    archive, root, values = case
+    marker = root.parent / 'stage-started'
+    script = r"""
+import os, sys, time
+from pathlib import Path
+from zeroextract.formats import sevenz_reclaim as r
+original = r.decode_stream
+def slow(source, stream, sink, **kwargs):
+    if sink.out is not None:
+        sink.write(b'partial')
+        Path(sys.argv[3]).write_text('ready')
+        time.sleep(60)
+    return original(source, stream, sink, **kwargs)
+r.decode_stream = slow
+r.extract_reclaim(sys.argv[1], sys.argv[2])
+"""
+    process = subprocess.Popen([sys.executable, '-c', script, str(archive), str(root), str(marker)])
+    try:
+        deadline = time.monotonic() + 30
+        while not marker.exists() and time.monotonic() < deadline and process.poll() is None:
+            time.sleep(0.05)
+        assert marker.exists(), 'child did not enter staging'
+    finally:
+        process.kill()
+        process.wait(timeout=10)
+    assert list(root.glob('.zeroextract-*.unpack_part'))
+    assert extract_reclaim(archive, root) == 2
+    assert [(root / n).read_bytes() for n in ('one.bin', 'two.bin')] == values
+
+
+def test_replaced_open_source_handle_is_rejected(tmp_path):
+    from zeroextract.formats.sevenz_reclaim import _verify_handle
+    first = tmp_path / 'first'
+    second = tmp_path / 'second'
+    first.write_bytes(b'abc')
+    second.write_bytes(b'abc')
+    with second.open('rb') as handle:
+        with pytest.raises(CorruptionError, match='identity'):
+            _verify_handle(first, handle)

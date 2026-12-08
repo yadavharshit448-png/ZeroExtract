@@ -9,6 +9,8 @@ import errno
 from contextlib import contextmanager
 import hashlib
 import os
+import secrets
+import stat
 from pathlib import Path
 import shutil
 import sys
@@ -31,12 +33,23 @@ def _identity(path):
     return [st.st_dev, st.st_ino, st.st_size]
 
 
-def _hash_file(path):
-    digest = hashlib.sha256()
-    with path.open('rb') as f:
-        for data in iter(lambda: f.read(1024 * 1024), b''):
-            digest.update(data)
-    return digest.hexdigest()
+def _verify_handle(path, handle, expected=None):
+    st = os.fstat(handle.fileno())
+    current = path.stat()
+    identity = [st.st_dev, st.st_ino, st.st_size]
+    if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or path.is_symlink() or
+            identity != [current.st_dev, current.st_ino, current.st_size] or
+            (expected is not None and identity != expected)):
+        raise CorruptionError(f'File identity changed: {path}')
+    return identity
+
+
+def _verify_output(path, size, digest):
+    with path.open('rb') as handle:
+        identity = _verify_handle(path, handle)
+        if identity[2] != size or _hash_range(handle, 0, size) != digest:
+            raise CorruptionError(f'Output changed: {path}')
+        _verify_handle(path, handle, identity)
 
 
 def _hash_range(f, offset, size, cancel=None):
@@ -56,7 +69,7 @@ def _hash_range(f, offset, size, cancel=None):
 @contextmanager
 def _durable_stage(target):
     """Exclusive publication, including write-through rename on Windows."""
-    stage = target.with_name(target.name + '.unpack_part')
+    stage = target.with_name('.zeroextract-' + secrets.token_hex(16) + '.unpack_part')
     with stage.open('xb') as out:
         try:
             yield out
@@ -131,7 +144,10 @@ def _extract_reclaim(archive_path, output_dir, *, cancel_event=None, progress_cb
     lock_path = archive.with_name('.' + archive.name + '.7z-reclaim.lock')
     if journal.is_symlink() or (journal.exists() and journal.stat().st_nlink != 1):
         raise CorruptionError('Unsafe recovery sidecar')
+    archive_id = _identity(archive)
     members = read_archive_index(archive)
+    if _identity(archive) != archive_id:
+        raise CorruptionError('Archive changed while reading index')
     if len(members) < 2 or any(m.is_dir or m.stream is None or m.stream.size <= 0 or
                                '/' in m.name or '\\' in m.name for m in members):
         raise Unsupported7z('Reclamation requires multiple independent flat files')
@@ -143,7 +159,6 @@ def _extract_reclaim(archive_path, output_dir, *, cancel_event=None, progress_cb
             raise CorruptionError('Output collides with archive or recovery sidecar')
         if collision_key(dest.with_name(dest.name + '.unpack_part')) in (collision_key(archive), collision_key(journal), collision_key(lock_path)):
             raise CorruptionError('Staging collides with protected file')
-    archive_id = _identity(archive)
     if root.stat().st_dev != archive_id[0]:
         raise Unsupported7z('Archive and output must be on the same filesystem')
     puncher = puncher or SparsePuncher()
@@ -179,6 +194,7 @@ def _extract_reclaim(archive_path, output_dir, *, cancel_event=None, progress_cb
                  'packed_hashes': [], 'output_hashes': []}
         # Verify every block before any reclamation; metadata CRC is not authentication.
         with archive.open('rb') as source:
+            _verify_handle(archive, source, archive_id)
             for member in members:
                 _check_cancel(cancel_event)
                 state['packed_hashes'].append(_hash_range(source, member.stream.offset, member.stream.packed_size, cancel_event))
@@ -188,8 +204,7 @@ def _extract_reclaim(archive_path, output_dir, *, cancel_event=None, progress_cb
                 except Unsupported7z as exc:
                     raise CorruptionError(f'Invalid 7z stream: {member.name}') from exc
                 state['output_hashes'].append(sink.digest.hexdigest())
-        if _identity(archive) != archive_id:
-            raise CorruptionError('Archive changed during verification')
+            _verify_handle(archive, source, archive_id)
         # Peak conservative free space: count only currently allocated ranges.
         used = peak = reclaimed = 0
         for r, (start, end) in zip(records, aligned):
@@ -215,6 +230,7 @@ def _extract_reclaim(archive_path, output_dir, *, cancel_event=None, progress_cb
 
     # Verify all durable outputs and all still-needed input before touching any more bytes.
     with archive.open('rb' if _inspect_only else 'r+b') as source:
+        _verify_handle(archive, source, archive_id)
         for i, member in enumerate(members):
             _check_cancel(cancel_event)
             dest = target_for(root, member.name)
@@ -222,17 +238,15 @@ def _extract_reclaim(archive_path, output_dir, *, cancel_event=None, progress_cb
             if os.path.lexists(stage):
                 raise CorruptionError(f'Incomplete staging file needs review: {stage}')
             if i < completed:
-                _check_file(dest)
-                if dest.stat().st_size != member.stream.size or _hash_file(dest) != state['output_hashes'][i]:
-                    raise CorruptionError(f'Completed output changed: {dest}')
+                _verify_output(dest, member.stream.size, state['output_hashes'][i])
             else:
                 if _hash_range(source, member.stream.offset, member.stream.packed_size, cancel_event) != state['packed_hashes'][i]:
                     raise CorruptionError(f'Unprocessed archive block changed: {member.name}')
                 if os.path.lexists(dest):
                     # Publication may have reached disk immediately before a crash.
-                    _check_file(dest)
-                    if i != completed or dest.stat().st_size != member.stream.size or _hash_file(dest) != state['output_hashes'][i]:
+                    if i != completed:
                         raise CorruptionError(f'Unexpected output: {dest}')
+                    _verify_output(dest, member.stream.size, state['output_hashes'][i])
         if _inspect_only:
             # Resume estimate is intentionally pessimistic: it assumes no further
             # space is released before all outstanding outputs are written.
@@ -263,21 +277,22 @@ def _extract_reclaim(archive_path, output_dir, *, cancel_event=None, progress_cb
                             raise CorruptionError('Output hash mismatch')
                         if _hash_range(source, s.offset, s.packed_size, cancel_event) != state['packed_hashes'][i]:
                             raise CorruptionError('Archive block changed during extraction')
-                _check_file(dest)
-                if dest.stat().st_size != s.size or _hash_file(dest) != state['output_hashes'][i]:
-                    raise CorruptionError('Output failed verification before checkpoint')
+                _verify_output(dest, s.size, state['output_hashes'][i])
                 state['completed'] = i + 1
                 stage_manifest(journal, state)
                 completed = i + 1
             # The durable completed checkpoint is also the idempotent punch intent.
             start, end = aligned[i]
-            _check_file(dest)
-            if dest.stat().st_size != s.size or _hash_file(dest) != state['output_hashes'][i]:
-                raise CorruptionError('Output changed before reclamation')
+            for j in range(completed):
+                prior = members[j]
+                _verify_output(target_for(root, prior.name), prior.stream.size, state['output_hashes'][j])
             if end > start:
-                _check_file(archive)
-                if _identity(archive) != archive_id:
-                    raise CorruptionError('Archive identity changed before reclaim')
+                _verify_handle(archive, source, archive_id)
+                for j in range(completed, len(members)):
+                    pending = members[j].stream
+                    if _hash_range(source, pending.offset, pending.packed_size, cancel_event) != state['packed_hashes'][j]:
+                        raise CorruptionError('Unprocessed archive block changed before reclaim')
+                _verify_handle(archive, source, archive_id)
                 ranges = puncher.get_allocated_ranges(archive, start, end - start)
                 if ranges:
                     puncher.mark_as_sparse(source)
