@@ -187,7 +187,7 @@ section[id], div[id] { scroll-margin-top: 84px; }
 .hero-stage {
   position: relative; min-height: min(92vh, 860px);
   display: flex; align-items: center; justify-content: center;
-  padding: 112px 0 92px; overflow: hidden;
+  padding: 112px 0 110px; overflow: hidden;
   background: #ECFAEF;
 }
 .hero-bg-layers { position: absolute; inset: 0; z-index: 0; }
@@ -198,6 +198,7 @@ section[id], div[id] { scroll-margin-top: 84px; }
 .hero-daylight-veil {
   position: absolute; inset: 0; z-index: 2; pointer-events: none;
   background:
+    linear-gradient(to bottom, rgba(242, 251, 244, 0) 68%, rgba(242, 251, 244, 0.38) 83%, rgba(242, 251, 244, 0.84) 94%, #F2FBF4 100%),
     radial-gradient(ellipse 46% 42% at 50% 47%, rgba(255, 255, 255, 0.36) 0%, rgba(248, 252, 249, 0.16) 48%, rgba(240, 253, 244, 0) 78%);
 }
 
@@ -287,10 +288,25 @@ section[id], div[id] { scroll-margin-top: 84px; }
   text-transform: uppercase; color: var(--azure);
 }
 
-/* 4. Stats Strip */
-.stats-strip { background: #FFFFFF; }
-.stats-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.stat-cell { padding: 26px 20px; border-right: 1px solid var(--border); }
+/* 4. Stats Strip — Seamless Mint-Daylight Bridge */
+.stats-strip {
+  position: relative;
+  background:
+    linear-gradient(180deg, #F2FBF4 0%, #F5FCF7 52%, #F8FAFC 100%);
+  border-top: 0 !important;
+  border-bottom-color: rgba(22, 163, 74, 0.13);
+}
+.stats-strip::before {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background-image:
+    linear-gradient(to right, rgba(22, 163, 74, 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(22, 163, 74, 0.055) 1px, transparent 1px);
+  background-size: 40px 40px;
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0.25) 70%, transparent 100%);
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0.25) 70%, transparent 100%);
+}
+.stats-grid { position: relative; z-index: 1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.stat-cell { padding: 26px 20px; border-right: 1px solid rgba(22, 163, 74, 0.13); }
 .stat-cell:last-child { border-right: 0; }
 .stat-num {
   font-family: var(--font-display); font-size: clamp(1.7rem, 3vw, 2.35rem);
@@ -313,7 +329,7 @@ section[id], div[id] { scroll-margin-top: 84px; }
 /* 5. LightLines + Cinema GlowBorderCard */
 .film-section-bg {
   position: relative; overflow: hidden;
-  background: linear-gradient(180deg, #F8FAFC 0%, #EFF6FF 52%, #F8FAFC 100%);
+  background: linear-gradient(180deg, #F8FAFC 0%, #EEF9F3 26%, #EFF6FF 68%, #F8FAFC 100%);
 }
 .light-lines-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 .ll-beam {
