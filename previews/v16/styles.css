@@ -193,12 +193,12 @@ section[id], div[id] { scroll-margin-top: 84px; }
 .hero-bg-layers { position: absolute; inset: 0; z-index: 0; }
 .tactile-grid-canvas {
   position: absolute; inset: 0; z-index: 1; display: block; width: 100%; height: 100%;
-  opacity: 0.96;
+  opacity: 1;
 }
 .hero-daylight-veil {
   position: absolute; inset: 0; z-index: 2; pointer-events: none;
   background:
-    radial-gradient(ellipse 52% 48% at 50% 47%, rgba(255, 255, 255, 0.86) 0%, rgba(248, 252, 249, 0.62) 55%, rgba(240, 253, 244, 0.14) 84%, rgba(248, 250, 252, 0.48) 100%);
+    radial-gradient(ellipse 46% 42% at 50% 47%, rgba(255, 255, 255, 0.36) 0%, rgba(248, 252, 249, 0.16) 48%, rgba(240, 253, 244, 0) 78%);
 }
 
 .hero-content {
@@ -219,26 +219,29 @@ section[id], div[id] { scroll-margin-top: 84px; }
 .hero-title {
   margin: 0 0 22px; font-family: var(--font-display); font-weight: 800;
   font-size: clamp(2.35rem, 6vw, 4.95rem); line-height: 1.05; letter-spacing: -0.04em; color: var(--ink);
+  text-shadow: 0 2px 18px rgba(255, 255, 255, 0.72);
 }
 .flip-word-row {
   display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 14px; margin-top: 8px;
 }
 .flip-fade-pill {
   display: inline-block; padding: 4px 18px; border-radius: 16px;
-  background: linear-gradient(135deg, rgba(37, 99, 235, 0.10), rgba(5, 150, 105, 0.12));
-  border: 1px solid rgba(2, 132, 199, 0.28);
+  background: rgba(255, 255, 255, 0.82);
+  border: 1px solid rgba(2, 132, 199, 0.32);
   color: #0369A1; font-size: 0.78em; letter-spacing: -0.02em;
+  box-shadow: 0 8px 22px -10px rgba(15, 23, 42, 0.16);
   transition: opacity 0.25s ease, transform 0.25s ease, filter 0.25s ease;
 }
 .flip-fade-pill.is-swapping { opacity: 0; transform: translateY(-8px) rotateX(45deg); filter: blur(4px); }
 
 .hero-subtitle {
-  margin: 0 0 32px; max-width: 670px; font-size: clamp(1rem, 1.45vw, 1.15rem); color: var(--muted); line-height: 1.65;
+  margin: 0 0 32px; max-width: 670px; font-size: clamp(1rem, 1.45vw, 1.15rem); color: #0F172A; font-weight: 500; line-height: 1.65;
+  text-shadow: 0 1px 12px rgba(255, 255, 255, 0.85);
 }
 .cursor-term {
-  border: 0; background: rgba(2, 132, 199, 0.10); color: #0369A1; font: inherit; font-weight: 700;
+  border: 0; background: rgba(255, 255, 255, 0.84); color: #0369A1; font: inherit; font-weight: 700;
   padding: 1px 7px; border-radius: 7px; cursor: pointer;
-  border-bottom: 1.5px dashed rgba(2, 132, 199, 0.5);
+  border-bottom: 1.5px dashed rgba(2, 132, 199, 0.55);
   transition: background-color 0.18s;
 }
 .cursor-term:hover { background: rgba(2, 132, 199, 0.18); }
