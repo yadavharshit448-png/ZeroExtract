@@ -1,8 +1,8 @@
 ---
 type: snapshot
 title: V16 (Tactile Green Grid Edition)
-description: Clone of live V14 with a static, cursor-depressible green hero grid (Pixels, Lego Pieces, Minecraft Grass, Voxel Grass) and Web Audio API sound synthesis.
-status: active
+description: Active live edition cloned from V14 with static tactile green hero grids (Voxel Grass, Pixels, Minecraft Grass, Lego Pieces), seamless mint-daylight bridge, Download ASMR tactile grid, and Web Audio sound synthesis.
+status: locked
 ---
 
 # V16 — Tactile Green Grid Edition

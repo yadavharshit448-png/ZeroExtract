@@ -84,18 +84,11 @@
   </div>
 
   <main id="main-content">
-    <!-- 2. HERO: Daylight Fluid Morph SVG + Three.js Bright Wave Grid + FlipFadeText + CandyButton + PopButton -->
+    <!-- 2. HERO: Static Tactile Green Grid (Voxel Grass, Pixels, Minecraft Grass, Lego Pieces) + Click Wave & Sound Synth -->
     <section id="top" class="hero-stage">
       <div class="hero-bg-layers" aria-hidden="true">
-        <svg class="fluid-morph-svg" viewBox="0 0 1440 800" preserveAspectRatio="none">
-          <path fill="#EFF6FF">
-            <animate attributeName="d" dur="10s" repeatCount="indefinite" values="M0,0 L1440,0 L1440,620 C1140,730 820,540 480,660 C240,740 100,620 0,680 Z; M0,0 L1440,0 L1440,680 C1100,560 790,740 440,610 C220,530 80,690 0,610 Z; M0,0 L1440,0 L1440,620 C1140,730 820,540 480,660 C240,740 100,620 0,680 Z"/>
-          </path>
-          <path fill="#E0F2FE" opacity="0.72">
-            <animate attributeName="d" dur="13s" repeatCount="indefinite" values="M0,0 L1440,0 L1440,460 C1120,590 780,390 420,520 C190,600 90,480 0,530 Z; M0,0 L1440,0 L1440,540 C1160,410 740,590 380,450 C160,370 70,540 0,460 Z; M0,0 L1440,0 L1440,460 C1120,590 780,390 420,520 C190,600 90,480 0,530 Z"/>
-          </path>
-        </svg>
-        <canvas id="wave-grid-canvas" class="wave-grid-canvas"></canvas>
+        <canvas id="tactile-grid-canvas" class="tactile-grid-canvas" hidden></canvas>
+        <canvas id="voxel-grass-canvas" class="tactile-grid-canvas"></canvas>
         <div class="hero-daylight-veil"></div>
       </div>
 
@@ -152,8 +145,38 @@
           <p class="elastic-readout" id="v14-elastic-readout">ZIP / ZIP64 · Tail-to-head truncation (0.00 GB extra)</p>
         </div>
 
-        <div class="hero-wave-hint" aria-hidden="true">
-          <span>Move your cursor across the hero to ripple the 3D daylight blocks</span>
+        <div class="tactile-controls-wrap">
+          <div class="tactile-style-bar" id="v16-style-bar" role="radiogroup" aria-label="Interactive green tile style">
+            <button type="button" class="tactile-style-btn is-active" data-grid-style="voxel-grass" role="radio" aria-checked="true">
+              <span class="ts-swatch ts-swatch-voxel" aria-hidden="true"></span>
+              <span>Voxel Grass</span>
+            </button>
+            <button type="button" class="tactile-style-btn" data-grid-style="pixels" role="radio" aria-checked="false">
+              <span class="ts-swatch ts-swatch-pixels" aria-hidden="true"></span>
+              <span>Pixels</span>
+            </button>
+            <button type="button" class="tactile-style-btn" data-grid-style="mc-grass" role="radio" aria-checked="false">
+              <span class="ts-swatch ts-swatch-mc" aria-hidden="true"></span>
+              <span>Minecraft Grass</span>
+            </button>
+            <button type="button" class="tactile-style-btn" data-grid-style="lego" role="radio" aria-checked="false">
+              <span class="ts-swatch ts-swatch-lego" aria-hidden="true"></span>
+              <span>Lego Pieces</span>
+            </button>
+          </div>
+
+          <button type="button" class="tactile-sound-btn" id="v16-sound-toggle" aria-pressed="true">
+            <svg id="v16-sound-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+            </svg>
+            <span id="v16-sound-label">Sound: Click Anywhere to Arm</span>
+          </button>
+        </div>
+
+        <div class="hero-wave-hint">
+          <span id="v16-grid-hint">Hover to press 3D voxel grass columns or click to send a circular wave</span>
         </div>
       </div>
     </section>
@@ -651,8 +674,12 @@
       <canvas id="v14-twisting-ribbon"></canvas>
     </div>
 
-    <!-- 9. Download & Offline Verification + Plushy + FaqAccordion -->
-    <section id="download" class="section-pad">
+    <!-- 9. Download & Offline Verification + ASMR Tactile Pixel Grid + Plushy + FaqAccordion -->
+    <section id="download" class="section-pad dl-section-tactile">
+      <div class="dl-pixel-backdrop" aria-hidden="true">
+        <canvas id="v16-dl-pixel-canvas" class="dl-tactile-canvas"></canvas>
+        <div class="dl-pixel-feather"></div>
+      </div>
       <div class="page-frame">
         <div class="dl-stage-wrap">
           <div class="plushy-stage" aria-hidden="true">
@@ -767,6 +794,13 @@
               </div>
               <span id="dl-copy-status" class="sr-only" aria-live="polite"></span>
             </div>
+          </div>
+
+          <div class="dl-pixel-hint-row">
+            <span class="dl-pixel-pill">
+              <span class="dl-pixel-dot" aria-hidden="true"></span>
+              <span>ASMR Tactile Pixel Grid &middot; Hover pixels around the card or click background to ripple</span>
+            </span>
           </div>
         </div>
 

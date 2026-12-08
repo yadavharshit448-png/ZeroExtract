@@ -183,19 +183,23 @@ section[id], div[id] { scroll-margin-top: 84px; }
   box-shadow: 0 1px 0 0 #CBD5E1;
 }
 
-/* 3. HERO: Fluid Morph SVG + Daylight Three.js Wave Grid + FlipFadeText + CursorTerms + ElasticStack */
+/* 3. HERO: Static Tactile Green Grid + Style Switcher + FlipFadeText + CursorTerms + ElasticStack */
 .hero-stage {
   position: relative; min-height: min(92vh, 860px);
   display: flex; align-items: center; justify-content: center;
-  padding: 112px 0 92px; overflow: hidden;
-  background: #FFFFFF;
+  padding: 112px 0 110px; overflow: hidden;
+  background: #ECFAEF;
 }
 .hero-bg-layers { position: absolute; inset: 0; z-index: 0; }
-.fluid-morph-svg { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; }
-.wave-grid-canvas { position: relative; z-index: 1; display: block; width: 100%; height: 100%; opacity: 0.62; }
+.tactile-grid-canvas {
+  position: absolute; inset: 0; z-index: 1; display: block; width: 100%; height: 100%;
+  opacity: 1;
+}
 .hero-daylight-veil {
   position: absolute; inset: 0; z-index: 2; pointer-events: none;
-  background: radial-gradient(ellipse at 50% 45%, rgba(255, 255, 255, 0.25) 0%, rgba(248, 250, 252, 0.78) 76%, var(--bg) 100%);
+  background:
+    linear-gradient(to bottom, rgba(242, 251, 244, 0) 68%, rgba(242, 251, 244, 0.38) 83%, rgba(242, 251, 244, 0.84) 94%, #F2FBF4 100%),
+    radial-gradient(ellipse 46% 42% at 50% 47%, rgba(255, 255, 255, 0.36) 0%, rgba(248, 252, 249, 0.16) 48%, rgba(240, 253, 244, 0) 78%);
 }
 
 .hero-content {
@@ -216,26 +220,29 @@ section[id], div[id] { scroll-margin-top: 84px; }
 .hero-title {
   margin: 0 0 22px; font-family: var(--font-display); font-weight: 800;
   font-size: clamp(2.35rem, 6vw, 4.95rem); line-height: 1.05; letter-spacing: -0.04em; color: var(--ink);
+  text-shadow: 0 2px 18px rgba(255, 255, 255, 0.72);
 }
 .flip-word-row {
   display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 14px; margin-top: 8px;
 }
 .flip-fade-pill {
   display: inline-block; padding: 4px 18px; border-radius: 16px;
-  background: linear-gradient(135deg, rgba(37, 99, 235, 0.10), rgba(5, 150, 105, 0.12));
-  border: 1px solid rgba(2, 132, 199, 0.28);
+  background: rgba(255, 255, 255, 0.82);
+  border: 1px solid rgba(2, 132, 199, 0.32);
   color: #0369A1; font-size: 0.78em; letter-spacing: -0.02em;
+  box-shadow: 0 8px 22px -10px rgba(15, 23, 42, 0.16);
   transition: opacity 0.25s ease, transform 0.25s ease, filter 0.25s ease;
 }
 .flip-fade-pill.is-swapping { opacity: 0; transform: translateY(-8px) rotateX(45deg); filter: blur(4px); }
 
 .hero-subtitle {
-  margin: 0 0 32px; max-width: 670px; font-size: clamp(1rem, 1.45vw, 1.15rem); color: var(--muted); line-height: 1.65;
+  margin: 0 0 32px; max-width: 670px; font-size: clamp(1rem, 1.45vw, 1.15rem); color: #0F172A; font-weight: 500; line-height: 1.65;
+  text-shadow: 0 1px 12px rgba(255, 255, 255, 0.85);
 }
 .cursor-term {
-  border: 0; background: rgba(2, 132, 199, 0.10); color: #0369A1; font: inherit; font-weight: 700;
+  border: 0; background: rgba(255, 255, 255, 0.84); color: #0369A1; font: inherit; font-weight: 700;
   padding: 1px 7px; border-radius: 7px; cursor: pointer;
-  border-bottom: 1.5px dashed rgba(2, 132, 199, 0.5);
+  border-bottom: 1.5px dashed rgba(2, 132, 199, 0.55);
   transition: background-color 0.18s;
 }
 .cursor-term:hover { background: rgba(2, 132, 199, 0.18); }
@@ -281,10 +288,25 @@ section[id], div[id] { scroll-margin-top: 84px; }
   text-transform: uppercase; color: var(--azure);
 }
 
-/* 4. Stats Strip */
-.stats-strip { background: #FFFFFF; }
-.stats-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.stat-cell { padding: 26px 20px; border-right: 1px solid var(--border); }
+/* 4. Stats Strip — Seamless Mint-Daylight Bridge */
+.stats-strip {
+  position: relative;
+  background:
+    linear-gradient(180deg, #F2FBF4 0%, #F5FCF7 52%, #F8FAFC 100%);
+  border-top: 0 !important;
+  border-bottom-color: rgba(22, 163, 74, 0.13);
+}
+.stats-strip::before {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background-image:
+    linear-gradient(to right, rgba(22, 163, 74, 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(22, 163, 74, 0.055) 1px, transparent 1px);
+  background-size: 40px 40px;
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0.25) 70%, transparent 100%);
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0.25) 70%, transparent 100%);
+}
+.stats-grid { position: relative; z-index: 1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.stat-cell { padding: 26px 20px; border-right: 1px solid rgba(22, 163, 74, 0.13); }
 .stat-cell:last-child { border-right: 0; }
 .stat-num {
   font-family: var(--font-display); font-size: clamp(1.7rem, 3vw, 2.35rem);
@@ -307,7 +329,7 @@ section[id], div[id] { scroll-margin-top: 84px; }
 /* 5. LightLines + Cinema GlowBorderCard */
 .film-section-bg {
   position: relative; overflow: hidden;
-  background: linear-gradient(180deg, #F8FAFC 0%, #EFF6FF 52%, #F8FAFC 100%);
+  background: linear-gradient(180deg, #F8FAFC 0%, #EEF9F3 26%, #EFF6FF 68%, #F8FAFC 100%);
 }
 .light-lines-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 .ll-beam {
@@ -634,14 +656,41 @@ section[id], div[id] { scroll-margin-top: 84px; }
 .ribbon-divider { height: 110px; width: 100%; overflow: hidden; }
 .ribbon-divider canvas { width: 100%; height: 100%; display: block; }
 
-/* 10. Download + Plushy + FaqAccordion */
-.dl-stage-wrap { position: relative; padding-top: 64px; margin-bottom: 64px; }
-.plushy-stage { position: relative; z-index: 5; display: flex; flex-direction: column; align-items: center; margin-bottom: -18px; }
-.plushy-bubble { padding: 5px 12px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.74rem; font-weight: 700; background: var(--ink); color: #FFFFFF; margin-bottom: 4px; }
-.plushy-rig { border: 0; background: transparent; padding: 0; cursor: pointer; transition: transform 0.2s ease; }
+/* 10. Download + ASMR Tactile Pixel Grid + Plushy + FaqAccordion */
+.dl-section-tactile { position: relative; overflow: hidden; }
+.dl-pixel-backdrop { position: absolute; inset: 0; z-index: 0; }
+.dl-tactile-canvas { display: block; width: 100%; height: 100%; }
+.dl-pixel-feather {
+  position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(180deg,
+    #F8FAFC 0%,
+    rgba(248, 250, 252, 0.22) 11%,
+    rgba(248, 250, 252, 0.04) 50%,
+    rgba(248, 250, 252, 0.72) 86%,
+    #F8FAFC 100%);
+}
+.dl-section-tactile > .page-frame { position: relative; z-index: 2; pointer-events: none; }
+.dl-stage-wrap { position: relative; padding-top: 64px; margin-bottom: 64px; pointer-events: none; }
+.plushy-stage { position: relative; z-index: 5; display: flex; flex-direction: column; align-items: center; margin-bottom: -18px; pointer-events: none; }
+.plushy-bubble { padding: 5px 12px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.74rem; font-weight: 700; background: var(--ink); color: #FFFFFF; margin-bottom: 4px; pointer-events: auto; }
+.plushy-rig { border: 0; background: transparent; padding: 0; cursor: pointer; transition: transform 0.2s ease; pointer-events: auto; }
 .plushy-rig:hover { transform: translateY(-4px); }
 
-.dl-card-inner { padding: clamp(24px, 4vw, 44px); }
+.dl-card { pointer-events: auto; }
+.dl-card-inner {
+  padding: clamp(24px, 4vw, 44px);
+  background: rgba(255, 255, 255, 0.90);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+}
+.dl-pixel-hint-row { display: flex; justify-content: center; margin-top: 16px; pointer-events: none; }
+.dl-pixel-pill {
+  display: inline-flex; align-items: center; gap: 8px; padding: 5px 14px; border-radius: 999px;
+  font-family: var(--font-mono); font-size: 0.72rem; font-weight: 600; color: #065F46;
+  background: rgba(255, 255, 255, 0.90); border: 1px solid rgba(16, 185, 129, 0.25);
+  box-shadow: 0 8px 20px -12px rgba(15, 23, 42, 0.16);
+}
+.dl-pixel-dot { width: 7px; height: 7px; border-radius: 50%; background: #10B981; box-shadow: 0 0 8px rgba(16, 185, 129, 0.75); }
+.faq-section { pointer-events: auto; }
 .dl-header { max-width: 640px; margin-bottom: 24px; }
 .dl-header .section-title { text-align: left; }
 .os-tabs { display: inline-flex; padding: 4px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); margin-bottom: 22px; flex-wrap: wrap; }
@@ -759,7 +808,56 @@ dialog.cinema-modal::backdrop { background: rgba(15, 23, 42, 0.72); backdrop-fil
   .book-sheet.is-flipped { opacity: 0; pointer-events: none; }
 }
 
+/* V16 Tactile Green Grid Controls */
+.tactile-controls-wrap {
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px;
+  margin-top: 14px; margin-bottom: 10px;
+}
+.tactile-style-bar {
+  display: inline-flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 4px;
+  padding: 5px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92); border: 1px solid rgba(22, 163, 74, 0.24);
+  box-shadow: 0 10px 28px -12px rgba(21, 128, 61, 0.22);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+}
+.tactile-style-btn {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 13px;
+  border-radius: 999px; border: 1px solid transparent; background: transparent;
+  font-family: var(--font-sans); font-size: 0.8rem; font-weight: 600; color: #334155;
+  cursor: pointer; transition: background-color 0.16s ease, color 0.16s ease, transform 0.14s ease, border-color 0.16s ease;
+}
+.tactile-style-btn:hover { background: #ECFDF5; color: #065F46; }
+.tactile-style-btn:active { transform: translateY(1px); }
+.tactile-style-btn.is-active {
+  background: #16A34A; color: #FFFFFF; border-color: #15803D;
+  box-shadow: 0 4px 12px -4px rgba(22, 163, 74, 0.55);
+}
+.ts-swatch { width: 13px; height: 13px; border-radius: 4px; flex-shrink: 0; border: 1px solid rgba(15, 23, 42, 0.22); }
+.ts-swatch-pixels { background: linear-gradient(135deg, #4ADE80 0%, #16A34A 100%); }
+.ts-swatch-lego { border-radius: 50%; background: radial-gradient(circle at 35% 35%, #86EFAC, #16A34A); box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.2); }
+.ts-swatch-mc { background: linear-gradient(180deg, #4ADE80 0 60%, #7C4D2B 60% 100%); }
+.ts-swatch-voxel { background: conic-gradient(from 45deg, #22C55E 0 45%, #15803D 45% 75%, #854D0E 75% 100%); }
+.tactile-sound-btn {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 15px;
+  border-radius: 999px; border: 1px solid rgba(22, 163, 74, 0.28);
+  background: rgba(255, 255, 255, 0.94); color: #065F46;
+  font-family: var(--font-mono); font-size: 0.74rem; font-weight: 600;
+  cursor: pointer; box-shadow: 0 8px 20px -10px rgba(21, 128, 61, 0.2);
+  transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.14s ease;
+}
+.tactile-sound-btn:hover { background: #ECFDF5; border-color: #16A34A; }
+.tactile-sound-btn.is-armed { background: #ECFDF5; border-color: #16A34A; color: #047857; }
+.tactile-sound-btn.is-muted { background: rgba(255, 255, 255, 0.85); border-color: var(--border-strong); color: var(--muted); }
+.hero-wave-hint {
+  margin-top: 2px; font-family: var(--font-mono); font-size: 0.74rem; font-weight: 500;
+  color: #166534; background: rgba(255, 255, 255, 0.78); padding: 4px 12px; border-radius: 999px;
+  border: 1px solid rgba(22, 163, 74, 0.16);
+}
+
 @media (max-width: 680px) {
+  .tactile-style-bar { border-radius: 18px; padding: 6px; }
+  .tactile-style-btn { min-height: 40px; padding: 0 11px; font-size: 0.76rem; }
+  .tactile-sound-btn { min-height: 44px; }
   .stats-grid { grid-template-columns: 1fr; }
   .stat-cell { border-right: 0; border-bottom: 1px solid var(--border); }
   .stat-cell:last-child { border-bottom: 0; }

@@ -1,8 +1,8 @@
 ---
 type: catalog
 status: active
-live_version: v14
-locked_versions: [classic-live, v12, v14]
+live_version: v16
+locked_versions: [classic-live, v12, v14, v16]
 ---
 
 # Website Versions Archive (Isolated from Live `docs/`)
@@ -25,13 +25,14 @@ These three folders are **locked** (`status: locked`). Never overwrite, refactor
 |---|---|---|
 | `classic-live/` | Outgoing `v0.4.0` Geist Light production snapshot | [classic-live/CONTEXT.md](classic-live/CONTEXT.md) |
 | `v12/` | Antigravity Studio edition (White + Typewriter + Film + Plushy) | [v12/CONTEXT.md](v12/CONTEXT.md) |
-| `v14/` | Daylight Atelier edition (**Active live site in `docs/`**) | [v14/CONTEXT.md](v14/CONTEXT.md) |
+| `v14/` | Daylight Atelier edition (Golden baseline before V16) | [v14/CONTEXT.md](v14/CONTEXT.md) |
+| `v16/` | Tactile Green Grid edition (**Active live site in `docs/`**) | [v16/CONTEXT.md](v16/CONTEXT.md) |
 
 ## All Stored Versions (`_index.md` + `v1`–`v16`)
 
 - Showcase hub: [index.html](index.html)
 - Locked index: [_index.md](_index.md)
-- Active candidate: [v16/CONTEXT.md](v16/CONTEXT.md) (Tactile Green Grid: Pixels, Lego Pieces, Minecraft Grass, Voxel Grass + Web Audio)
+- Active live site: [v16/CONTEXT.md](v16/CONTEXT.md) (Tactile Green Grid: Voxel Grass, Pixels, Minecraft Grass, Lego Pieces + Web Audio & Download ASMR grid)
 - Experimental iterations: `v1/` through `v11/`, `v13/`, `v15/` (read-only historical snapshots)
 
 ## Process: Switching Live `docs/` to a Locked Version

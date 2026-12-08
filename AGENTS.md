@@ -14,8 +14,8 @@ In-place, zero-extra-space archive extractor (`zeroextract/`, Python `>=3.9`, ze
 | [zeroextract/](zeroextract/__init__.py) | Core package (`app/`, `cli/`, `formats/`, `fs/`, `safety/`) |
 | [tests/](tests/run_e2e_tests.py) | Unit suite (`tests/unit/`) and 4-tier E2E suite (`tests/e2e/`) |
 | [scripts/release.py](scripts/release.py) | Version bump, metadata verification, PyInstaller smoke & git release helper |
-| [docs/index.html](docs/index.html) | Vercel static site (vanilla HTML/CSS/JS — currently V14 Daylight Atelier) |
-| [previews/CONTEXT.md](previews/CONTEXT.md) | Isolated archive of all website versions (`classic-live`, `v1`–`v16`; locked: `classic-live`, `v12`, `v14`) |
+| [docs/index.html](docs/index.html) | Vercel static site (vanilla HTML/CSS/JS — currently V16 Tactile Green Grid) |
+| [previews/CONTEXT.md](previews/CONTEXT.md) | Isolated archive of all website versions (`classic-live`, `v1`–`v16`; locked: `classic-live`, `v12`, `v14`, `v16`) |
 
 ## Route by Task
 

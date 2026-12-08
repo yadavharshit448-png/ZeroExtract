@@ -8,6 +8,7 @@
   var nowFn = typeof performance !== 'undefined' && performance && typeof performance.now === 'function' ? function () { return performance.now(); } : function () { return Date.now(); };
   var raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : function () { return 0; });
   var caf = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : (window.cancelAnimationFrame ? window.cancelAnimationFrame.bind(window) : function () {});
+  var tactileAudio = null;
 
   /* 0. Scroll Progress */
   var scrollProg = document.getElementById('scroll-progress');
@@ -118,237 +119,1166 @@
     }
   })();
 
-  /* 2. Daylight Three.js WaveGridBackground */
-  (function initWaveGrid() {
-    var canvas = document.getElementById('wave-grid-canvas');
-    if (!canvas || typeof THREE === 'undefined') return;
-    var renderer;
-    try {
-      renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true });
-    } catch (err) { return; }
+  /* 2. V16 Static Tactile Green Grid (Voxel Grass, Pixels, Minecraft Grass, Lego Pieces) + Circular Click Wave & Web Audio Synth */
+  (function initTactileGreenGrid() {
+    var canvas2d = document.getElementById('tactile-grid-canvas');
+    var canvas3d = document.getElementById('voxel-grass-canvas');
+    var heroStage = document.querySelector('.hero-stage');
+    var styleBtns = Array.from(document.querySelectorAll('[data-grid-style]'));
+    var soundBtn = document.getElementById('v16-sound-toggle');
+    var soundLabel = document.getElementById('v16-sound-label');
+    var hintEl = document.getElementById('v16-grid-hint');
+    if (!canvas2d || !heroStage) return;
 
-    var GRID = 30;
-    var CUBE_W = 0.82, CUBE_H = 2.6, GAP = 0.05;
-    var SPACING = CUBE_W + GAP;
-    var BOUNDS = GRID * SPACING;
-    var MAX_TRAIL = 24;
-
-    var scene = new THREE.Scene();
-    var camera = new THREE.PerspectiveCamera(40, 1.5, 0.1, 300);
-
-    function fitCamera() {
-      var w = canvas.clientWidth || window.innerWidth;
-      var h = canvas.clientHeight || 600;
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      var vFov = THREE.MathUtils.degToRad(camera.fov) * 0.5;
-      var hFov = Math.atan(Math.tan(vFov) * camera.aspect);
-      var half = BOUNDS * 0.5;
-      return Math.min(half / Math.tan(vFov), half / Math.tan(hFov)) * 0.86 + CUBE_H * 0.45;
-    }
-
-    var camRadius = fitCamera();
-    var mouse = new THREE.Vector2(0, 0);
-    var lerpedMouse = new THREE.Vector2(0, 0);
-
-    function positionCamera(mx, my) {
-      var alpha = my * Math.PI * 0.03 + 0.16;
-      var beta = mx * Math.PI * 0.05;
-      camera.position.set(
-        -camRadius * Math.cos(alpha) * Math.sin(beta),
-        camRadius * Math.cos(alpha) * Math.cos(beta),
-        camRadius * Math.sin(alpha)
-      );
-      camera.up.set(0, 0, -1);
-      camera.lookAt(0, 0, 0);
-    }
-    positionCamera(0, 0);
-
-    scene.add(new THREE.AmbientLight(0xffffff, 0.92));
-    var keyLight = new THREE.DirectionalLight(0x93c5fd, 1.35);
-    keyLight.position.set(-16, 14, 8);
-    scene.add(keyLight);
-    var fillLight = new THREE.DirectionalLight(0x34d399, 0.65);
-    fillLight.position.set(14, 10, -8);
-    scene.add(fillLight);
-
-    var trailVecs = [];
-    for (var ti = 0; ti < MAX_TRAIL; ti++) trailVecs.push(new THREE.Vector4(0, 0, 99, 0));
-
-    var uniforms = {
-      uTrails: { value: trailVecs },
-      uTrailCount: { value: 0 },
-      uWaveSpeed: { value: 6.0 },
-      uWaveFreq: { value: 1.25 },
-      uWaveWidth: { value: 3.1 },
-      uFadeTime: { value: 2.0 },
-      uAmplitude: { value: 0.6 },
-      uMaxHeight: { value: 0.62 },
-      uColorBase: { value: new THREE.Color('#EEF4FB') },
-      uColorHigh: { value: new THREE.Color('#0284C7') }
+    var STYLES = {
+      'voxel-grass': 'Hover to press 3D voxel grass columns or click to send a circular wave',
+      pixels: 'Hover to press the green pixels or click to send a circular wave',
+      'mc-grass': 'Hover to crunch the grass blocks or click to send a circular wave',
+      lego: 'Hover to snap the green LEGO studs down or click to send a circular wave'
     };
 
-    var count = GRID * GRID;
-    var geo = new THREE.BoxGeometry(CUBE_W, CUBE_H, CUBE_W);
-    var offAttr = new THREE.InstancedBufferAttribute(new Float32Array(count * 2), 2);
-    geo.setAttribute('aOffset', offAttr);
+    var activeStyle = 'voxel-grass';
+    var soundEnabled = true;
+    var audioCtx = null;
+    var noiseBuffer = null;
+    var lastSoundAt = 0;
 
-    var mat = new THREE.MeshPhongMaterial({ color: 0xffffff, shininess: 30 });
-    mat.onBeforeCompile = function (shader) {
-      Object.assign(shader.uniforms, uniforms);
-      shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', [
-          '#include <common>',
-          'varying float vHeight;',
-          'attribute vec2 aOffset;',
-          'uniform vec4 uTrails[24];',
-          'uniform int uTrailCount;',
-          'uniform float uWaveSpeed;',
-          'uniform float uWaveFreq;',
-          'uniform float uWaveWidth;',
-          'uniform float uFadeTime;',
-          'uniform float uAmplitude;',
-          'uniform float uMaxHeight;'
-        ].join('\n'))
-        .replace('#include <begin_vertex>', [
-          '#include <begin_vertex>',
-          'vHeight = 0.0;',
-          'if (position.y > 0.0) {',
-          '  float waveHeight = 0.0;',
-          '  float totalWeight = 0.0;',
-          '  for (int i = 0; i < 24; i++) {',
-          '    if (i >= uTrailCount) break;',
-          '    vec4 td = uTrails[i];',
-          '    float dist = length(aOffset - td.xy);',
-          '    float wavefront = uWaveSpeed * td.z;',
-          '    float relDist = dist - wavefront;',
-          '    float win = exp(-(relDist * relDist) / (uWaveWidth * uWaveWidth));',
-          '    float fade = exp(-td.z / uFadeTime);',
-          '    float atten = 1.0 / (1.0 + dist * 0.09);',
-          '    float w = fade * win * atten * td.w;',
-          '    waveHeight += w * cos(uWaveFreq * relDist);',
-          '    totalWeight += w;',
-          '  }',
-          '  waveHeight /= max(totalWeight, 1.0);',
-          '  float disp = clamp(waveHeight * uAmplitude, -uMaxHeight, uMaxHeight);',
-          '  transformed.y += disp;',
-          '  vHeight = disp;',
-          '}'
-        ].join('\n'));
-
-      shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', [
-          '#include <common>',
-          'varying float vHeight;',
-          'uniform vec3 uColorBase;',
-          'uniform vec3 uColorHigh;',
-          'uniform float uMaxHeight;'
-        ].join('\n'))
-        .replace('#include <color_fragment>', [
-          '#include <color_fragment>',
-          'float t = clamp(abs(vHeight) / max(uMaxHeight, 0.001), 0.0, 1.0);',
-          'diffuseColor.rgb = mix(uColorBase, uColorHigh, t);'
-        ].join('\n'));
-    };
-
-    var mesh = new THREE.InstancedMesh(geo, mat, count);
-    var dummy = new THREE.Object3D();
-    var offset = ((GRID - 1) * SPACING) * 0.5;
-    for (var i = 0; i < GRID; i++) {
-      for (var j = 0; j < GRID; j++) {
-        var idx = i * GRID + j;
-        var x = i * SPACING - offset;
-        var z = j * SPACING - offset;
-        dummy.position.set(x, 0, z);
-        dummy.updateMatrix();
-        mesh.setMatrixAt(idx, dummy.matrix);
-        offAttr.setXY(idx, x, z);
+    function updateSoundUI() {
+      if (!soundBtn || !soundLabel) return;
+      soundBtn.setAttribute('aria-pressed', String(soundEnabled));
+      soundBtn.classList.toggle('is-muted', !soundEnabled);
+      if (!soundEnabled) {
+        soundBtn.classList.remove('is-armed');
+        soundLabel.textContent = 'Sound: Muted';
+      } else if (audioCtx && audioCtx.state === 'running') {
+        soundBtn.classList.add('is-armed');
+        soundLabel.textContent = 'Sound: On';
+      } else {
+        soundBtn.classList.remove('is-armed');
+        soundLabel.textContent = 'Sound: Click Anywhere to Arm';
       }
     }
-    mesh.instanceMatrix.needsUpdate = true;
-    offAttr.needsUpdate = true;
-    scene.add(mesh);
 
-    var rayPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(BOUNDS * 1.4, BOUNDS * 1.4),
-      new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, visible: false })
-    );
-    rayPlane.rotation.x = -Math.PI / 2;
-    rayPlane.updateMatrixWorld(true);
-    var raycaster = new THREE.Raycaster();
-    var pointerNDC = new THREE.Vector2();
-    var trail = [];
-    var lastPt = null, idleTimer = 0, autoTimer = 1.2;
-
-    function pushRipple(x, z, s) {
-      if (trail.length >= MAX_TRAIL) trail.shift();
-      trail.push({ x: x, z: z, age: 0, s: s });
+    function ensureAudioContext(fromGesture) {
+      if (!soundEnabled) return null;
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      if (!audioCtx) {
+        try {
+          audioCtx = new AC();
+          var sr = audioCtx.sampleRate || 44100;
+          var len = Math.floor(sr * 0.12);
+          noiseBuffer = audioCtx.createBuffer(1, len, sr);
+          var ch = noiseBuffer.getChannelData(0);
+          var prev = 0;
+          for (var i = 0; i < len; i++) {
+            var white = Math.random() * 2 - 1;
+            prev = (prev + 0.08 * white) / 1.08;
+            ch[i] = white * 0.68 + prev * 0.82;
+          }
+        } catch (e) {
+          audioCtx = null;
+          return null;
+        }
+      }
+      if (fromGesture && audioCtx && audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
+        audioCtx.resume().then(updateSoundUI).catch(function () {});
+      }
+      updateSoundUI();
+      return audioCtx;
     }
-    pushRipple(0, 0, 1.0);
 
-    var heroStage = document.querySelector('.hero-stage');
-    if (heroStage) {
-      heroStage.addEventListener('pointermove', function (e) {
-        var rect = canvas.getBoundingClientRect();
-        if (!rect.width || !rect.height) return;
-        pointerNDC.set(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
-        mouse.copy(pointerNDC);
-        raycaster.setFromCamera(pointerNDC, camera);
-        var hits = raycaster.intersectObject(rayPlane);
-        if (hits.length) {
-          var p = hits[0].point;
-          if (!lastPt || Math.hypot(p.x - lastPt.x, p.z - lastPt.z) > 0.35) {
-            pushRipple(p.x, p.z, 1.0);
-            lastPt = { x: p.x, z: p.z };
-            idleTimer = 0;
+    function playPressSound(styleName, normX, seedVal, strength, delaySec, bypassCooldown) {
+      if (!soundEnabled) return;
+      var nowMs = nowFn();
+      if (!bypassCooldown && nowMs - lastSoundAt < 26) return;
+      var ctx = ensureAudioContext(false);
+      if (!ctx || ctx.state !== 'running') return;
+      if (!bypassCooldown) lastSoundAt = nowMs;
+
+      var t = ctx.currentTime + (delaySec || 0);
+      var vol = Math.min(0.24, Math.max(0.05, 0.16 * (strength || 1)));
+      var out = ctx.createGain();
+      out.gain.setValueAtTime(vol, t);
+      if (typeof ctx.createStereoPanner === 'function') {
+        var pan = ctx.createStereoPanner();
+        pan.pan.setValueAtTime(Math.max(-0.45, Math.min(0.45, ((normX || 0.5) - 0.5) * 0.85)), t);
+        out.connect(pan);
+        pan.connect(ctx.destination);
+      } else {
+        out.connect(ctx.destination);
+      }
+
+      var scale = [0, 2, 4, 7, 9, 12];
+      var deg = scale[Math.floor((seedVal || 0.4) * scale.length) % scale.length];
+      var pitchRatio = Math.pow(2, deg / 12);
+
+      if (styleName === 'lego') {
+        // Crisp ABS plastic snap + bright resin click
+        var osc = ctx.createOscillator();
+        var g = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(760 * pitchRatio, t);
+        osc.frequency.exponentialRampToValueAtTime(340 * pitchRatio, t + 0.028);
+        g.gain.setValueAtTime(0.55, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.032);
+        osc.connect(g);
+        g.connect(out);
+        osc.start(t);
+        osc.stop(t + 0.035);
+
+        if (noiseBuffer) {
+          var src = ctx.createBufferSource();
+          src.buffer = noiseBuffer;
+          var bp = ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.setValueAtTime(2700, t);
+          bp.Q.setValueAtTime(3.0, t);
+          var ng = ctx.createGain();
+          ng.gain.setValueAtTime(0.72, t);
+          ng.gain.exponentialRampToValueAtTime(0.001, t + 0.02);
+          src.connect(bp);
+          bp.connect(ng);
+          ng.connect(out);
+          src.start(t);
+          src.stop(t + 0.024);
+        }
+      } else if (styleName === 'mc-grass') {
+        // Classic Minecraft grass step/place: multi-grain crunchy grass-blade rustle + soft dirt thud
+        var thud = ctx.createOscillator();
+        var tg = ctx.createGain();
+        thud.type = 'triangle';
+        thud.frequency.setValueAtTime(145 + (seedVal || 0.5) * 30, t);
+        thud.frequency.exponentialRampToValueAtTime(58, t + 0.045);
+        tg.gain.setValueAtTime(0.58, t);
+        tg.gain.exponentialRampToValueAtTime(0.001, t + 0.048);
+        thud.connect(tg);
+        tg.connect(out);
+        thud.start(t);
+        thud.stop(t + 0.052);
+
+        if (noiseBuffer) {
+          var grains = [
+            { at: 0.0, freq: 2350, q: 1.8, dur: 0.028, gain: 0.72 },
+            { at: 0.015, freq: 1450, q: 1.5, dur: 0.032, gain: 0.85 },
+            { at: 0.031, freq: 2800, q: 2.1, dur: 0.024, gain: 0.55 }
+          ];
+          for (var gi = 0; gi < grains.length; gi++) {
+            var gr = grains[gi];
+            var gSrc = ctx.createBufferSource();
+            gSrc.buffer = noiseBuffer;
+            var gFilt = ctx.createBiquadFilter();
+            gFilt.type = 'bandpass';
+            gFilt.frequency.setValueAtTime(gr.freq + (seedVal || 0.5) * 280, t + gr.at);
+            gFilt.Q.setValueAtTime(gr.q, t + gr.at);
+            var gGain = ctx.createGain();
+            gGain.gain.setValueAtTime(gr.gain, t + gr.at);
+            gGain.gain.exponentialRampToValueAtTime(0.001, t + gr.at + gr.dur);
+            gSrc.connect(gFilt);
+            gFilt.connect(gGain);
+            gGain.connect(out);
+            gSrc.start(t + gr.at, gi * 0.02, gr.dur + 0.005);
+            gSrc.stop(t + gr.at + gr.dur + 0.005);
           }
         }
-      }, { passive: true });
+      } else if (styleName === 'voxel-grass') {
+        // Warm hollow voxel wood/grass tap
+        var vOsc = ctx.createOscillator();
+        var vg = ctx.createGain();
+        vOsc.type = 'triangle';
+        vOsc.frequency.setValueAtTime(320 * pitchRatio, t);
+        vOsc.frequency.exponentialRampToValueAtTime(155 * pitchRatio, t + 0.046);
+        vg.gain.setValueAtTime(0.7, t);
+        vg.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+        vOsc.connect(vg);
+        vg.connect(out);
+        vOsc.start(t);
+        vOsc.stop(t + 0.054);
+      } else {
+        // 'pixels': tactile mechanical key-switch pop + harmonic marimba click
+        var pOsc = ctx.createOscillator();
+        var pg = ctx.createGain();
+        pOsc.type = 'sine';
+        pOsc.frequency.setValueAtTime(480 * pitchRatio, t);
+        pOsc.frequency.exponentialRampToValueAtTime(210 * pitchRatio, t + 0.036);
+        pg.gain.setValueAtTime(0.68, t);
+        pg.gain.exponentialRampToValueAtTime(0.001, t + 0.04);
+        pOsc.connect(pg);
+        pg.connect(out);
+        pOsc.start(t);
+        pOsc.stop(t + 0.044);
+
+        var tickOsc = ctx.createOscillator();
+        var tickG = ctx.createGain();
+        tickOsc.type = 'square';
+        tickOsc.frequency.setValueAtTime(1600, t);
+        tickG.gain.setValueAtTime(0.14, t);
+        tickG.gain.exponentialRampToValueAtTime(0.001, t + 0.008);
+        tickOsc.connect(tickG);
+        tickG.connect(out);
+        tickOsc.start(t);
+        tickOsc.stop(t + 0.01);
+      }
     }
 
-    function resize() {
-      var w = Math.max(1, canvas.clientWidth);
-      var h = Math.max(1, canvas.clientHeight);
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-      renderer.setSize(w, h, false);
-      camRadius = fitCamera();
+    function playRingCascadeSound(styleName, normX, ringIdx, maxRings) {
+      if (!soundEnabled) return;
+      var ctx = ensureAudioContext(false);
+      if (!ctx || ctx.state !== 'running') return;
+      var falloff = Math.max(0.24, 1.0 - (ringIdx / Math.max(1, maxRings)) * 0.72);
+      var count = ringIdx === 0 ? 1 : Math.min(4, 1 + Math.floor(ringIdx * 0.5));
+      for (var k = 0; k < count; k++) {
+        var frac = count === 1 ? 0 : (k / (count - 1) - 0.5) * 0.36;
+        var panX = Math.max(0.05, Math.min(0.95, normX + frac));
+        var pitchSeed = ((ringIdx + k * 2) % 6) / 6;
+        playPressSound(styleName, panX, pitchSeed, 0.75 * falloff, k * 0.012, true);
+      }
     }
-    window.addEventListener('resize', resize);
-    resize();
 
-    var inHero = true, lastNow = performance.now();
-    if ('IntersectionObserver' in window) {
-      new IntersectionObserver(function (entries) { inHero = entries[0].isIntersecting; }, { rootMargin: '120px' }).observe(canvas);
+    function routeWithPan(ctx, vol, normX, atTime) {
+      var out = ctx.createGain();
+      out.gain.setValueAtTime(vol, atTime);
+      if (typeof ctx.createStereoPanner === 'function') {
+        var pan = ctx.createStereoPanner();
+        pan.pan.setValueAtTime(Math.max(-0.5, Math.min(0.5, ((normX || 0.5) - 0.5) * 0.9)), atTime);
+        out.connect(pan);
+        pan.connect(ctx.destination);
+      } else {
+        out.connect(ctx.destination);
+      }
+      return out;
     }
 
-    function tick(now) {
-      var dt = Math.min((now - lastNow) / 1000, 0.05);
-      lastNow = now;
-      if (inHero && !document.hidden) {
-        if (!reduced) {
-          for (var k = trail.length - 1; k >= 0; k--) {
-            trail[k].age += dt;
-            if (trail[k].age > 6.0) trail.splice(k, 1);
+    var lastHoverSoundAt = 0;
+    function playPixelHoverTick(normX, seedVal) {
+      if (!soundEnabled) return;
+      var nowMs = nowFn();
+      if (nowMs - lastHoverSoundAt < 48) return;
+      var ctx = ensureAudioContext(false);
+      if (!ctx || ctx.state !== 'running') return;
+      lastHoverSoundAt = nowMs;
+
+      var t = ctx.currentTime;
+      var out = routeWithPan(ctx, 0.065, normX, t);
+      var freq = 860 + (seedVal || 0.5) * 340;
+      var osc = ctx.createOscillator();
+      var g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.62, t + 0.022);
+      g.gain.setValueAtTime(0.65, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.024);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(t);
+      osc.stop(t + 0.028);
+    }
+
+    function playPixelRevealCascade(normX) {
+      if (!soundEnabled) return;
+      var ctx = ensureAudioContext(true);
+      if (!ctx) return;
+      var fire = function () {
+        if (ctx.state !== 'running') return;
+        var base = ctx.currentTime;
+        var notes = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51];
+        for (var i = 0; i < notes.length; i++) {
+          var t = base + i * 0.044;
+          var spread = Math.max(0.08, Math.min(0.92, (normX || 0.5) + ((i % 3) - 1) * 0.16));
+          var out = routeWithPan(ctx, 0.13 - i * 0.009, spread, t);
+          var osc = ctx.createOscillator();
+          var g = ctx.createGain();
+          osc.type = i < 2 ? 'triangle' : 'sine';
+          osc.frequency.setValueAtTime(notes[i], t);
+          osc.frequency.exponentialRampToValueAtTime(notes[i] * 0.72, t + 0.048);
+          g.gain.setValueAtTime(0.62, t);
+          g.gain.exponentialRampToValueAtTime(0.001, t + 0.052);
+          osc.connect(g);
+          g.connect(out);
+          osc.start(t);
+          osc.stop(t + 0.056);
+
+          if (noiseBuffer) {
+            var nSrc = ctx.createBufferSource();
+            nSrc.buffer = noiseBuffer;
+            var bp = ctx.createBiquadFilter();
+            bp.type = 'bandpass';
+            bp.frequency.setValueAtTime(1900 + i * 240, t);
+            bp.Q.setValueAtTime(2.6, t);
+            var ng = ctx.createGain();
+            ng.gain.setValueAtTime(0.45, t);
+            ng.gain.exponentialRampToValueAtTime(0.001, t + 0.018);
+            nSrc.connect(bp);
+            bp.connect(ng);
+            ng.connect(out);
+            nSrc.start(t, (i * 0.011) % 0.08, 0.022);
+            nSrc.stop(t + 0.024);
           }
-          idleTimer += dt;
-          if (idleTimer > 1.8) {
-            autoTimer += dt;
-            if (autoTimer > 1.35) {
-              pushRipple((Math.random() - 0.5) * BOUNDS * 0.55, (Math.random() - 0.5) * BOUNDS * 0.55, 0.9);
-              autoTimer = 0;
+        }
+      };
+      if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+        ctx.resume().then(function () { updateSoundUI(); fire(); }).catch(function () {});
+      } else {
+        fire();
+      }
+    }
+
+    function playPixelSealSound(normX) {
+      if (!soundEnabled) return;
+      var ctx = ensureAudioContext(true);
+      if (!ctx || ctx.state !== 'running') return;
+      var base = ctx.currentTime;
+      var notes = [880.0, 659.25, 493.88];
+      for (var i = 0; i < notes.length; i++) {
+        var t = base + i * 0.036;
+        var out = routeWithPan(ctx, 0.10, normX || 0.7, t);
+        var osc = ctx.createOscillator();
+        var g = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(notes[i], t);
+        osc.frequency.exponentialRampToValueAtTime(notes[i] * 0.68, t + 0.038);
+        g.gain.setValueAtTime(0.55, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.04);
+        osc.connect(g);
+        g.connect(out);
+        osc.start(t);
+        osc.stop(t + 0.044);
+      }
+    }
+
+    var lastGlideAt = 0;
+    function playGlideSwitchSound(cellIdx, totalCells, normX) {
+      if (!soundEnabled) return;
+      var nowMs = nowFn();
+      if (nowMs - lastGlideAt < 28) return;
+      var ctx = ensureAudioContext(false);
+      if (!ctx || ctx.state !== 'running') return;
+      lastGlideAt = nowMs;
+
+      var t = ctx.currentTime;
+      var scale = [0, 2, 4, 7, 9, 12, 14, 16];
+      var deg = scale[Math.max(0, cellIdx) % scale.length];
+      var freq = 392.0 * Math.pow(2, deg / 12);
+      var out = routeWithPan(ctx, 0.14, normX, t);
+
+      var osc = ctx.createOscillator();
+      var g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.86, t + 0.055);
+      g.gain.setValueAtTime(0.62, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(t);
+      osc.stop(t + 0.065);
+
+      var clickOsc = ctx.createOscillator();
+      var cg = ctx.createGain();
+      clickOsc.type = 'triangle';
+      clickOsc.frequency.setValueAtTime(1650 + (cellIdx % 4) * 140, t);
+      clickOsc.frequency.exponentialRampToValueAtTime(720, t + 0.015);
+      cg.gain.setValueAtTime(0.32, t);
+      cg.gain.exponentialRampToValueAtTime(0.001, t + 0.018);
+      clickOsc.connect(cg);
+      cg.connect(out);
+      clickOsc.start(t);
+      clickOsc.stop(t + 0.02);
+    }
+
+    var lastAsmrAt = 0;
+    function playAsmrPixelTap(normX, seedVal, strength, delaySec, bypassCooldown) {
+      if (!soundEnabled) return;
+      var nowMs = nowFn();
+      if (!bypassCooldown && nowMs - lastAsmrAt < 28) return;
+      var ctx = ensureAudioContext(false);
+      if (!ctx || ctx.state !== 'running') return;
+      if (!bypassCooldown) lastAsmrAt = nowMs;
+
+      var t = ctx.currentTime + (delaySec || 0);
+      var scale = [0, 2, 4, 7, 9, 12];
+      var deg = scale[Math.floor((seedVal || 0.4) * scale.length) % scale.length];
+      var ratio = Math.pow(2, deg / 12);
+      var vol = Math.min(0.20, Math.max(0.045, 0.14 * (strength || 1)));
+      var out = routeWithPan(ctx, vol, normX, t);
+
+      // Ceramic keycap ASMR thock + gentle bell resonance
+      var body = ctx.createOscillator();
+      var bg = ctx.createGain();
+      body.type = 'sine';
+      body.frequency.setValueAtTime(360 * ratio, t);
+      body.frequency.exponentialRampToValueAtTime(150 * ratio, t + 0.036);
+      bg.gain.setValueAtTime(0.70, t);
+      bg.gain.exponentialRampToValueAtTime(0.001, t + 0.04);
+      body.connect(bg);
+      bg.connect(out);
+      body.start(t);
+      body.stop(t + 0.044);
+
+      if (noiseBuffer) {
+        var src = ctx.createBufferSource();
+        src.buffer = noiseBuffer;
+        var bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(2150 * ratio, t);
+        bp.Q.setValueAtTime(3.2, t);
+        var ng = ctx.createGain();
+        ng.gain.setValueAtTime(0.42, t);
+        ng.gain.exponentialRampToValueAtTime(0.001, t + 0.015);
+        src.connect(bp);
+        bp.connect(ng);
+        ng.connect(out);
+        src.start(t);
+        src.stop(t + 0.018);
+      }
+    }
+
+    function playAsmrRingSound(normX, ringIdx, maxRings) {
+      if (!soundEnabled) return;
+      var ctx = ensureAudioContext(false);
+      if (!ctx || ctx.state !== 'running') return;
+      var falloff = Math.max(0.26, 1.0 - (ringIdx / Math.max(1, maxRings)) * 0.72);
+      var count = ringIdx === 0 ? 1 : Math.min(3, 1 + Math.floor(ringIdx * 0.45));
+      for (var k = 0; k < count; k++) {
+        var frac = count === 1 ? 0 : (k / (count - 1) - 0.5) * 0.34;
+        var panX = Math.max(0.06, Math.min(0.94, normX + frac));
+        var pitchSeed = ((ringIdx + k * 2) % 6) / 6;
+        playAsmrPixelTap(panX, pitchSeed, 0.75 * falloff, k * 0.014, true);
+      }
+    }
+
+    tactileAudio = {
+      arm: function () { return ensureAudioContext(true); },
+      isEnabled: function () { return soundEnabled; },
+      playPress: playPressSound,
+      playPixelHover: playPixelHoverTick,
+      playPixelReveal: playPixelRevealCascade,
+      playPixelSeal: playPixelSealSound,
+      playGlideStep: playGlideSwitchSound,
+      playAsmrPixel: playAsmrPixelTap,
+      playAsmrRing: playAsmrRingSound
+    };
+
+    if (soundBtn) {
+      soundBtn.addEventListener('click', function () {
+        soundEnabled = !soundEnabled;
+        if (soundEnabled) {
+          ensureAudioContext(true);
+          playPressSound(activeStyle, 0.5, 0.5, 1.0, 0, true);
+        } else {
+          updateSoundUI();
+        }
+      });
+    }
+    if (typeof document.addEventListener === 'function') {
+      var unlockOnce = function () {
+        if (soundEnabled && (!audioCtx || audioCtx.state !== 'running')) {
+          ensureAudioContext(true);
+        }
+      };
+      document.addEventListener('pointerdown', unlockOnce, { passive: true });
+      document.addEventListener('keydown', unlockOnce, { passive: true });
+    }
+    updateSoundUI();
+
+    /* ---------- 2D Tactile Grid Engine (Pixels / Minecraft Grass / Lego Pieces) ---------- */
+    var ctx2d = canvas2d.getContext('2d');
+    var cols = 0, rows = 0, cellSize = 40, gridOffX = 0, gridOffY = 0;
+    var cells = [];
+    var hovered2d = -1;
+    var needsDraw2d = true;
+    var mcSprites = [];
+    var waves2d = [];
+
+    function hashCell(c, r) {
+      var h = Math.sin(c * 127.1 + r * 311.7) * 43758.5453123;
+      return h - Math.floor(h);
+    }
+
+    var PIXEL_PALETTE = [
+      { top: '#D1FAE5', side: '#6EE7B7', press: '#6EE7B7' },
+      { top: '#BBF7D0', side: '#4ADE80', press: '#4ADE80' },
+      { top: '#A7F3D0', side: '#34D399', press: '#34D399' },
+      { top: '#86EFAC', side: '#22C55E', press: '#22C55E' },
+      { top: '#6EE7B7', side: '#10B981', press: '#10B981' },
+      { top: '#DCFCE7', side: '#86EFAC', press: '#4ADE80' }
+    ];
+    var LEGO_PALETTE = [
+      { top: '#22C55E', stud: '#4ADE80', side: '#15803D', rim: '#86EFAC' },
+      { top: '#16A34A', stud: '#22C55E', side: '#166534', rim: '#4ADE80' },
+      { top: '#4ADE80', stud: '#86EFAC', side: '#16A34A', rim: '#BBF7D0' },
+      { top: '#10B981', stud: '#34D399', side: '#047857', rim: '#A7F3D0' }
+    ];
+    var MC_GREENS = ['#5BB530', '#4EA527', '#6EC53F', '#3F8E1E', '#7CD14B', '#54AD2B'];
+
+    function buildMcSprites() {
+      mcSprites = [];
+      var pxCount = 6;
+      var sub = 4;
+      var inner = pxCount * sub; // exact 24x24 integer sprite, zero subpixel gaps
+      for (var v = 0; v < 8; v++) {
+        var off = document.createElement('canvas');
+        off.width = inner;
+        off.height = inner;
+        var oc = off.getContext('2d');
+        oc.fillStyle = '#4EA527';
+        oc.fillRect(0, 0, inner, inner);
+        for (var py = 0; py < pxCount; py++) {
+          for (var px = 0; px < pxCount; px++) {
+            var n = hashCell(px + v * 13, py + v * 29);
+            oc.fillStyle = MC_GREENS[Math.floor(n * MC_GREENS.length)];
+            oc.fillRect(px * sub, py * sub, sub, sub);
+          }
+        }
+        oc.strokeStyle = 'rgba(20, 83, 45, 0.32)';
+        oc.lineWidth = 1;
+        oc.strokeRect(0.5, 0.5, inner - 1, inner - 1);
+        mcSprites.push(off);
+      }
+    }
+
+    function rebuildGrid2d() {
+      var w = Math.max(1, canvas2d.clientWidth || heroStage.clientWidth);
+      var h = Math.max(1, canvas2d.clientHeight || heroStage.clientHeight);
+      var dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas2d.width = Math.floor(w * dpr);
+      canvas2d.height = Math.floor(h * dpr);
+      if (ctx2d) ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      cellSize = w < 640 ? 34 : 42;
+      cols = Math.ceil(w / cellSize) + 1;
+      rows = Math.ceil(h / cellSize) + 1;
+      gridOffX = Math.floor((w - cols * cellSize) * 0.5);
+      gridOffY = Math.floor((h - rows * cellSize) * 0.5);
+
+      cells = new Array(cols * rows);
+      for (var r = 0; r < rows; r++) {
+        for (var c = 0; c < cols; c++) {
+          var seed = hashCell(c, r);
+          cells[r * cols + c] = {
+            press: 0,
+            vel: 0,
+            seed: seed,
+            variant: Math.floor(seed * 8),
+            pPal: PIXEL_PALETTE[Math.floor(seed * PIXEL_PALETTE.length)],
+            lPal: LEGO_PALETTE[Math.floor(seed * LEGO_PALETTE.length)]
+          };
+        }
+      }
+      buildMcSprites();
+      hovered2d = -1;
+      waves2d = [];
+      needsDraw2d = true;
+    }
+
+    function roundRectPath(c, x, y, w, h, rad) {
+      var r = Math.min(rad, w * 0.5, h * 0.5);
+      c.beginPath();
+      c.moveTo(x + r, y);
+      c.arcTo(x + w, y, x + w, y + h, r);
+      c.arcTo(x + w, y + h, x, y + h, r);
+      c.arcTo(x, y + h, x, y, r);
+      c.arcTo(x, y, x + w, y, r);
+      c.closePath();
+    }
+
+    function draw2d() {
+      if (!ctx2d || activeStyle === 'voxel-grass') return;
+      var w = canvas2d.clientWidth || heroStage.clientWidth;
+      var h = canvas2d.clientHeight || heroStage.clientHeight;
+      ctx2d.clearRect(0, 0, w, h);
+
+      // Calm green baseplate
+      if (activeStyle === 'lego') ctx2d.fillStyle = '#DCFCE7';
+      else if (activeStyle === 'mc-grass') ctx2d.fillStyle = '#2B461A';
+      else ctx2d.fillStyle = '#ECFDF5';
+      ctx2d.fillRect(0, 0, w, h);
+
+      var gap = activeStyle === 'mc-grass' ? 1 : 4;
+      var box = cellSize - gap;
+      var maxDepth = activeStyle === 'mc-grass' ? 6 : 5;
+
+      for (var r = 0; r < rows; r++) {
+        for (var c = 0; c < cols; c++) {
+          var cell = cells[r * cols + c];
+          var p = Math.max(0, Math.min(1, cell.press));
+          var x = gridOffX + c * cellSize + gap * 0.5;
+          var y = gridOffY + r * cellSize + gap * 0.5;
+          var drop = p * maxDepth;
+
+          if (activeStyle === 'lego') {
+            var lp = cell.lPal;
+            roundRectPath(ctx2d, x, y + 2, box, box, 5);
+            ctx2d.fillStyle = 'rgba(20, 83, 45, 0.22)';
+            ctx2d.fill();
+
+            if (maxDepth - drop > 0.4) {
+              roundRectPath(ctx2d, x, y + drop, box, box + (maxDepth - drop), 5);
+              ctx2d.fillStyle = lp.side;
+              ctx2d.fill();
+            }
+
+            roundRectPath(ctx2d, x, y + drop, box, box, 5);
+            ctx2d.fillStyle = lp.top;
+            ctx2d.fill();
+            ctx2d.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+            ctx2d.lineWidth = 1;
+            ctx2d.stroke();
+
+            var cx = x + box * 0.5;
+            var cy = y + drop + box * 0.5;
+            var sr = box * 0.25;
+            ctx2d.beginPath();
+            ctx2d.arc(cx, cy + 2.2 - p * 1.1, sr, 0, Math.PI * 2);
+            ctx2d.fillStyle = lp.side;
+            ctx2d.fill();
+
+            ctx2d.beginPath();
+            ctx2d.arc(cx, cy - 0.6 + p * 0.5, sr, 0, Math.PI * 2);
+            ctx2d.fillStyle = lp.stud;
+            ctx2d.fill();
+
+            ctx2d.beginPath();
+            ctx2d.arc(cx - sr * 0.22, cy - 0.9 + p * 0.5 - sr * 0.22, sr * 0.48, 0, Math.PI * 2);
+            ctx2d.fillStyle = lp.rim;
+            ctx2d.globalAlpha = 0.55;
+            ctx2d.fill();
+            ctx2d.globalAlpha = 1;
+
+            if (p > 0.05) {
+              roundRectPath(ctx2d, x, y + drop, box, box, 5);
+              ctx2d.fillStyle = 'rgba(20, 83, 45, ' + (p * 0.18).toFixed(3) + ')';
+              ctx2d.fill();
+            }
+          } else if (activeStyle === 'mc-grass') {
+            ctx2d.fillStyle = '#5C371D';
+            ctx2d.fillRect(x, y, box, box + maxDepth);
+            if (p > 0.02) {
+              ctx2d.fillStyle = '#7C4D2B';
+              ctx2d.fillRect(x + 1, y + 1, box - 2, drop + 2);
+            }
+            ctx2d.fillStyle = '#7C4D2B';
+            ctx2d.fillRect(x, y + drop, box, box + Math.max(0, maxDepth - drop));
+
+            var sprite = mcSprites[cell.variant];
+            if (sprite) {
+              var prevSmooth = ctx2d.imageSmoothingEnabled;
+              ctx2d.imageSmoothingEnabled = false;
+              ctx2d.drawImage(sprite, Math.round(x), Math.round(y + drop), Math.round(box), Math.round(box));
+              ctx2d.imageSmoothingEnabled = prevSmooth;
+            }
+            if (p > 0.04) {
+              ctx2d.fillStyle = 'rgba(20, 83, 45, ' + (p * 0.24).toFixed(3) + ')';
+              ctx2d.fillRect(x, y + drop, box, box);
+            }
+          } else {
+            // 'pixels': original multi-shade emerald keycap pixels
+            var pp = cell.pPal;
+            roundRectPath(ctx2d, x, y + 1.5, box, box + maxDepth - 1.5, 7);
+            ctx2d.fillStyle = 'rgba(5, 150, 105, 0.16)';
+            ctx2d.fill();
+
+            if (maxDepth - drop > 0.35) {
+              roundRectPath(ctx2d, x, y + drop, box, box + (maxDepth - drop), 7);
+              ctx2d.fillStyle = pp.side;
+              ctx2d.fill();
+            }
+
+            roundRectPath(ctx2d, x, y + drop, box, box, 7);
+            ctx2d.fillStyle = p > 0.12 ? pp.press : pp.top;
+            ctx2d.fill();
+
+            ctx2d.strokeStyle = p > 0.15 ? 'rgba(6, 95, 70, 0.32)' : 'rgba(255, 255, 255, 0.68)';
+            ctx2d.lineWidth = 1;
+            ctx2d.stroke();
+
+            if (p > 0.05) {
+              roundRectPath(ctx2d, x, y + drop, box, box, 7);
+              ctx2d.fillStyle = 'rgba(6, 95, 70, ' + (p * 0.20).toFixed(3) + ')';
+              ctx2d.fill();
             }
           }
         }
-        uniforms.uTrailCount.value = trail.length;
-        for (var m = 0; m < trail.length; m++) trailVecs[m].set(trail[m].x, trail[m].z, trail[m].age, trail[m].s);
-        lerpedMouse.x += (mouse.x - lerpedMouse.x) * 0.05;
-        lerpedMouse.y += (mouse.y - lerpedMouse.y) * 0.05;
-        positionCamera(lerpedMouse.x, lerpedMouse.y);
-        renderer.render(scene, camera);
       }
-      requestAnimationFrame(tick);
     }
-    requestAnimationFrame(tick);
+
+    function pressCell2d(idx, strength, playAudio) {
+      if (idx < 0 || idx >= cells.length) return;
+      var cell = cells[idx];
+      cell.press = Math.max(cell.press, 0.32 * strength);
+      cell.vel = Math.max(cell.vel, reduced ? 0 : 12 * strength);
+      if (reduced) cell.press = 0.9 * strength;
+      needsDraw2d = true;
+      if (playAudio) {
+        var c = idx % cols;
+        playPressSound(activeStyle, (c + 0.5) / Math.max(1, cols), cell.seed, strength, 0, false);
+      }
+    }
+
+    function spawnWave2d(col, row) {
+      waves2d.push({
+        cx: col,
+        cy: row,
+        age: 0,
+        speed: 13.0,
+        maxR: 9.5,
+        band: 1.25,
+        lastRing: -1,
+        normX: (col + 0.5) / Math.max(1, cols)
+      });
+      if (waves2d.length > 6) waves2d.shift();
+    }
+
+    /* ---------- 3D Voxel Grass Renderer (Three.js Static Grid, Uniform Green + Click Wave) ---------- */
+    var voxel = null;
+    function initVoxelGrass() {
+      if (voxel || !canvas3d || typeof THREE === 'undefined') return;
+      var renderer;
+      try {
+        renderer = new THREE.WebGLRenderer({ canvas: canvas3d, antialias: true, alpha: true });
+      } catch (e) { return; }
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+      var GRID = 27, CUBE_W = 0.921, CUBE_H = 2.8, GAP = 0.014;
+      var SPACING = CUBE_W + GAP;
+      var BOUNDS = GRID * SPACING;
+      var count = GRID * GRID;
+
+      var scene = new THREE.Scene();
+      var camera = new THREE.PerspectiveCamera(38, 1.5, 0.1, 300);
+
+      function fitCam() {
+        var w = canvas3d.clientWidth || heroStage.clientWidth || 1200;
+        var h = canvas3d.clientHeight || heroStage.clientHeight || 700;
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        var vFov = THREE.MathUtils.degToRad(camera.fov) * 0.5;
+        var hFov = Math.atan(Math.tan(vFov) * camera.aspect);
+        var half = BOUNDS * 0.5;
+        var dist = Math.min(half / Math.tan(vFov), half / Math.tan(hFov)) * 0.84 + CUBE_H * 0.45;
+        var alpha = 0.24;
+        var camY = dist * Math.cos(alpha);
+        // Snap camera Z to a row center so the view ray never plunges straight down a row gap into dirtCol
+        var camZ = Math.round((dist * Math.sin(alpha)) / SPACING) * SPACING;
+        camera.position.set(0, camY, camZ);
+        camera.up.set(0, 0, -1);
+        camera.lookAt(0, CUBE_H * 0.2, 0);
+      }
+
+      scene.background = new THREE.Color('#389E46');
+      scene.add(new THREE.AmbientLight(0xffffff, 0.86));
+      var sun = new THREE.DirectionalLight(0xfef9c3, 1.22);
+      sun.position.set(-14, 22, 10);
+      sun.castShadow = true;
+      sun.shadow.mapSize.width = 1024;
+      sun.shadow.mapSize.height = 1024;
+      sun.shadow.camera.near = 4;
+      sun.shadow.camera.far = 54;
+      var sCamR = BOUNDS * 0.62;
+      sun.shadow.camera.left = -sCamR;
+      sun.shadow.camera.right = sCamR;
+      sun.shadow.camera.top = sCamR;
+      sun.shadow.camera.bottom = -sCamR;
+      sun.shadow.bias = -0.0012;
+      sun.shadow.normalBias = 0.035;
+      scene.add(sun);
+      var bounce = new THREE.DirectionalLight(0x86efac, 0.52);
+      bounce.position.set(12, 10, -10);
+      scene.add(bounce);
+
+      var geo = new THREE.BoxGeometry(CUBE_W, CUBE_H, CUBE_W);
+      var pressArr = new Float32Array(count);
+      var velArr = new Float32Array(count);
+      var seedArr = new Float32Array(count);
+      var pressAttr = new THREE.InstancedBufferAttribute(pressArr, 1);
+      var seedAttr = new THREE.InstancedBufferAttribute(seedArr, 1);
+      geo.setAttribute('aPress', pressAttr);
+      geo.setAttribute('aSeed', seedAttr);
+
+      var mat = new THREE.MeshPhongMaterial({ color: 0xffffff, shininess: 18 });
+      mat.onBeforeCompile = function (shader) {
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', [
+            '#include <common>',
+            'attribute float aPress;',
+            'attribute float aSeed;',
+            'varying float vSeed;',
+            'varying float vPress;',
+            'varying float vLocalY;',
+            'varying float vTopFace;',
+            'varying vec2 vFaceUv;'
+          ].join('\n'))
+          .replace('#include <begin_vertex>', [
+            '#include <begin_vertex>',
+            'vSeed = aSeed;',
+            'vPress = aPress;',
+            'vLocalY = position.y;',
+            'vTopFace = normal.y;',
+            'vFaceUv = uv;',
+            'transformed.y -= aPress * 0.88;'
+          ].join('\n'));
+
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', [
+            '#include <common>',
+            'varying float vSeed;',
+            'varying float vPress;',
+            'varying float vLocalY;',
+            'varying float vTopFace;',
+            'varying vec2 vFaceUv;'
+          ].join('\n'))
+          .replace('#include <color_fragment>', [
+            '#include <color_fragment>',
+            'vec3 grassA = vec3(0.30, 0.78, 0.34);',
+            'vec3 grassB = vec3(0.13, 0.65, 0.28);',
+            'vec3 grassC = vec3(0.42, 0.85, 0.39);',
+            'vec3 dirtCol = vec3(0.49, 0.30, 0.17);',
+            'vec3 topCol = mix(grassA, grassB, vSeed);',
+            'topCol = mix(topCol, grassC, smoothstep(0.65, 0.95, vSeed));',
+            'float isGrassCap = step(0.74, vLocalY) + step(0.5, vTopFace);',
+            'vec3 baseCol = mix(dirtCol, topCol, clamp(isGrassCap, 0.0, 1.0));',
+            'float edgeDist = min(min(vFaceUv.x, 1.0 - vFaceUv.x), min(vFaceUv.y, 1.0 - vFaceUv.y));',
+            'float edgeAo = mix(0.86, 1.0, smoothstep(0.0, 0.14, edgeDist));',
+            'float sideShade = mix(0.82, 1.0, clamp(step(0.5, vTopFace) + smoothstep(0.45, 1.4, vLocalY) * 0.55, 0.0, 1.0));',
+            'baseCol *= edgeAo * sideShade;',
+            'diffuseColor.rgb = mix(baseCol, baseCol * 0.65, clamp(vPress, 0.0, 1.0));'
+          ].join('\n'));
+      };
+
+      var depthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+      depthMat.onBeforeCompile = function (shader) {
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', [
+            '#include <common>',
+            'attribute float aPress;'
+          ].join('\n'))
+          .replace('#include <begin_vertex>', [
+            '#include <begin_vertex>',
+            'transformed.y -= aPress * 0.88;'
+          ].join('\n'));
+      };
+
+      var mesh = new THREE.InstancedMesh(geo, mat, count);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.customDepthMaterial = depthMat;
+      var dummy = new THREE.Object3D();
+      var offset = ((GRID - 1) * SPACING) * 0.5;
+      for (var i = 0; i < GRID; i++) {
+        for (var j = 0; j < GRID; j++) {
+          var idx = i * GRID + j;
+          var x = i * SPACING - offset;
+          var z = j * SPACING - offset;
+          dummy.position.set(x, 0, z);
+          dummy.updateMatrix();
+          mesh.setMatrixAt(idx, dummy.matrix);
+          seedArr[idx] = hashCell(i, j);
+        }
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      seedAttr.needsUpdate = true;
+      scene.add(mesh);
+
+      var rayPlane = new THREE.Mesh(
+        new THREE.PlaneGeometry(BOUNDS * 1.4, BOUNDS * 1.4),
+        new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, visible: false })
+      );
+      rayPlane.rotation.x = -Math.PI / 2;
+      rayPlane.position.y = CUBE_H * 0.5;
+      rayPlane.updateMatrixWorld(true);
+
+      var raycaster = new THREE.Raycaster();
+      var pointerNDC = new THREE.Vector2();
+
+      function resize3d() {
+        var w = Math.max(1, canvas3d.clientWidth || heroStage.clientWidth);
+        var h = Math.max(1, canvas3d.clientHeight || heroStage.clientHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(w, h, false);
+        fitCam();
+      }
+      resize3d();
+
+      voxel = {
+        GRID: GRID,
+        SPACING: SPACING,
+        offset: offset,
+        count: count,
+        pressArr: pressArr,
+        velArr: velArr,
+        pressAttr: pressAttr,
+        rayPlane: rayPlane,
+        raycaster: raycaster,
+        pointerNDC: pointerNDC,
+        camera: camera,
+        scene: scene,
+        renderer: renderer,
+        hovered: -1,
+        waves: [],
+        dirty: true,
+        resize: resize3d
+      };
+    }
+
+    function hitVoxel(e, strength, isClick) {
+      if (!voxel || activeStyle !== 'voxel-grass') return;
+      var rect = canvas3d.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      var nx = (e.clientX - rect.left) / rect.width;
+      voxel.pointerNDC.set(nx * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+      voxel.raycaster.setFromCamera(voxel.pointerNDC, voxel.camera);
+      var hits = voxel.raycaster.intersectObject(voxel.rayPlane);
+      if (!hits.length) {
+        voxel.hovered = -1;
+        return;
+      }
+      var p = hits[0].point;
+      var col = Math.round((p.x + voxel.offset) / voxel.SPACING);
+      var row = Math.round((p.z + voxel.offset) / voxel.SPACING);
+      if (col < 0 || col >= voxel.GRID || row < 0 || row >= voxel.GRID) {
+        voxel.hovered = -1;
+        return;
+      }
+      var idx = col * voxel.GRID + row;
+      if (isClick) {
+        voxel.hovered = idx;
+        voxel.pressArr[idx] = Math.max(voxel.pressArr[idx], 0.48);
+        voxel.velArr[idx] = reduced ? 0 : 14 * strength;
+        voxel.waves.push({
+          cx: col,
+          cy: row,
+          age: 0,
+          speed: 12.0,
+          maxR: 9.0,
+          band: 1.25,
+          lastRing: -1,
+          normX: nx
+        });
+        if (voxel.waves.length > 6) voxel.waves.shift();
+        voxel.dirty = true;
+      } else if (idx !== voxel.hovered) {
+        voxel.hovered = idx;
+        voxel.pressArr[idx] = Math.max(voxel.pressArr[idx], 0.38);
+        voxel.velArr[idx] = reduced ? 0 : 12 * strength;
+        voxel.dirty = true;
+        playPressSound('voxel-grass', nx, ((col + row) % 6) / 6, strength, 0, false);
+      }
+    }
+
+    /* ---------- Unified Pointer & Style Switcher ---------- */
+    function handlePointerMove(e) {
+      if (activeStyle === 'voxel-grass') {
+        hitVoxel(e, 1.0, false);
+        return;
+      }
+      var rect = canvas2d.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      var px = e.clientX - rect.left;
+      var py = e.clientY - rect.top;
+      var col = Math.floor((px - gridOffX) / cellSize);
+      var row = Math.floor((py - gridOffY) / cellSize);
+      if (col < 0 || col >= cols || row < 0 || row >= rows) {
+        hovered2d = -1;
+        return;
+      }
+      var idx = row * cols + col;
+      if (idx !== hovered2d) {
+        hovered2d = idx;
+        pressCell2d(idx, 1.0, true);
+      }
+    }
+
+    heroStage.addEventListener('pointermove', handlePointerMove, { passive: true });
+    heroStage.addEventListener('pointerdown', function (e) {
+      ensureAudioContext(true);
+      if (e.target && typeof e.target.closest === 'function' && e.target.closest('a, button')) {
+        return;
+      }
+      if (activeStyle === 'voxel-grass') {
+        hitVoxel(e, 1.25, true);
+        return;
+      }
+      var rect = canvas2d.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      var col = Math.floor((e.clientX - rect.left - gridOffX) / cellSize);
+      var row = Math.floor((e.clientY - rect.top - gridOffY) / cellSize);
+      if (col >= 0 && col < cols && row >= 0 && row < rows) {
+        var idx = row * cols + col;
+        hovered2d = idx;
+        pressCell2d(idx, 1.25, false);
+        spawnWave2d(col, row);
+      }
+    }, { passive: true });
+    heroStage.addEventListener('pointerleave', function () {
+      hovered2d = -1;
+      if (voxel) voxel.hovered = -1;
+    });
+
+    function setGridStyle(styleName) {
+      if (!STYLES[styleName]) return;
+      activeStyle = styleName;
+      styleBtns.forEach(function (btn) {
+        var on = btn.getAttribute('data-grid-style') === styleName;
+        btn.classList.toggle('is-active', on);
+        btn.setAttribute('aria-checked', String(on));
+      });
+      if (hintEl) hintEl.textContent = STYLES[styleName];
+
+      if (styleName === 'voxel-grass') {
+        canvas2d.hidden = true;
+        if (canvas3d) {
+          canvas3d.hidden = false;
+          initVoxelGrass();
+          if (voxel) {
+            voxel.resize();
+            voxel.dirty = true;
+          }
+        }
+      } else {
+        if (canvas3d) canvas3d.hidden = true;
+        canvas2d.hidden = false;
+        needsDraw2d = true;
+      }
+    }
+
+    styleBtns.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        ensureAudioContext(true);
+        setGridStyle(btn.getAttribute('data-grid-style'));
+        playPressSound(activeStyle, 0.5, 0.45, 1.0, 0, true);
+      });
+    });
+
+    onWin('resize', function () {
+      rebuildGrid2d();
+      if (voxel) voxel.resize();
+    });
+    rebuildGrid2d();
+    setGridStyle('voxel-grass');
+
+    var inHero = true, lastNow = nowFn();
+    if ('IntersectionObserver' in window) {
+      new IntersectionObserver(function (entries) { inHero = entries[0].isIntersecting; }, { rootMargin: '120px' }).observe(heroStage);
+    }
+
+    function stepGrid(now) {
+      var dt = Math.min((now - lastNow) / 1000, 0.05);
+      lastNow = now;
+      if (inHero && !document.hidden) {
+        if (activeStyle === 'voxel-grass' && voxel) {
+          for (var w3 = voxel.waves.length - 1; w3 >= 0; w3--) {
+            var wv3 = voxel.waves[w3];
+            wv3.age += dt;
+            var r3 = wv3.age * wv3.speed;
+            var ring3 = Math.floor(r3);
+            if (ring3 > wv3.lastRing && ring3 <= wv3.maxR) {
+              wv3.lastRing = ring3;
+              playRingCascadeSound('voxel-grass', wv3.normX, ring3, wv3.maxR);
+            }
+            if (r3 > wv3.maxR + wv3.band) voxel.waves.splice(w3, 1);
+          }
+
+          var moving3d = false;
+          for (var vi = 0; vi < voxel.count; vi++) {
+            var vt = vi === voxel.hovered ? 0.85 : 0;
+            if (voxel.waves.length) {
+              var vc = Math.floor(vi / voxel.GRID);
+              var vr = vi % voxel.GRID;
+              for (var k3 = 0; k3 < voxel.waves.length; k3++) {
+                var wObj3 = voxel.waves[k3];
+                var rad3 = wObj3.age * wObj3.speed;
+                var d3 = Math.hypot(vc - wObj3.cx, vr - wObj3.cy);
+                var diff3 = Math.abs(d3 - rad3);
+                if (diff3 < wObj3.band && d3 <= wObj3.maxR) {
+                  var fall3 = Math.max(0.28, 1.0 - (d3 / wObj3.maxR) * 0.65);
+                  var waveT3 = Math.cos((diff3 / wObj3.band) * Math.PI * 0.5) * fall3;
+                  if (waveT3 > vt) vt = waveT3;
+                }
+              }
+            }
+
+            if (reduced) {
+              if (Math.abs(voxel.pressArr[vi] - vt) > 0.001) {
+                voxel.pressArr[vi] = vt;
+                moving3d = true;
+              }
+            } else if (voxel.pressArr[vi] > 0.001 || Math.abs(voxel.velArr[vi]) > 0.001 || vt > 0) {
+              var acc3 = (vt - voxel.pressArr[vi]) * 180 - voxel.velArr[vi] * 18;
+              voxel.velArr[vi] += acc3 * dt;
+              voxel.pressArr[vi] = Math.max(0, Math.min(1.05, voxel.pressArr[vi] + voxel.velArr[vi] * dt));
+              if (vt === 0 && voxel.pressArr[vi] < 0.002 && Math.abs(voxel.velArr[vi]) < 0.01) {
+                voxel.pressArr[vi] = 0;
+                voxel.velArr[vi] = 0;
+              } else {
+                moving3d = true;
+              }
+            }
+          }
+          if (moving3d || voxel.dirty) {
+            voxel.pressAttr.needsUpdate = true;
+            voxel.renderer.render(voxel.scene, voxel.camera);
+            voxel.dirty = false;
+          }
+        } else {
+          for (var w2 = waves2d.length - 1; w2 >= 0; w2--) {
+            var wv2 = waves2d[w2];
+            wv2.age += dt;
+            var r2 = wv2.age * wv2.speed;
+            var ring2 = Math.floor(r2);
+            if (ring2 > wv2.lastRing && ring2 <= wv2.maxR) {
+              wv2.lastRing = ring2;
+              playRingCascadeSound(activeStyle, wv2.normX, ring2, wv2.maxR);
+            }
+            if (r2 > wv2.maxR + wv2.band) waves2d.splice(w2, 1);
+          }
+
+          var moving2d = false;
+          for (var i = 0; i < cells.length; i++) {
+            var cell = cells[i];
+            var target = i === hovered2d ? 0.82 : 0;
+            if (waves2d.length) {
+              var cc = i % cols;
+              var cr = Math.floor(i / cols);
+              for (var k2 = 0; k2 < waves2d.length; k2++) {
+                var wObj2 = waves2d[k2];
+                var rad2 = wObj2.age * wObj2.speed;
+                var d2 = Math.hypot(cc - wObj2.cx, cr - wObj2.cy);
+                var diff2 = Math.abs(d2 - rad2);
+                if (diff2 < wObj2.band && d2 <= wObj2.maxR) {
+                  var fall2 = Math.max(0.28, 1.0 - (d2 / wObj2.maxR) * 0.65);
+                  var waveT2 = Math.cos((diff2 / wObj2.band) * Math.PI * 0.5) * fall2;
+                  if (waveT2 > target) target = waveT2;
+                }
+              }
+            }
+
+            if (reduced) {
+              if (Math.abs(cell.press - target) > 0.001) {
+                cell.press = target;
+                moving2d = true;
+              }
+            } else if (cell.press > 0.001 || Math.abs(cell.vel) > 0.001 || target > 0) {
+              var acc = (target - cell.press) * 210 - cell.vel * 20;
+              cell.vel += acc * dt;
+              cell.press = Math.max(0, Math.min(1.05, cell.press + cell.vel * dt));
+              if (target === 0 && cell.press < 0.002 && Math.abs(cell.vel) < 0.01) {
+                cell.press = 0;
+                cell.vel = 0;
+              } else {
+                moving2d = true;
+              }
+            }
+          }
+          if (moving2d || needsDraw2d) {
+            draw2d();
+            needsDraw2d = false;
+          }
+        }
+      }
+      raf(stepGrid);
+    }
+    raf(stepGrid);
   })();
 
   /* 3. FlipFadeText + CursorCard Floating Previews + ElasticStack + StatsCounter */
@@ -892,9 +1822,40 @@
     }
     requestAnimationFrame(shimmer);
 
+    var lastHoverIdx = -1;
+    function restoreHoverIdx() {
+      if (lastHoverIdx >= 0 && lastHoverIdx < cols * rows && state === 'sealed') {
+        paintCell(lastHoverIdx, shade(lastHoverIdx));
+      }
+      lastHoverIdx = -1;
+    }
+
+    card.addEventListener('pointermove', function (e) {
+      if (state !== 'sealed' || cols <= 0 || rows <= 0) return;
+      var r = card.getBoundingClientRect();
+      var col = Math.floor((e.clientX - r.left) / cell);
+      var row = Math.floor((e.clientY - r.top) / cell);
+      if (col < 0 || col >= cols || row < 0 || row >= rows) return;
+      var idx = row * cols + col;
+      if (idx !== lastHoverIdx) {
+        restoreHoverIdx();
+        lastHoverIdx = idx;
+        paintCell(idx, pal.twinkle);
+        if (tactileAudio) {
+          tactileAudio.playPixelHover((e.clientX - r.left) / Math.max(1, r.width), ((col + row) % 6) / 6);
+        }
+      }
+    }, { passive: true });
+    card.addEventListener('pointerleave', restoreHoverIdx);
+
     function revealFrom(ox, oy) {
       if (state !== 'sealed') return;
+      lastHoverIdx = -1;
       state = 'revealing'; card.classList.add('is-revealed');
+      if (tactileAudio) {
+        tactileAudio.arm();
+        tactileAudio.playPixelReveal(ox / Math.max(1, w));
+      }
       if (reduced) { state = 'open'; ctx.clearRect(0, 0, w, h); return; }
       var reach = Math.max(Math.hypot(ox, oy), Math.hypot(w - ox, oy), Math.hypot(ox, h - oy), Math.hypot(w - ox, h - oy)) || 1;
       var count = cols * rows, times = new Float32Array(count), order = new Uint32Array(count);
@@ -926,6 +1887,10 @@
     if (hideBtn) {
       hideBtn.addEventListener('click', function (e) {
         e.stopPropagation(); state = 'sealed'; card.classList.remove('is-revealed'); paintAll();
+        if (tactileAudio) {
+          tactileAudio.arm();
+          tactileAudio.playPixelSeal(0.85);
+        }
       });
     }
   });
@@ -936,20 +1901,30 @@
     var pill = document.getElementById('v14-hg-pill');
     if (grid && pill) {
       var cells = Array.from(grid.querySelectorAll('.hg-cell'));
-      function moveTo(cell) {
+      var activeHgCell = cells[0] || null;
+      function moveTo(cell, withSound) {
         var gr = grid.getBoundingClientRect(), cr = cell.getBoundingClientRect();
         pill.style.opacity = '1';
         pill.style.transform = 'translate(' + (cr.left - gr.left) + 'px,' + (cr.top - gr.top) + 'px)';
         pill.style.width = cr.width + 'px'; pill.style.height = cr.height + 'px';
         pill.style.backgroundColor = cell.getAttribute('data-hg-color') || '#2563EB';
         cells.forEach(function (c) { c.classList.toggle('is-active', c === cell); });
+        if (withSound && cell !== activeHgCell && tactileAudio) {
+          var normX = (cr.left + cr.width * 0.5 - gr.left) / Math.max(1, gr.width);
+          tactileAudio.playGlideStep(cells.indexOf(cell), cells.length, normX);
+        }
+        activeHgCell = cell;
       }
       cells.forEach(function (c) {
-        c.addEventListener('mouseenter', function () { moveTo(c); });
-        c.addEventListener('focus', function () { moveTo(c); });
+        c.addEventListener('mouseenter', function () { moveTo(c, true); });
+        c.addEventListener('focus', function () { moveTo(c, true); });
+        c.addEventListener('pointerdown', function () {
+          if (tactileAudio) tactileAudio.arm();
+          moveTo(c, true);
+        }, { passive: true });
       });
-      window.addEventListener('resize', function () { var act = grid.querySelector('.hg-cell.is-active') || cells[0]; if (act) moveTo(act); });
-      if (cells[0]) setTimeout(function () { moveTo(cells[0]); }, 80);
+      window.addEventListener('resize', function () { var act = grid.querySelector('.hg-cell.is-active') || cells[0]; if (act) moveTo(act, false); });
+      if (cells[0]) setTimeout(function () { moveTo(cells[0], false); }, 80);
     }
 
     var rCanvas = document.getElementById('v14-twisting-ribbon');
@@ -1009,13 +1984,215 @@
       }, { passive: true });
     }
     if (plushyBtn && plushyBubble) {
-      plushyBtn.addEventListener('click', function () { qi = (qi + 1) % quotes.length; plushyBubble.textContent = quotes[qi]; });
+      plushyBtn.addEventListener('click', function () {
+        qi = (qi + 1) % quotes.length; plushyBubble.textContent = quotes[qi];
+        if (tactileAudio) { tactileAudio.arm(); tactileAudio.playAsmrPixel(0.5, qi / 4, 1.0, 0, true); }
+      });
     }
+
+    /* Download Section ASMR Tactile Pixel Grid */
+    (function initDownloadPixelGrid() {
+      var dlSec = document.getElementById('download');
+      var dlCanvas = document.getElementById('v16-dl-pixel-canvas');
+      if (!dlSec || !dlCanvas) return;
+      var ctx = dlCanvas.getContext('2d');
+      var cellSize = 36, cols = 0, rows = 0, offX = 0, offY = 0;
+      var dCells = [], waves = [], hovered = -1, dirty = true, inView = false;
+
+      var DL_PALETTE = [
+        { top: '#EFF6FF', side: '#93C5FD', press: '#BAE6FD', glow: '#38BDF8' },
+        { top: '#ECFDF5', side: '#6EE7B7', press: '#A7F3D0', glow: '#10B981' },
+        { top: '#F0FDF4', side: '#86EFAC', press: '#BBF7D0', glow: '#22C55E' },
+        { top: '#F0F9FF', side: '#7DD3FC', press: '#BAE6FD', glow: '#0284C7' }
+      ];
+
+      function dlHash(c, r) {
+        var h = Math.sin(c * 91.7 + r * 213.3) * 19583.412;
+        return h - Math.floor(h);
+      }
+
+      function rebuildDlGrid() {
+        var w = Math.max(1, dlCanvas.clientWidth || dlSec.clientWidth);
+        var h = Math.max(1, dlCanvas.clientHeight || dlSec.clientHeight);
+        var dpr = Math.min(window.devicePixelRatio || 1, 2);
+        dlCanvas.width = Math.floor(w * dpr);
+        dlCanvas.height = Math.floor(h * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        cellSize = w < 680 ? 28 : 36;
+        cols = Math.ceil(w / cellSize) + 2;
+        rows = Math.ceil(h / cellSize) + 2;
+        offX = Math.floor((w - cols * cellSize) * 0.5);
+        offY = Math.floor((h - rows * cellSize) * 0.5);
+
+        dCells = new Array(cols * rows);
+        for (var r = 0; r < rows; r++) {
+          for (var c = 0; c < cols; c++) {
+            var n = dlHash(c, r);
+            dCells[r * cols + c] = {
+              press: 0,
+              vel: 0,
+              seed: n,
+              pal: DL_PALETTE[Math.floor(n * DL_PALETTE.length) % DL_PALETTE.length]
+            };
+          }
+        }
+        hovered = -1;
+        dirty = true;
+      }
+
+      function drawDlGrid() {
+        var w = dlCanvas.width / Math.min(window.devicePixelRatio || 1, 2);
+        var h = dlCanvas.height / Math.min(window.devicePixelRatio || 1, 2);
+        ctx.fillStyle = '#F8FAFC';
+        ctx.fillRect(0, 0, w, h);
+
+        var gap = 3, pad = 1.5;
+        for (var r = 0; r < rows; r++) {
+          var y0 = offY + r * cellSize;
+          if (y0 > h || y0 + cellSize < 0) continue;
+          for (var c = 0; c < cols; c++) {
+            var x0 = offX + c * cellSize;
+            if (x0 > w || x0 + cellSize < 0) continue;
+            var cell = dCells[r * cols + c];
+            var p = cell.press;
+            var drop = p * 5.2;
+            var rx = x0 + pad, ry = y0 + pad, bw = cellSize - gap, bh = cellSize - gap;
+            var pal = cell.pal;
+
+            // Subtle recessed socket & depth lip
+            ctx.fillStyle = p > 0.05 ? pal.side : '#E2E8F0';
+            ctx.beginPath();
+            if (ctx.roundRect) ctx.roundRect(rx, ry + 2.5, bw, bh, 7);
+            else ctx.rect(rx, ry + 2.5, bw, bh);
+            ctx.fill();
+
+            // Keycap top surface
+            ctx.fillStyle = p > 0.16 ? pal.press : pal.top;
+            ctx.beginPath();
+            if (ctx.roundRect) ctx.roundRect(rx, ry + drop - (1 - p) * 1.4, bw, bh, 7);
+            else ctx.rect(rx, ry + drop - (1 - p) * 1.4, bw, bh);
+            ctx.fill();
+
+            ctx.strokeStyle = p > 0.18 ? pal.glow : 'rgba(15, 23, 42, 0.07)';
+            ctx.lineWidth = p > 0.18 ? 1.4 : 1;
+            ctx.stroke();
+          }
+        }
+      }
+
+      function pressDlCell(idx, strength, playSound) {
+        if (idx < 0 || idx >= dCells.length) return;
+        var cell = dCells[idx];
+        cell.press = Math.max(cell.press, 0.36);
+        cell.vel = reduced ? 0 : 12 * (strength || 1);
+        dirty = true;
+        if (playSound && tactileAudio) {
+          var rect = dlCanvas.getBoundingClientRect();
+          var nx = ((idx % cols) * cellSize + offX) / Math.max(1, rect.width || dlCanvas.clientWidth);
+          tactileAudio.playAsmrPixel(nx, ((idx % 6) / 6), strength || 0.9, 0, false);
+        }
+      }
+
+      dlSec.addEventListener('pointermove', function (e) {
+        var rect = dlCanvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        var col = Math.floor((e.clientX - rect.left - offX) / cellSize);
+        var row = Math.floor((e.clientY - rect.top - offY) / cellSize);
+        if (col < 0 || col >= cols || row < 0 || row >= rows) { hovered = -1; return; }
+        var idx = row * cols + col;
+        if (idx !== hovered) {
+          hovered = idx;
+          pressDlCell(idx, 0.92, true);
+        }
+      }, { passive: true });
+
+      dlSec.addEventListener('pointerdown', function (e) {
+        if (tactileAudio) tactileAudio.arm();
+        if (e.target && typeof e.target.closest === 'function' && e.target.closest('a, button, input, code, .dl-card')) return;
+        var rect = dlCanvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        var nx = (e.clientX - rect.left) / rect.width;
+        var col = Math.floor((e.clientX - rect.left - offX) / cellSize);
+        var row = Math.floor((e.clientY - rect.top - offY) / cellSize);
+        if (col >= 0 && col < cols && row >= 0 && row < rows) {
+          var idx = row * cols + col;
+          hovered = idx;
+          pressDlCell(idx, 1.2, false);
+          waves.push({ cx: col, cy: row, age: 0, speed: reduced ? 24 : 13.0, maxR: 9.0, band: 1.5, lastRing: -1, normX: nx });
+          if (waves.length > 5) waves.shift();
+          dirty = true;
+        }
+      }, { passive: true });
+
+      dlSec.addEventListener('pointerleave', function () { hovered = -1; });
+      onWin('resize', rebuildDlGrid);
+      rebuildDlGrid();
+      drawDlGrid();
+
+      if ('IntersectionObserver' in window) {
+        new IntersectionObserver(function (entries) {
+          inView = entries[0].isIntersecting;
+          if (inView) dirty = true;
+        }, { rootMargin: '150px' }).observe(dlSec);
+      } else {
+        inView = true;
+      }
+
+      var lastDlNow = nowFn();
+      function stepDl(now) {
+        var dt = Math.min((now - lastDlNow) / 1000, 0.05);
+        lastDlNow = now;
+        if ((inView || waves.length) && !document.hidden) {
+          for (var wIdx = waves.length - 1; wIdx >= 0; wIdx--) {
+            var wv = waves[wIdx];
+            wv.age += dt;
+            var rNow = wv.age * wv.speed;
+            var ring = Math.floor(rNow);
+            if (ring > wv.lastRing && ring <= wv.maxR) {
+              wv.lastRing = ring;
+              if (tactileAudio) tactileAudio.playAsmrRing(wv.normX, ring, wv.maxR);
+            }
+            if (rNow > wv.maxR + wv.band) waves.splice(wIdx, 1);
+          }
+          var moving = false;
+          for (var i = 0; i < dCells.length; i++) {
+            var cObj = dCells[i];
+            var target = i === hovered ? 0.85 : 0;
+            if (waves.length) {
+              var cc = i % cols, cr = Math.floor(i / cols);
+              for (var k = 0; k < waves.length; k++) {
+                var wObj = waves[k];
+                var d = Math.hypot(cc - wObj.cx, cr - wObj.cy);
+                var diff = Math.abs(d - wObj.age * wObj.speed);
+                if (diff < wObj.band && d <= wObj.maxR) {
+                  var wt = Math.cos((diff / wObj.band) * Math.PI * 0.5) * Math.max(0.28, 1 - (d / wObj.maxR) * 0.65);
+                  if (wt > target) target = wt;
+                }
+              }
+            }
+            if (reduced) {
+              if (Math.abs(cObj.press - target) > 0.001) { cObj.press = target; moving = true; }
+            } else if (cObj.press > 0.001 || Math.abs(cObj.vel) > 0.001 || target > 0) {
+              var acc = (target - cObj.press) * 200 - cObj.vel * 19;
+              cObj.vel += acc * dt;
+              cObj.press = Math.max(0, Math.min(1.05, cObj.press + cObj.vel * dt));
+              if (target === 0 && cObj.press < 0.002 && Math.abs(cObj.vel) < 0.01) {
+                cObj.press = 0; cObj.vel = 0;
+              } else { moving = true; }
+            }
+          }
+          if (moving || dirty) { drawDlGrid(); dirty = false; }
+        }
+        raf(stepDl);
+      }
+      raf(stepDl);
+    })();
 
     var dlTabs = Array.from(document.querySelectorAll('[data-dl-tab]'));
     var dlPanels = document.querySelectorAll('[data-dl-panel]');
     if (dlTabs.length) {
-      var selectDownloadTab = function (tab) {
+      var selectDownloadTab = function (tab, withSound) {
         var target = tab.getAttribute('data-dl-tab');
         dlTabs.forEach(function (candidate) {
           var selected = candidate === tab;
@@ -1026,9 +2203,13 @@
         dlPanels.forEach(function (panel) {
           panel.hidden = panel.getAttribute('data-dl-panel') !== target;
         });
+        if (withSound && tactileAudio) {
+          tactileAudio.arm();
+          tactileAudio.playAsmrPixel(0.5, dlTabs.indexOf(tab) / Math.max(1, dlTabs.length), 0.9, 0, true);
+        }
       };
       dlTabs.forEach(function (tab, index) {
-        tab.addEventListener('click', function () { selectDownloadTab(tab); });
+        tab.addEventListener('click', function () { selectDownloadTab(tab, true); });
         tab.addEventListener('keydown', function (event) {
           var next;
           if (event.key === 'ArrowRight') next = (index + 1) % dlTabs.length;
@@ -1037,7 +2218,7 @@
           else if (event.key === 'End') next = dlTabs.length - 1;
           else return;
           if (typeof event.preventDefault === 'function') event.preventDefault();
-          selectDownloadTab(dlTabs[next]);
+          selectDownloadTab(dlTabs[next], true);
           dlTabs[next].focus();
         });
       });
@@ -1067,6 +2248,7 @@
         if (labelSpan) labelSpan.textContent = 'Copied!';
         else btn.textContent = 'Copied!';
         if (dlCopyStatus) dlCopyStatus.textContent = 'Copied to clipboard.';
+        if (tactileAudio) { tactileAudio.arm(); tactileAudio.playAsmrPixel(0.7, 0.8, 0.95, 0, true); }
         setTimeout(function () {
           if (labelSpan) labelSpan.textContent = idleText;
           else btn.textContent = idleText;
@@ -1091,6 +2273,7 @@
           btn.setAttribute('aria-expanded', 'true');
           btn.querySelector('.faq-pm').textContent = '\u2212';
         }
+        if (tactileAudio) { tactileAudio.arm(); tactileAudio.playAsmrPixel(0.5, isOpen ? 0.2 : 0.65, 0.85, 0, true); }
       });
     });
   })();
