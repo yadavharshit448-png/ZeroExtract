@@ -359,31 +359,42 @@ def _cannot_keep(archive: Path, output: Path, message: str) -> PreflightReport:
     )
 
 
-def _preflight_sevenz_reclaim(archive: Path, output: Path, cushion: int) -> PreflightReport:
-    from zeroextract.formats.rar_store import _filesystem_label
-    from zeroextract.formats.sevenz_reclaim import inspect_reclaim, reclaim_journal_path
+def _preflight_block_reclaim(
+    archive: Path,
+    output: Path,
+    cushion: int,
+    *,
+    strategy: str,
+    kind_label: str,
+    flag_name: str,
+    reclamation_mode: str,
+    journal_path_fn,
+    inspect_fn,
+    verified_label: str,
+) -> PreflightReport:
+    from zeroextract.formats.rar_store import _filesystem_label, load_manifest
     from zeroextract.safety.exceptions import SafetyError
     from zeroextract.safety.journal import TransactionJournal
 
-    journal = reclaim_journal_path(archive)
+    journal = journal_path_fn(archive)
     report = PreflightReport(
         ok=False,
-        strategy="sevenz_reclaim",
+        strategy=strategy,
         archive_path=str(archive),
         output_dir=str(output),
         is_resume=os.path.lexists(journal),
-        reclamation_mode="sparse_7z_blocks",
+        reclamation_mode=reclamation_mode,
         journal_path=str(journal),
         lock_target=str(archive),
         volumes=[str(archive)],
-        warnings=["This mode permanently changes the original 7z archive."],
+        warnings=[f"This mode permanently changes the original {kind_label} archive."],
     )
     _, ordinary_resume = TransactionJournal.resolve_journal_path(archive, output)
     if ordinary_resume:
-        report.errors.append("Finish the existing extraction before using --reclaim-7z.")
+        report.errors.append(f"Finish the existing extraction before using {flag_name}.")
         return report
     try:
-        space = inspect_reclaim(archive, output, min_headroom=cushion)
+        space = inspect_fn(archive, output, min_headroom=cushion)
         label = _filesystem_label(output)
         required = space["required_bytes"]
         available = space["available_bytes"]
@@ -392,7 +403,7 @@ def _preflight_sevenz_reclaim(archive: Path, output: Path, cushion: int) -> Pref
         report.is_resume = space["resume"]
         report.member_count = space["members"]
         report.total_uncompressed_bytes = space["total_output_bytes"]
-        report.verified_items = ["7z layout, block integrity, and sparse reclaim plan"]
+        report.verified_items = [verified_label]
         if report.is_resume:
             report.verified_items.append("completed output and remaining archive hashes")
         report.required_by_filesystem = {label: required}
@@ -400,18 +411,48 @@ def _preflight_sevenz_reclaim(archive: Path, output: Path, cushion: int) -> Pref
         report.peak_allocation_by_filesystem = {label: peak_allocation}
         report.filesystem_budgets = [
             FilesystemBudget(
-                label, output.stat().st_dev, available, required, peak_allocation,
-                reclaimed_bytes=space["estimated_reclaim_bytes"], sparse_supported=True,
+                label,
+                output.stat().st_dev,
+                available,
+                required,
+                peak_allocation,
+                reclaimed_bytes=space["estimated_reclaim_bytes"],
+                sparse_supported=True,
             )
         ]
         if not report.ok:
             report.first_over_budget = BudgetExceedance(
-                0, "7z extraction", archive.name, label, required, available, required - available,
+                0,
+                f"{kind_label} extraction",
+                archive.name,
+                label,
+                required,
+                available,
+                required - available,
             )
             report.errors.append(_format_over_budget_error(report.first_over_budget))
-    except (OSError, ValueError, SafetyError) as exc:
+    except (OSError, ValueError, SafetyError, RuntimeError) as exc:
         report.errors.append(str(exc))
     return report
+
+
+def _resolve_reclaim_output_dir(
+    arch_norm: Path,
+    reclaim_journal: Path,
+    output_dir: str | os.PathLike | None,
+    extract_here: bool,
+    fallback: Path,
+) -> Path:
+    if output_dir is None and not extract_here and os.path.lexists(reclaim_journal):
+        from zeroextract.formats import rar_store
+
+        try:
+            manifest_root = rar_store.load_manifest(reclaim_journal).get("root")
+        except Exception:
+            manifest_root = None
+        if isinstance(manifest_root, str) and manifest_root:
+            return _resolve_output_dir(arch_norm, None, False, manifest_root=manifest_root)
+    return fallback
 
 
 def run_preflight(
@@ -427,6 +468,7 @@ def run_preflight(
     check_output_collisions: bool = True,
     keep_archive: bool = False,
     reclaim_sevenz: bool = False,
+    reclaim_rar: bool = False,
 ) -> PreflightReport:
     """Unified non-mutating preflight validation and budget inspector for CLI, GUI, and --dry-run."""
     from zeroextract.formats import rar_store
@@ -611,8 +653,10 @@ def run_preflight(
 
     # 4. TAR family files are extracted without modifying the source.
     if is_tar_archive_name(raw_arch):
-        if reclaim_sevenz:
-            return _cannot_keep(arch_resolved, out_dir, "--reclaim-7z requires a single 7z archive.")
+        if reclaim_sevenz or reclaim_rar:
+            flag = "--reclaim-7z" if reclaim_sevenz else "--reclaim-rar"
+            kind = "7z" if reclaim_sevenz else "RAR5"
+            return _cannot_keep(arch_resolved, out_dir, f"{flag} requires a single {kind} archive.")
         from zeroextract.formats.tar_native import plan_tar
         from zeroextract.safety.exceptions import SafetyError
 
@@ -654,8 +698,13 @@ def run_preflight(
             first_vol, out_dir,
             "--reclaim-7z requires a direct path to a single, unencrypted 7z archive and cannot be combined with --keep-archive.",
         )
+    if reclaim_rar and (not is_rar or is_multi or keep_archive or password is not None or raw_arch.is_symlink()):
+        return _cannot_keep(
+            first_vol, out_dir,
+            "--reclaim-rar requires a direct path to a single, unencrypted RAR5 archive and cannot be combined with --keep-archive.",
+        )
     if is_7z and not is_multi:
-        from zeroextract.formats.sevenz_reclaim import reclaim_journal_path
+        from zeroextract.formats.sevenz_reclaim import inspect_reclaim, reclaim_journal_path
 
         reclaim_journal = reclaim_journal_path(first_vol)
         if os.path.lexists(reclaim_journal) and not reclaim_sevenz:
@@ -665,7 +714,43 @@ def run_preflight(
                 "--reclaim-7z with the original destination. Keep the archive, record, and output together.",
             )
         if reclaim_sevenz:
-            return _preflight_sevenz_reclaim(first_vol, out_dir, min_headroom)
+            reclaim_out = _resolve_reclaim_output_dir(arch_norm, reclaim_journal, output_dir, extract_here, out_dir)
+            return _preflight_block_reclaim(
+                first_vol,
+                reclaim_out,
+                min_headroom,
+                strategy="sevenz_reclaim",
+                kind_label="7z",
+                flag_name="--reclaim-7z",
+                reclamation_mode="sparse_7z_blocks",
+                journal_path_fn=reclaim_journal_path,
+                inspect_fn=inspect_reclaim,
+                verified_label="7z layout, block integrity, and sparse reclaim plan",
+            )
+    if is_rar and not is_multi:
+        from zeroextract.formats.rar5_reclaim import inspect_reclaim, reclaim_journal_path
+
+        reclaim_journal = reclaim_journal_path(first_vol)
+        if os.path.lexists(reclaim_journal) and not reclaim_rar:
+            return _cannot_keep(
+                first_vol, out_dir,
+                "This archive already has a RAR5 reclamation record. To verify or resume it, use "
+                "--reclaim-rar with the original destination. Keep the archive, record, and output together.",
+            )
+        if reclaim_rar:
+            reclaim_out = _resolve_reclaim_output_dir(arch_norm, reclaim_journal, output_dir, extract_here, out_dir)
+            return _preflight_block_reclaim(
+                first_vol,
+                reclaim_out,
+                min_headroom,
+                strategy="rar5_reclaim",
+                kind_label="RAR5",
+                flag_name="--reclaim-rar",
+                reclamation_mode="sparse_rar5_blocks",
+                journal_path_fn=reclaim_journal_path,
+                inspect_fn=inspect_reclaim,
+                verified_label="RAR5 layout, member integrity, and sparse reclaim plan",
+            )
 
     # 5A. Multi-volume RAR -> try verified RAR4 Store first, else external_rar
     if is_rar and is_multi and password is None and not keep_archive:
@@ -1165,8 +1250,17 @@ def run_preflight(
             archive_path=first_vol,
             journal_path=journal_file,
         )
+        resolved_out = out_dir.resolve()
+        out_exists = os.path.lexists(out_dir)
+        parent_cache: dict[Path, Path] = {out_dir: resolved_out, resolved_out: resolved_out}
         for e in entries:
-            dest = _sanitize_path(e.filename, out_dir)
+            dest = _sanitize_path(
+                e.filename,
+                out_dir,
+                resolved_out=resolved_out,
+                parent_cache=parent_cache,
+                out_exists=out_exists,
+            )
             rec_id = TransactionJournal.entry_record_id(e.filename, e.local_header_offset)
             if rec_id in verified_completed_ids:
                 continue
@@ -1175,11 +1269,11 @@ def run_preflight(
                 raise ValueError(f"Member '{e.filename}' is encrypted / password-protected")
             if e.compression_method not in (0, 8) and not (e.compression_method == 99 and is_enc):
                 raise ValueError(f"Unsupported compression method {e.compression_method} for '{e.filename}'")
-            if check_output_collisions and dest.exists() and not (e.is_dir and dest.is_dir()):
+            if out_exists and check_output_collisions and os.path.lexists(dest) and not (e.is_dir and dest.is_dir()):
                 raise FileExistsError(f"Output already exists: {dest}")
             if not e.is_dir:
                 stage = dest.with_name(dest.name + ".unpack_part")
-                if check_output_collisions and not is_resumption and stage.exists():
+                if out_exists and check_output_collisions and not is_resumption and os.path.lexists(stage):
                     raise FileExistsError(f"Output already exists: {stage}")
 
         if keep_archive:

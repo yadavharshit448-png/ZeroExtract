@@ -237,6 +237,8 @@ zeroextract "D:\Downloads\GameArchive.7z" -p "secret" -o "D:\Games\GameArchive"
 | `--json` | | Print one JSON array with `--list` or `--dry-run` |
 | `--keep-archive` | | Extract without changing the original archive. Single and split ZIPs use free space for all extracted files and do not need a resume file. If stopped, use a new destination to extract again. |
 | `--reclaim-7z` | | Beta. Reclaim packed space from supported independent 7z blocks. The archive is changed permanently. Choose an existing destination on the same drive. |
+| `--reclaim-rar` | | Beta. Reclaim packed space from supported independent RAR5 members. The archive is changed permanently. Choose an existing destination on the same drive. |
+| `--restore-zip` | | Rebuild a verified ZIP containing intact remaining members from a paused ZIP extraction |
 | `--no-verify` | | Skip the 0-byte preflight integrity verification pass |
 | `--recover` | | Attempt safe Local File Header recovery on EOCD-less ZIPs without a journal |
 | `--min-headroom` | | Minimum free disk space cushion in bytes (default: `10485760` / 10 MiB) |

@@ -98,19 +98,42 @@ def _dos_to_timestamp(dos_date: int, dos_time: int) -> float:
         return 0.0
 
 
-def _sanitize_path(filename: str, output_dir: Path) -> Path:
+def _sanitize_path(
+    filename: str,
+    output_dir: Path,
+    *,
+    resolved_out: Path | None = None,
+    parent_cache: dict[Path, Path] | None = None,
+    out_exists: bool = True,
+) -> Path:
     """Sanitizes filename against Zip Slip directory traversal vulnerabilities."""
     cleaned = filename.replace("\\", "/").lstrip("/")
     parts = [p for p in cleaned.split("/") if p and p != "."]
     if any(p == ".." or ":" in p for p in parts):
         raise PathTraversalError(f"Directory traversal detected in ZIP entry: '{filename}'")
 
-    target = output_dir
-    for part in parts:
-        target = target / part
+    target = output_dir.joinpath(*parts) if parts else output_dir
+    out_resolved = resolved_out if resolved_out is not None else output_dir.resolve()
+
+    if parent_cache is not None and parts:
+        parent = target.parent
+        cached = parent_cache.get(parent)
+        if cached is None:
+            cached = parent.resolve()
+            try:
+                cached.relative_to(out_resolved)
+            except ValueError:
+                raise PathTraversalError(f"Target path '{cached}' escapes output root '{out_resolved}'")
+            parent_cache[parent] = cached
+        if out_exists and os.path.lexists(target):
+            target_resolved = target.resolve()
+            try:
+                target_resolved.relative_to(out_resolved)
+            except ValueError:
+                raise PathTraversalError(f"Target path '{target_resolved}' escapes output root '{out_resolved}'")
+        return target
 
     target_resolved = target.resolve()
-    out_resolved = output_dir.resolve()
     try:
         target_resolved.relative_to(out_resolved)
     except ValueError:
@@ -169,6 +192,15 @@ def entry_has_intact_payload(arch_file: BinaryIO, entry: ZipEntry, archive_size:
         return False
 
 
+def _fast_collision_key(path: Path, resolved_parent: Path | None, *, check_disk: bool = True) -> str:
+    """Return normalized collision key without redundant ancestor resolve() calls."""
+    if check_disk and os.path.lexists(path):
+        return collision_key(path)
+    if resolved_parent is not None:
+        return collision_key(resolved_parent / path.name)
+    return collision_key(path)
+
+
 def validate_zip_output_collisions(
     entries: list[ZipEntry],
     out_root: Path,
@@ -177,6 +209,10 @@ def validate_zip_output_collisions(
     journal_path: str | os.PathLike | None = None,
 ) -> None:
     """Rejects duplicate destination targets, staging collisions, and parent-file conflicts."""
+    out_exists = os.path.lexists(out_root)
+    resolved_out = out_root.resolve()
+    parent_cache: dict[Path, Path] = {out_root: resolved_out, resolved_out: resolved_out}
+    parent_key_cache: dict[Path, str] = {}
     seen_paths: set[str] = set()
     if archive_path is not None:
         seen_paths.add(collision_key(Path(archive_path)))
@@ -186,8 +222,15 @@ def validate_zip_output_collisions(
     file_dests: set[str] = set()
     resolved_dests: list[Path] = []
     for entry in entries:
-        dest = _sanitize_path(entry.filename, out_root)
-        dkey = collision_key(dest)
+        dest = _sanitize_path(
+            entry.filename,
+            out_root,
+            resolved_out=resolved_out,
+            parent_cache=parent_cache,
+            out_exists=out_exists,
+        )
+        res_parent = parent_cache.get(dest.parent)
+        dkey = _fast_collision_key(dest, res_parent, check_disk=out_exists)
         if dkey in seen_paths:
             raise FileExistsError(f"Output collision: {dest}")
         seen_paths.add(dkey)
@@ -195,14 +238,26 @@ def validate_zip_output_collisions(
         if not entry.is_dir:
             file_dests.add(dkey)
             stage = dest.with_name(dest.name + ".unpack_part")
-            skey = collision_key(stage)
+            skey = _fast_collision_key(stage, res_parent, check_disk=out_exists)
             if skey in seen_paths:
                 raise FileExistsError(f"Output collision: {stage}")
             seen_paths.add(skey)
 
+    if not file_dests:
+        return
     for entry, dest in zip(entries, resolved_dests):
-        if any(collision_key(parent) in file_dests for parent in dest.parents):
-            raise FileExistsError(f"Output path collides with parent file: {entry.filename}")
+        parent = dest.parent
+        while parent != out_root and parent != resolved_out:
+            pkey = parent_key_cache.get(parent)
+            if pkey is None:
+                pkey = _fast_collision_key(parent, parent_cache.get(parent.parent), check_disk=out_exists)
+                parent_key_cache[parent] = pkey
+            if pkey in file_dests:
+                raise FileExistsError(f"Output path collides with parent file: {entry.filename}")
+            next_parent = parent.parent
+            if next_parent == parent:
+                break
+            parent = next_parent
 
 
 def _read_exact(f: BinaryIO, length: int) -> bytes:
@@ -723,14 +778,28 @@ class ZipReverseExtractor:
         *,
         no_replace: bool = False,
         unique_stage: bool = False,
+        _resolved_out: Path | None = None,
+        _parent_cache: dict[Path, Path] | None = None,
+        _created_dirs: set[Path] | None = None,
     ) -> str:
         """Extracts a single entry, validates CRC32, and atomically stages the file."""
-        out_root = Path(output_dir).resolve()
-        out_root.mkdir(parents=True, exist_ok=True)
-        target = _sanitize_path(entry.filename, out_root)
+        out_root = _resolved_out if _resolved_out is not None else Path(output_dir).resolve()
+        if _created_dirs is None or out_root not in _created_dirs:
+            out_root.mkdir(parents=True, exist_ok=True)
+            if _created_dirs is not None:
+                _created_dirs.add(out_root)
+        target = _sanitize_path(
+            entry.filename,
+            out_root,
+            resolved_out=out_root,
+            parent_cache=_parent_cache,
+        )
 
         if entry.is_dir:
-            target.mkdir(parents=True, exist_ok=True)
+            if _created_dirs is None or target not in _created_dirs:
+                target.mkdir(parents=True, exist_ok=True)
+                if _created_dirs is not None:
+                    _created_dirs.add(target)
             return str(target)
 
         is_encrypted = bool(entry.flag_bits & 0x01)
@@ -748,7 +817,10 @@ class ZipReverseExtractor:
                 f"Unsupported compression method {entry.compression_method} for entry '{entry.filename}'"
             )
 
-        target.parent.mkdir(parents=True, exist_ok=True)
+        if _created_dirs is None or target.parent not in _created_dirs:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if _created_dirs is not None:
+                _created_dirs.add(target.parent)
 
         close_after = False
         if archive_file is None:
@@ -995,6 +1067,9 @@ class ZipReverseExtractor:
             archive_path=path,
             journal_path=journal_path,
         )
+        out_root.mkdir(parents=True, exist_ok=True)
+        parent_cache: dict[Path, Path] = {out_root: out_root}
+        created_dirs: set[Path] = {out_root}
 
         extracted_paths: list[str] = []
         cumulative_freed = 0
@@ -1015,7 +1090,12 @@ class ZipReverseExtractor:
                 rec_id = TransactionJournal.entry_record_id(entry.filename, entry.local_header_offset)
                 if rec_id not in completed_map:
                     continue
-                target = _sanitize_path(entry.filename, out_root)
+                target = _sanitize_path(
+                    entry.filename,
+                    out_root,
+                    resolved_out=out_root,
+                    parent_cache=parent_cache,
+                )
                 meta = completed_map[rec_id]
                 has_meta = (
                     isinstance(meta, dict)
@@ -1088,6 +1168,7 @@ class ZipReverseExtractor:
                                 member, out_root, archive_file=arch_file, enable_sparse=False,
                                 on_bytes_progress=on_bytes_progress, cancel_event=cancel_event,
                                 on_space_saved=on_space_saved, no_replace=True, unique_stage=True,
+                                _resolved_out=out_root, _parent_cache=parent_cache, _created_dirs=created_dirs,
                             )
                             extracted_paths.append(dest_path)
                         on_batch_committed(batch)
@@ -1113,7 +1194,12 @@ class ZipReverseExtractor:
             for idx, entry in enumerate(entries):
                 if cancel_event is not None and cancel_event.is_set():
                     raise InterruptedError("Extraction cancelled by user.")
-                target = _sanitize_path(entry.filename, out_root)
+                target = _sanitize_path(
+                    entry.filename,
+                    out_root,
+                    resolved_out=out_root,
+                    parent_cache=parent_cache,
+                )
                 rec_id = TransactionJournal.entry_record_id(entry.filename, entry.local_header_offset)
                 if rec_id in verified_completed:
                     extracted_paths.append(str(target))
@@ -1126,6 +1212,9 @@ class ZipReverseExtractor:
                         on_bytes_progress=on_bytes_progress,
                         cancel_event=cancel_event,
                         on_space_saved=on_space_saved,
+                        _resolved_out=out_root,
+                        _parent_cache=parent_cache,
+                        _created_dirs=created_dirs,
                     )
                     extracted_paths.append(dest_path)
                     if on_entry_extracted is not None:

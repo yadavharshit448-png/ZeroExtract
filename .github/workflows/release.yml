@@ -173,6 +173,10 @@ jobs:
     name: Build Windows Standalone Executable
     needs: [validate-release, test, test-gui]
     runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
@@ -198,6 +202,14 @@ jobs:
           python scripts/windows/package_portable.py dist dist/ZeroExtract-Windows-portable.zip
           python scripts/release.py "$env:RELEASE_VERSION" --verify-metadata --exe dist/zeroextract.exe
 
+      - name: Attest release artifacts
+        if: needs.validate-release.outputs.is_release == 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.exe
+            dist/ZeroExtract-Windows-portable.zip
+
       - name: Upload Windows Artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -221,6 +233,10 @@ jobs:
             arch: x86_64
     env:
       RELEASE_VERSION: ${{ needs.validate-release.outputs.release_version }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
@@ -250,6 +266,13 @@ jobs:
           trap - EXIT
           python tests/smoke_macos_app.py "$installation/ZeroExtract.app" "$RELEASE_VERSION" "${{ matrix.arch }}"
 
+      - name: Attest release artifacts
+        if: needs.validate-release.outputs.is_release == 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/ZeroExtract-macOS-${{ matrix.arch }}.dmg
+
       - name: Upload the macOS disk image
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -261,6 +284,10 @@ jobs:
     name: Build PyPI Package (Wheel & sdist)
     needs: [validate-release, test, test-gui]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
@@ -303,6 +330,14 @@ jobs:
                   assert not any(f in member.name for f in forbidden), f"Unexpected local asset in sdist: {member.name}"
           print("Verified wheel and sdist contents for", ver)
           PY
+
+      - name: Attest release artifacts
+        if: needs.validate-release.outputs.is_release == 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.whl
+            dist/*.tar.gz
 
       - name: Upload PyPI Artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

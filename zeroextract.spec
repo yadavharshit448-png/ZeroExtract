@@ -14,6 +14,25 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
+# Qt's generic hooks collect plugins for rendering QML, PDFs, and OpenGL.
+# ZeroExtract uses raster QWidget painting and does not load those plugins.
+def used_windows_binary(binary):
+    name = binary[0].replace("\\", "/").lower()
+    if not name.startswith("pyside6/"):
+        return True
+    unused = {
+        "pyside6/opengl32sw.dll",
+        "pyside6/qt6opengl.dll",
+        "pyside6/qt6pdf.dll",
+        "pyside6/qt6qml.dll",
+        "pyside6/qt6qmlmodels.dll",
+        "pyside6/qt6quick.dll",
+        "pyside6/plugins/imageformats/qpdf.dll",
+    }
+    return name not in unused and not name.startswith("pyside6/plugins/qmltooling/")
+
+
+a.binaries = [binary for binary in a.binaries if used_windows_binary(binary)]
 pyz = PYZ(a.pure)
 
 from PyInstaller.utils.win32.versioninfo import (

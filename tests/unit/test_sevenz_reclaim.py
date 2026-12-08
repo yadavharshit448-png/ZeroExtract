@@ -282,3 +282,4 @@ def test_cli_dry_run_reclaim_and_refuse_ordinary_extraction_afterward(case, caps
     assert main([str(archive), "-o", str(second_out), "--keep-archive"]) == 1
     assert not second_out.exists()
     assert main([*args, "-q"]) == 0
+    assert main([str(archive), "--reclaim-7z", "--min-headroom", "0", "-q"]) == 0

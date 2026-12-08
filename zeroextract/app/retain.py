@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from threading import Event
 from typing import Callable
@@ -37,15 +38,24 @@ def extract_retained_zip(
         total += size
         progress(name, total)
 
+    resolved_out = output.resolve()
+    parent_cache: dict[Path, Path] = {output: resolved_out, resolved_out: resolved_out}
+    created_dirs: set[Path] = set()
+
     with archive.open("rb") as source:
         for entry in entries:
             if cancel_event is not None and cancel_event.is_set():
                 raise InterruptedError("Extraction stopped")
-            target = _sanitize_path(entry.filename, output)
+            target = _sanitize_path(
+                entry.filename,
+                output,
+                resolved_out=resolved_out,
+                parent_cache=parent_cache,
+            )
             if not entry.is_dir:
                 stage = target.with_name(target.name + ".unpack_part")
                 for path in (target, stage):
-                    if path.exists() or path.is_symlink():
+                    if os.path.lexists(path):
                         raise FileExistsError(f"Output already exists: {path}")
             parent = target.parent
             while not parent.exists() and parent != parent.parent:
@@ -54,6 +64,7 @@ def extract_retained_zip(
             engine.extract_entry(
                 entry, output, source, enable_sparse=False,
                 on_bytes_progress=report_progress, cancel_event=cancel_event, no_replace=True,
+                _resolved_out=resolved_out, _parent_cache=parent_cache, _created_dirs=created_dirs,
             )
             count += not entry.is_dir
     return count

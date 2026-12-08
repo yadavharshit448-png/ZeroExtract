@@ -85,3 +85,31 @@ def test_existing_staging_file_is_not_overwritten(tmp_path):
     with pytest.raises(FileExistsError):
         restore_remaining_zip(archive, output, tmp_path / 'restored.zip')
     assert stage.read_bytes() == b'keep me'
+
+
+def test_restore_masks_unsafe_unix_modes_and_handles_cli(tmp_path):
+    import json
+    import stat
+    from zeroextract.cli.main import main
+
+    archive, output, journal, _ = paused(tmp_path)
+    state = json.loads(journal.read_text(encoding='utf-8'))
+    first = next(item for item in state['planned_entries'] if item['filename'] == 'first.bin')
+    # Inject symlink file type + SUID/SGID/sticky bits and out-of-range DOS date.
+    first['external_attr'] = ((stat.S_IFLNK | 0o4755) << 16) | 0x27
+    first['mod_date'] = 0
+    first['mod_time'] = 0
+    journal.write_text(json.dumps(state), encoding='utf-8')
+
+    dest = tmp_path / 'cli_restored.zip'
+    assert main([str(archive), '-o', str(output), '--restore-zip', str(dest), '-q']) == 0
+    with zipfile.ZipFile(dest) as z:
+        info = z.getinfo('first.bin')
+        unix_mode = (info.external_attr >> 16) & 0xFFFF
+        assert stat.S_IFMT(unix_mode) == stat.S_IFREG
+        assert (unix_mode & 0o7000) == 0
+        assert (unix_mode & 0o777) == 0o755
+        assert info.date_time[0] >= 1980
+        assert z.read('first.bin') == b'a' * 2000000
+
+    assert main([str(archive), '-o', str(output), '--restore-zip', str(archive), '-q']) == 1

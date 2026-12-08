@@ -35,7 +35,7 @@ def create_parser() -> argparse.ArgumentParser:
             "examples:\n"
             "  zeroextract game.zip\n"
             "  zeroextract game.part01.rar -o D:\\Games\\Game\n"
-            "  zeroextract game.part01.rar --dry-run\n"
+            "  zeroextract game.7z --dry-run\n"
             "  zeroextract --gui"
         ),
     )
@@ -69,6 +69,13 @@ def create_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="List archive contents without writing or changing files.",
     )
+    inspection.add_argument(
+        "--restore-zip",
+        dest="restore_zip",
+        default=None,
+        metavar="DEST",
+        help="Rebuild a verified ZIP containing intact remaining members from a paused ZIP extraction.",
+    )
     parser.add_argument(
         "--json",
         action="store_true",
@@ -84,6 +91,11 @@ def create_parser() -> argparse.ArgumentParser:
         "--reclaim-7z",
         action="store_true",
         help="Beta: permanently reclaim space from compatible 7z blocks. Use an existing output directory.",
+    )
+    mode.add_argument(
+        "--reclaim-rar",
+        action="store_true",
+        help="Beta: permanently reclaim space from compatible RAR5 blocks. Use an existing output directory.",
     )
     parser.add_argument(
         "--no-verify",
@@ -145,7 +157,9 @@ def create_parser() -> argparse.ArgumentParser:
 @contextmanager
 def _acquire_archive_lock(archive_path: Path) -> Iterator[bool]:
     """Acquires a non-blocking per-archive OS lock to prevent concurrent multi-select races."""
-    digest = hashlib.sha256(str(archive_path.resolve()).encode("utf-8")).hexdigest()[:16]
+    from zeroextract.safety.paths import collision_key
+
+    digest = hashlib.sha256(collision_key(archive_path).encode("utf-8")).hexdigest()[:16]
     lock_path = Path(tempfile.gettempdir()) / f"zeroextract_{digest}.lock"
     fh = open(lock_path, "a+b")
     locked = False
@@ -226,6 +240,7 @@ def extract_single_archive(
     extract_here: bool = False,
     keep_archive: bool = False,
     reclaim_sevenz: bool = False,
+    reclaim_rar: bool = False,
     on_preflight_complete: Callable[[PreflightReport], None] | None = None,
 ) -> int:
     """Executes the unified preflight and zero-extra-space extraction pipeline."""
@@ -247,6 +262,7 @@ def extract_single_archive(
         check_output_collisions=True,
         keep_archive=keep_archive,
         reclaim_sevenz=reclaim_sevenz,
+        reclaim_rar=reclaim_rar,
     )
 
     if on_preflight_complete is not None:
@@ -279,7 +295,7 @@ def extract_single_archive(
     lock_path = Path(report.lock_target or report.archive_path)
     with _acquire_archive_lock(lock_path) as lock_acquired:
         if not lock_acquired:
-            if keep_archive or reclaim_sevenz:
+            if keep_archive or reclaim_sevenz or reclaim_rar:
                 ui.render_error("Another ZeroExtract process is extracting this archive. Try again when it is finished.")
                 return 1
             ui.render_info(
@@ -287,16 +303,23 @@ def extract_single_archive(
                 f"'{Path(report.archive_path).name}'; skipping duplicate launch."
             )
             return 0
-        if report.strategy == "sevenz_reclaim":
+        if report.strategy in ("sevenz_reclaim", "rar5_reclaim"):
+            flag = "--reclaim-7z" if report.strategy == "sevenz_reclaim" else "--reclaim-rar"
             _, ordinary_resume = TransactionJournal.resolve_journal_path(report.archive_path, report.output_dir)
             if ordinary_resume:
-                ui.render_error("Finish the existing extraction before using --reclaim-7z.")
+                ui.render_error(f"Finish the existing extraction before using {flag}.")
                 return 1
         elif report.strategy in ("external_7z", "sevenz_native"):
             from zeroextract.formats.sevenz_reclaim import reclaim_journal_path
 
             if os.path.lexists(reclaim_journal_path(report.archive_path)):
                 ui.render_error("This archive has a 7z reclamation record. Use --reclaim-7z to resume.")
+                return 1
+        elif report.strategy == "external_rar":
+            from zeroextract.formats.rar5_reclaim import reclaim_journal_path
+
+            if os.path.lexists(reclaim_journal_path(report.archive_path)):
+                ui.render_error("This archive has a RAR5 reclamation record. Use --reclaim-rar to resume.")
                 return 1
         return _execute_from_preflight(
             report=report,
@@ -353,25 +376,36 @@ def _execute_from_preflight(
         ui.render_info(f"Extracted {count} file(s) into '{out_dir}'. The archive was kept.")
         return 0
 
-    if report.strategy == "sevenz_reclaim":
+    if report.strategy in ("sevenz_reclaim", "rar5_reclaim"):
+        is_7z_reclaim = report.strategy == "sevenz_reclaim"
+        kind_label = "7z" if is_7z_reclaim else "RAR5"
+        flag_name = "--reclaim-7z" if is_7z_reclaim else "--reclaim-rar"
         try:
-            from zeroextract.formats.sevenz_reclaim import extract_reclaim
+            if is_7z_reclaim:
+                from zeroextract.formats.sevenz_reclaim import extract_reclaim
+            else:
+                from zeroextract.formats.rar5_reclaim import extract_reclaim
 
             count = extract_reclaim(
-                archive_path, out_dir, min_headroom=min_headroom, cancel_event=cancel_event,
+                archive_path,
+                out_dir,
+                min_headroom=min_headroom,
+                cancel_event=cancel_event,
                 saved_cb=on_space_saved,
                 progress_cb=lambda name, done, total: ui.render_progress(
-                    current_bytes=done, total_bytes=max(1, total), current_member=name,
+                    current_bytes=done,
+                    total_bytes=max(1, total),
+                    current_member=name,
                 ),
             )
         except (InterruptedError, KeyboardInterrupt):
-            ui.render_info("Extraction paused. Resume with --reclaim-7z and the original destination.")
+            ui.render_info(f"Extraction paused. Resume with {flag_name} and the original destination.")
             return 130
         except Exception as exc:
-            ui.render_error(f"7z reclamation failed: {exc}")
+            ui.render_error(f"{kind_label} reclamation failed: {exc}")
             return 1
         ui.render_info(
-            f"Extracted {count} file(s) into '{out_dir}'. The 7z archive was permanently changed."
+            f"Extracted {count} file(s) into '{out_dir}'. The {kind_label} archive was permanently changed."
         )
         return 0
 
@@ -737,6 +771,39 @@ def _list_archives(targets: list[str], password: str | None, recover: bool, as_j
     return exit_code
 
 
+def _restore_zip_command(
+    targets: list[str],
+    output_dir: str | None,
+    extract_here: bool,
+    destination: str,
+    ui: TerminalUI,
+) -> int:
+    from zeroextract.app.zip_restore import restore_remaining_zip
+    from zeroextract.formats.multi_volume import default_output_dir
+
+    if len(targets) != 1:
+        ui.render_error("--restore-zip accepts a single paused ZIP archive.")
+        return 2
+    arch = Path(targets[0])
+    out_dir = (
+        Path(_normalize_path(output_dir))
+        if output_dir is not None
+        else (arch.parent if extract_here else default_output_dir(arch))
+    )
+    dest = Path(_normalize_path(destination))
+    with _acquire_archive_lock(arch) as lock_acquired:
+        if not lock_acquired:
+            ui.render_error("Another ZeroExtract process is using this archive. Try again when it is finished.")
+            return 1
+        try:
+            restored_count = restore_remaining_zip(arch, out_dir, dest)
+        except Exception as exc:
+            ui.render_error(f"ZIP restore failed: {exc}")
+            return 1
+    ui.render_info(f"Restored {restored_count} member(s) into '{dest}'.")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entry point function."""
     if argv is None:
@@ -759,8 +826,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     if getattr(args, "gui", False):
-        if args.list or args.json or args.reclaim_7z:
-            sys.stderr.write("zeroextract: error: --list, --json and --reclaim-7z are command-line options\n")
+        if args.list or args.json or args.reclaim_7z or args.reclaim_rar or args.restore_zip:
+            sys.stderr.write(
+                "zeroextract: error: --list, --json, --reclaim-7z, --reclaim-rar and --restore-zip are command-line options\n"
+            )
             return 2
         try:
             from zeroextract.cli.gui import launch_gui
@@ -803,6 +872,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _list_archives(targets, args.password, args.recover, args.json)
 
     ui = TerminalUI(stream=sys.stdout, quiet=args.quiet or args.json, verbose=args.verbose and not args.json)
+    if args.restore_zip:
+        if args.keep_archive or args.reclaim_7z or args.reclaim_rar:
+            ui.render_error("--restore-zip cannot be combined with --keep-archive, --reclaim-7z, or --reclaim-rar.")
+            return 2
+        return _restore_zip_command(
+            targets,
+            args.output_dir,
+            getattr(args, "extract_here", False),
+            args.restore_zip,
+            ui,
+        )
+
     exit_code = 0
     reports = []
     for arch_str in targets:
@@ -819,6 +900,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             extract_here=getattr(args, "extract_here", False),
             keep_archive=args.keep_archive,
             reclaim_sevenz=args.reclaim_7z,
+            reclaim_rar=args.reclaim_rar,
             on_preflight_complete=(lambda report: reports.append(report.to_dict())) if args.json else None,
         )
         if code != 0:
