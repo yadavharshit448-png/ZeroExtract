@@ -17,7 +17,7 @@ Separating argument parsing and headless execution from `gui.py` ensures `zeroex
 
 ## Shape
 
-- Parser (`create_parser()`): `-o/--output-dir`, `-p/--password`, `--dry-run`, `--no-verify`, `--recover`, `--chunk-size`, `--min-headroom`, `--extract-here`, `--gui`, `--extract-dialog`, `-q/--quiet`, `-v/--verbose`, `--version`.
+- Parser (`create_parser()`): `-o/--output-dir`, `-p/--password`, `--dry-run`, `--list`, `--json`, `--keep-archive`, `--no-verify`, `--recover`, `--chunk-size`, `--min-headroom`, `--extract-here`, `--gui`, `--extract-dialog`, `-q/--quiet`, `-v/--verbose`, `--version`.
 - Exit codes: `0` success, `1` runtime/preflight failure, `2` CLI usage error, `130` interrupted (`KeyboardInterrupt`).
 
 Citations: `zeroextract/cli/main.py:27-119`, `zeroextract/cli/main.py:191`, `zeroextract/cli/main.py:575-646`

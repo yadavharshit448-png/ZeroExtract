@@ -883,6 +883,7 @@ if HAS_PYSIDE6:
         progress = Signal(float, str, str, str)
         space_saved = Signal(object)
         archive_started = Signal(str, str, int, int)
+        source_mode = Signal(bool, bool)
         extract_done = Signal(int, str, str, bool, list)
         test_done = Signal(bool, str, str, list, list)
         space_comparison_done = Signal(object, str)
@@ -970,10 +971,11 @@ if HAS_PYSIDE6:
         """Main PySide6 window for ZeroExtract."""
 
         ARCHIVE_FILTER = (
-            "All Supported Archives (*.zip *.zip64 *.z01 *.rar *.r00 *.7z *.001);;"
+            "All Supported Archives (*.zip *.zip64 *.z01 *.rar *.r00 *.7z *.001 *.tar *.tar.gz *.tgz *.tar.bz2 *.tbz2 *.tar.xz *.txz);;"
             "ZIP Archives (*.zip *.zip64 *.z01 *.zip.001);;"
             "RAR Archives (*.rar *.r00);;"
             "7-Zip Archives (*.7z *.001);;"
+            "TAR Archives (*.tar *.tar.gz *.tgz *.tar.bz2 *.tbz2 *.tar.xz *.txz);;"
             "All Files (*)"
         )
 
@@ -1000,6 +1002,8 @@ if HAS_PYSIDE6:
             self.dark_mode = False
             self.last_extract_here = False
             self.last_keep_archive = False
+            self.active_archive_retained = False
+            self.active_archive_resumable = True
             self.run_destinations: dict[str, str] = {}
             self.last_failed_archive = ""
             self.archive_queue: list[str] = []
@@ -1050,6 +1054,7 @@ if HAS_PYSIDE6:
             self.signals.progress.connect(self._on_progress)
             self.signals.space_saved.connect(self._on_space_saved)
             self.signals.archive_started.connect(self._on_archive_started)
+            self.signals.source_mode.connect(self._on_source_mode)
             self.signals.extract_done.connect(self._on_extract_done)
             self.signals.test_done.connect(self._on_test_done)
             self.signals.space_comparison_done.connect(self._on_space_comparison_done)
@@ -1197,7 +1202,7 @@ if HAS_PYSIDE6:
             choose_btn.clicked.connect(lambda: self.browse_open(False))
             dz_lay.addWidget(choose_btn, 0, Qt.AlignHCenter)
 
-            hint = QLabel("ZIP, ZIP64, RAR, 7z and split archives")
+            hint = QLabel("ZIP, RAR, 7z, TAR and split archives")
             hint.setObjectName("MutedLabel")
             hint.setAlignment(Qt.AlignCenter)
             hint.setWordWrap(True)
@@ -1288,7 +1293,7 @@ if HAS_PYSIDE6:
             w_lay = QHBoxLayout(warn_banner)
             w_lay.setContentsMargins(10, 7, 10, 7)
             warn_lbl = QLabel(
-                "The original archive will shrink as files are extracted. Completed parts may be deleted. "
+                "Archives can shrink as files are extracted. Completed parts may be deleted. "
                 "Keep a backup if you need the original."
             )
             warn_lbl.setWordWrap(True)
@@ -2023,7 +2028,7 @@ if HAS_PYSIDE6:
             folder = destinations[0] if len(destinations) == 1 else f"{len(destinations)} folders beside the archives"
             description = (
                 f"Archive: {archive}\nDestination: {folder}\n\n"
-                "The original archive will shrink as files are extracted. Completed parts may be deleted. "
+                "Archives can shrink as files are extracted. Completed parts may be deleted. "
                 "Keep a backup if you need the original."
             )
             if existing_destination:
@@ -2131,7 +2136,7 @@ if HAS_PYSIDE6:
             self.run_archive_label.setText(Path(targets[0]).name)
             self.current_file_lbl.setText("Checking archive and available space")
             self.progress_details.show()
-            self.pause_btn.setText("Stop extraction" if keep_archive else "Pause extraction")
+            self._on_source_mode(keep_archive, not keep_archive)
             self.pause_btn.setEnabled(True)
             self.footer_status.setText("Testing archive…" if is_dry else "Preparing extraction…")
             self.outcome_card.setVisible(False)
@@ -2230,6 +2235,9 @@ if HAS_PYSIDE6:
                         recover=use_recover,
                         extract_here=use_extract_here,
                         keep_archive=keep_archive,
+                        on_preflight_complete=lambda report: signals.source_mode.emit(
+                            report.reclamation_mode == "retain_source", bool(report.journal_path),
+                        ),
                     )
                     if not is_dry:
                         change = sample_reclaimed(force=True)
@@ -2253,7 +2261,8 @@ if HAS_PYSIDE6:
                 return
             self.cancel_event.set()
             self.pause_btn.setEnabled(False)
-            self.footer_status.setText("Stopping extraction…" if self.last_keep_archive else "Pausing and saving your place…")
+            resumable = self.active_archive_resumable
+            self.footer_status.setText("Pausing and saving your place…" if resumable else "Stopping extraction…")
 
         # --- Signal Slots ---
         def _append_log(self, level: str, message: str) -> None:
@@ -2287,6 +2296,11 @@ if HAS_PYSIDE6:
                 self.current_file_lbl.setText(member_note)
                 if not self.cancel_event.is_set() and "preflight" in self.footer_status.text().lower():
                     self.footer_status.setText("Extracting files")
+
+        def _on_source_mode(self, retained: bool, resumable: bool) -> None:
+            self.active_archive_retained = retained
+            self.active_archive_resumable = resumable
+            self.pause_btn.setText("Pause extraction" if resumable else "Stop extraction")
 
         def _on_space_saved(self, total_saved: int | None) -> None:
             self.m_saved[1].setText(_format_bytes_human(total_saved) if total_saved is not None else "—")
@@ -2334,12 +2348,12 @@ if HAS_PYSIDE6:
                     multiple_folders = len(set(self.run_destinations.values())) > 1
                     label = "Last output folder" if multiple_folders else "Output folder"
                     message = f"{label}: {out_p}"
-                    if self.last_keep_archive:
+                    if self.last_keep_archive or (len(self.run_destinations) == 1 and self.active_archive_retained):
                         message += "\nOriginal archive kept."
                     self.outcome_body.setText(message)
                     self.open_folder_btn.setVisible(True)
                     self.footer_status.setText("Extraction complete")
-            elif final_code == 130 and self.last_keep_archive and not self._can_resume_kept_archive(last_arch, out_p):
+            elif final_code == 130 and self.active_archive_retained and not self.active_archive_resumable:
                 self.last_failed_archive = last_arch if last_arch in self.run_destinations else ""
                 self.prog_header_lbl.setText("Extraction stopped")
                 self.outcome_title.setText("Original archive kept")
@@ -2366,13 +2380,6 @@ if HAS_PYSIDE6:
                 self.view_log_err_btn.setVisible(True)
                 self.back_btn.setVisible(True)
                 self.footer_status.setText("Extraction stopped")
-
-        @staticmethod
-        def _can_resume_kept_archive(archive: str, destination: str) -> bool:
-            journal_name, retained = _resolve_pause_journal_info(archive, destination)
-            if not retained or journal_name is None:
-                return False
-            return any((root / journal_name).is_file() for root in (Path(archive).parent, Path(destination)))
 
         def _open_last_output(self) -> None:
             target = self.last_output_dir or self.dest_edit.text().strip()

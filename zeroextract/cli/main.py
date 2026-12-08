@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 import hashlib
+import json
 import os
 from pathlib import Path
 import sys
@@ -41,7 +42,7 @@ def create_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "archive",
         nargs="*",
-        help="Path to archive file(s) to extract (supports .zip, .zip64, .rar, .7z, and multi-part splits).",
+        help="Path to archive file(s) to extract (supports ZIP, RAR, 7z, multi-part ZIP, and TAR).",
     )
     parser.add_argument(
         "-p",
@@ -57,10 +58,21 @@ def create_parser() -> argparse.ArgumentParser:
         default=None,
         help="Target output directory for extracted files.",
     )
-    parser.add_argument(
+    inspection = parser.add_mutually_exclusive_group()
+    inspection.add_argument(
         "--dry-run",
         action="store_true",
         help="Simulate extraction without writing files or modifying archive.",
+    )
+    inspection.add_argument(
+        "--list",
+        action="store_true",
+        help="List archive contents without writing or changing files.",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Output a JSON array with --list or --dry-run.",
     )
     parser.add_argument(
         "--keep-archive",
@@ -207,6 +219,7 @@ def extract_single_archive(
     recover: bool = False,
     extract_here: bool = False,
     keep_archive: bool = False,
+    on_preflight_complete: Callable[[PreflightReport], None] | None = None,
 ) -> int:
     """Executes the unified preflight and zero-extra-space extraction pipeline."""
     normalized_path = _normalize_path(archive_path_str)
@@ -227,6 +240,9 @@ def extract_single_archive(
         check_output_collisions=True,
         keep_archive=keep_archive,
     )
+
+    if on_preflight_complete is not None:
+        on_preflight_complete(report)
 
     if dry_run:
         _render_preflight_report(report, ui)
@@ -307,6 +323,28 @@ def _execute_from_preflight(
                     current_bytes=done,
                     total_bytes=max(1, report.total_uncompressed_bytes),
                     current_member=name,
+                ),
+            )
+        except (InterruptedError, KeyboardInterrupt):
+            ui.render_info("Extraction stopped. The original archive is unchanged.")
+            return 130
+        except Exception as exc:
+            ui.render_error(f"Extraction failed: {exc}")
+            return 1
+        ui.render_info(f"Extracted {count} file(s) into '{out_dir}'. The archive was kept.")
+        return 0
+
+    if report.strategy in ("sevenz_native", "tar_retain"):
+        try:
+            if report.strategy == "tar_retain":
+                from zeroextract.formats.tar_native import extract_tar as extract_retained
+            else:
+                from zeroextract.formats.sevenz_native import extract_native as extract_retained
+
+            count = extract_retained(
+                archive_path, out_dir, cancel_event=cancel_event,
+                progress_cb=lambda name, done, total, _packed: ui.render_progress(
+                    current_bytes=done, total_bytes=max(1, total), current_member=name,
                 ),
             )
         except (InterruptedError, KeyboardInterrupt):
@@ -523,6 +561,13 @@ def _execute_from_preflight(
                 for e in scanned
             ])
 
+        pending_ids = journal_state.get("pending_zip_batch", [])
+        if pending_ids:
+            from zeroextract.app.zip_resume import verify_pending_zip_entries
+
+            verified_pending = verify_pending_zip_entries(archive_path, out_dir, scanned, pending_ids)
+            journal.resolve_zip_batch(verified_pending)
+
         completed_map = TransactionJournal.resolve_completed_entries(
             journal.completed_members,
             scanned,
@@ -551,21 +596,33 @@ def _execute_from_preflight(
                 eta=eta,
             )
 
+        from zeroextract.safety.publish import supports_batch_publication
+
+        batch_callbacks = {}
+        if supports_batch_publication(out_dir):
+            batch_callbacks = {
+                "on_batch_start": journal.begin_zip_batch,
+                "on_batch_committed": journal.commit_zip_batch,
+                "batch_min_headroom": min_headroom,
+            }
+        else:
+            batch_callbacks["on_entry_extracted"] = lambda entry: journal.mark_completed(
+                entry.filename,
+                entry.uncompressed_size,
+                entry.crc32,
+                flush=True,
+                record_id=TransactionJournal.entry_record_id(entry.filename, entry.local_header_offset),
+                local_header_offset=entry.local_header_offset,
+            )
+
         extractor.extract(
             output_dir=str(out_dir),
-            on_entry_extracted=lambda e: journal.mark_completed(
-                e.filename,
-                e.uncompressed_size,
-                e.crc32,
-                flush=True,
-                record_id=TransactionJournal.entry_record_id(e.filename, e.local_header_offset),
-                local_header_offset=e.local_header_offset,
-            ),
             on_bytes_progress=zip_bytes_progress,
             cancel_event=cancel_event,
             on_space_saved=on_space_saved,
             completed_members=journal.completed_members if journal.completed_members else None,
             journal_path=journal_file,
+            **batch_callbacks,
         )
         if total_uncomp > 0:
             elapsed = max(0.001, time.monotonic() - start_time)
@@ -607,6 +664,38 @@ def _execute_from_preflight(
         return 1
 
 
+def _list_archives(targets: list[str], password: str | None, recover: bool, as_json: bool) -> int:
+    from dataclasses import asdict
+    from zeroextract.app.inspect import inspect_archive
+
+    results = []
+    exit_code = 0
+    for target in targets:
+        try:
+            inspection = inspect_archive(target, password=password, recover=recover)
+        except Exception as exc:
+            exit_code = 1
+            if as_json:
+                results.append({"archive_path": target, "ok": False, "errors": [str(exc)]})
+            else:
+                sys.stderr.write(f"Could not list '{target}': {exc}\n")
+            continue
+        if as_json:
+            results.append({
+                "archive_path": inspection.archive_path,
+                "format": inspection.kind,
+                "ok": True,
+                "entries": [asdict(entry) for entry in inspection.entries],
+            })
+        else:
+            for entry in inspection.entries:
+                name = entry.name if not entry.is_dir else entry.name.rstrip("/") + "/"
+                sys.stdout.write(f"{entry.size:>12}  {name}\n")
+    if as_json:
+        sys.stdout.write(json.dumps(results) + "\n")
+    return exit_code
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """CLI entry point function."""
     if argv is None:
@@ -624,8 +713,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     except SystemExit as exc:
         return exc.code if isinstance(exc.code, int) else 2
 
+    if args.json and not (args.list or args.dry_run):
+        sys.stderr.write("zeroextract: error: --json requires --list or --dry-run\n")
+        return 2
+
     if getattr(args, "gui", False):
-        from zeroextract.cli.gui import launch_gui
+        if args.list or args.json:
+            sys.stderr.write("zeroextract: error: --list and --json are command-line options\n")
+            return 2
+        try:
+            from zeroextract.cli.gui import launch_gui
+        except ModuleNotFoundError as exc:
+            if exc.name != "zeroextract.cli.gui":
+                raise
+            sys.stderr.write("This build contains the command-line tool. Use the ZeroExtract desktop download for the GUI.\n")
+            return 1
         from zeroextract.formats.multi_volume import deduplicate_archive_inputs
 
         gui_targets = (
@@ -655,10 +757,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     from zeroextract.formats.multi_volume import deduplicate_archive_inputs
 
-    ui = TerminalUI(stream=sys.stdout, quiet=args.quiet, verbose=args.verbose)
-
-    exit_code = 0
     targets = deduplicate_archive_inputs([_normalize_path(a) for a in args.archive])
+    if args.list:
+        return _list_archives(targets, args.password, args.recover, args.json)
+
+    ui = TerminalUI(stream=sys.stdout, quiet=args.quiet or args.json, verbose=args.verbose and not args.json)
+    exit_code = 0
+    reports = []
     for arch_str in targets:
         code = extract_single_archive(
             archive_path_str=arch_str,
@@ -672,10 +777,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             recover=args.recover,
             extract_here=getattr(args, "extract_here", False),
             keep_archive=args.keep_archive,
+            on_preflight_complete=(lambda report: reports.append(report.to_dict())) if args.json else None,
         )
         if code != 0:
             exit_code = code
 
+    if args.json:
+        sys.stdout.write(json.dumps(reports) + "\n")
     return exit_code
 
 

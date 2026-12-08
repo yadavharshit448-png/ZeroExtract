@@ -1285,6 +1285,9 @@ def default_output_dir(archive_path: str | os.PathLike) -> Path:
     so ``game.part01.rar`` extracts into ``game/`` instead of ``game.part01/``.
     """
     p = Path(archive_path)
+    tar_stem = re.sub(r"\.tar\.(gz|bz2|xz)$", "", p.name, flags=re.IGNORECASE)
+    if tar_stem and tar_stem != p.name:
+        return p.parent / tar_stem
     base, _ = MultiVolumeStreamer()._parse_part_index(p.name)
     folder_name = base if (base and base != p.name) else p.stem
     return p.parent / folder_name

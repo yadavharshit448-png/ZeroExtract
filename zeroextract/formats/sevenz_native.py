@@ -39,7 +39,9 @@ def _existing(path):
     return path
 
 
-def plan_native(archive_path, output_dir) -> Native7zPlan:
+def plan_native(
+    archive_path, output_dir, *, check_output_collisions: bool = True, check_disk_space: bool = True,
+) -> Native7zPlan:
     """Inspect the supported 7z subset and validate destinations without writes."""
     archive = Path(archive_path).absolute()
     if archive.is_symlink() or not archive.is_file():
@@ -61,11 +63,12 @@ def plan_native(archive_path, output_dir) -> Native7zPlan:
         stage = dest.with_name(dest.name + '.unpack_part')
         if collision_key(dest) == archive_key or (not member.is_dir and collision_key(stage) == archive_key):
             raise CorruptionError('Output would overwrite the source archive')
-        if member.is_dir:
-            if dest.is_symlink() or (dest.exists() and not dest.is_dir()):
-                raise FileExistsError(dest)
-        elif os.path.lexists(dest) or os.path.lexists(stage):
-            raise FileExistsError(dest if os.path.lexists(dest) else stage)
+        if check_output_collisions:
+            if member.is_dir:
+                if dest.is_symlink() or (dest.exists() and not dest.is_dir()):
+                    raise FileExistsError(dest)
+            elif os.path.lexists(dest) or os.path.lexists(stage):
+                raise FileExistsError(dest if os.path.lexists(dest) else stage)
         stream = member.stream
         if stream and stream.method == b'\x21':
             prop = stream.properties[0]
@@ -81,9 +84,31 @@ def plan_native(archive_path, output_dir) -> Native7zPlan:
     existing = _existing(root)
     if not existing.is_dir():
         raise NotADirectoryError(existing)
-    if shutil.disk_usage(existing).free < total:
+    if check_disk_space and shutil.disk_usage(existing).free < total:
         raise OSError(errno.ENOSPC, f'Native 7z extraction requires {total} output bytes')
     return Native7zPlan(archive, root, members, total, packed, before)
+
+
+def verify_native(plan: Native7zPlan) -> None:
+    """Verify every supported stream without writing output."""
+    class _Discard:
+        @staticmethod
+        def write(data: bytes) -> int:
+            return len(data)
+
+    sink = _Discard()
+    with plan.archive.open("rb") as source:
+        if _identity(os.fstat(source.fileno())) != plan.source_identity:
+            raise CorruptionError("Archive changed before verification")
+        for member in plan.members:
+            if member.stream is None:
+                continue
+            try:
+                decode_stream(source, member.stream, sink)
+            except Unsupported7z as exc:
+                raise CorruptionError(f"Invalid 7z data for {member.name}: {exc}") from exc
+        if _identity(os.fstat(source.fileno())) != plan.source_identity:
+            raise CorruptionError("Archive changed during verification")
 
 
 class _HashWriter:

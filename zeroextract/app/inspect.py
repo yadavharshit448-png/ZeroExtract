@@ -61,6 +61,12 @@ def matches_multipart_zip_sidecar_candidate(arch_norm: Path) -> bool:
     )
 
 
+def is_tar_archive_name(archive: Path) -> bool:
+    return archive.name.lower().endswith(
+        (".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz")
+    )
+
+
 def inspect_archive(
     archive_path: str | os.PathLike,
     *,
@@ -72,6 +78,7 @@ def inspect_archive(
     from zeroextract.formats.multi_volume import (
         MultiVolumeStreamer,
         ZIP_JOURNAL_SUFFIX,
+        default_output_dir,
         zip_journal_sidecar,
     )
     from zeroextract.formats.rar_sparse import RarSparseExtractor, is_rar_file
@@ -132,6 +139,20 @@ def inspect_archive(
             raw_state=state,
         )
 
+    if is_tar_archive_name(arch_path):
+        from zeroextract.formats.tar_native import plan_tar
+
+        plan = plan_tar(arch_path, default_output_dir(arch_path), check_output_collisions=False)
+        return ArchiveInspection(
+            kind="tar",
+            archive_path=str(plan.archive),
+            volumes=[str(plan.archive)],
+            entries=[
+                ArchiveEntry(member.name, member.size, 0, member.is_dir)
+                for member in plan.members
+            ],
+        )
+
     streamer = MultiVolumeStreamer(first_volume_path=str(arch_path))
     volumes = streamer.discover_volumes(str(arch_path))
     first_path = Path(volumes[0]) if len(volumes) > 1 else arch_path
@@ -157,6 +178,28 @@ def inspect_archive(
         )
 
     if is_7z_file(first_path):
+        if len(volumes) == 1 and password is None:
+            from zeroextract.formats.sevenz_index import Unsupported7z, read_archive_index
+
+            try:
+                members = read_archive_index(first_path)
+            except Unsupported7z:
+                pass
+            else:
+                return ArchiveInspection(
+                    kind="7z",
+                    archive_path=str(first_path),
+                    volumes=volumes,
+                    entries=[
+                        ArchiveEntry(
+                            name=member.name,
+                            size=member.stream.size if member.stream else 0,
+                            packed_size=member.stream.packed_size if member.stream else 0,
+                            is_dir=member.is_dir,
+                        )
+                        for member in members
+                    ],
+                )
         sz_entries = SevenZSparseExtractor(first_path).get_entries(password=password)
         return ArchiveInspection(
             kind="7z",

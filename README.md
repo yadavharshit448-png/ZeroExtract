@@ -124,7 +124,8 @@ On Debian or Ubuntu, install `python3-venv` if the `venv` command is unavailable
 | **Split `.part1.rar` (Store / Uncompressed)** | Frees space inside parts & removes finished slices automatically | None (built in) |
 | **Split `.z01` / `.zip.001`** | Removes finished split slices as dependent files complete (when layout allows) | None (built in) |
 | **Compressed `.rar` / `.part1.rar` (RAR4 / RAR5)** | Keeps original archive safe; verifies free disk space upfront | [WinRAR / UnRAR](https://www.rarlab.com/rar_add.htm) |
-| **`.7z` / `.7z.001`** | Keeps original archive safe; verifies free disk space upfront | [7-Zip](https://www.7-zip.org/) |
+| **`.7z` / `.7z.001`** | Keeps the archive and checks whether the files fit | Built-in for supported independent blocks. Other layouts use [7-Zip](https://www.7-zip.org/) |
+| **TAR, TAR.GZ, TAR.BZ2, TAR.XZ** | Keeps the archive and checks whether the files fit | None |
 | **Password-protected archives** | Supported across `.zip`, `.rar`, and `.7z` via the **Password** button | Matches format above |
 
 > [!TIP]
@@ -232,6 +233,8 @@ zeroextract "D:\Downloads\GameArchive.7z" -p "secret" -o "D:\Games\GameArchive"
 | `--gui` | | Launch the PySide6 desktop GUI |
 | `--extract-dialog` | | With `--gui`, open the Choose Where to Extract dialog immediately |
 | `--dry-run` | | Run unified preflight + budget simulation without modifying files |
+| `--list` | | Show archive contents without changing files |
+| `--json` | | Print one JSON array with `--list` or `--dry-run` |
 | `--keep-archive` | | Extract without changing the original archive. Single and split ZIPs use free space for all extracted files and do not need a resume file. If stopped, use a new destination to extract again. |
 | `--no-verify` | | Skip the 0-byte preflight integrity verification pass |
 | `--recover` | | Attempt safe Local File Header recovery on EOCD-less ZIPs without a journal |

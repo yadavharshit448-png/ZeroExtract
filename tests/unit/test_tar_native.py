@@ -94,3 +94,29 @@ def test_duplicate_and_source_collision(tmp_path):
     make_tar(archive, entries=[('a.tar', b'oops')])
     with pytest.raises(CorruptionError):
         plan_tar(archive, tmp_path)
+
+
+def test_tar_gzip_via_cli_and_archive_browser(tmp_path):
+    import io
+
+    from zeroextract.app.inspect import inspect_archive
+    from zeroextract.app.preflight import run_preflight
+    from zeroextract.cli.main import main
+
+    archive = tmp_path / "project.tar.gz"
+    with tarfile.open(archive, "w:gz") as output:
+        data = b"archive test\n"
+        member = tarfile.TarInfo("readme.txt")
+        member.size = len(data)
+        output.addfile(member, io.BytesIO(data))
+
+    before = archive.read_bytes()
+    report = run_preflight(archive)
+    assert report.ok and report.strategy == "tar_retain"
+    assert report.reclamation_mode == "retain_source"
+    assert inspect_archive(archive).entries[0].name == "readme.txt"
+    assert main([str(archive), "--dry-run"]) == 0
+    assert not (tmp_path / "project").exists()
+    assert main([str(archive)]) == 0
+    assert (tmp_path / "project" / "readme.txt").read_bytes() == data
+    assert archive.read_bytes() == before

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from zeroextract.app.inspect import (
+    is_tar_archive_name,
     matches_multipart_zip_sidecar_candidate,
     matches_rar_store_sidecar_candidate,
 )
@@ -160,7 +161,8 @@ def _resolve_output_dir(
     from zeroextract.formats.multi_volume import default_output_dir
 
     if output_dir is not None:
-        return Path(output_dir).resolve()
+        chosen = Path(output_dir)
+        return chosen.absolute() if chosen.is_symlink() else chosen.resolve()
     if extract_here:
         return raw_arch.parent.resolve()
     if manifest_root is not None:
@@ -510,7 +512,7 @@ def run_preflight(
         )
 
     arch_resolved = raw_arch.resolve()
-    if out_dir.exists():
+    if out_dir.exists() or out_dir.is_symlink():
         if out_dir.is_symlink():
             return PreflightReport(
                 ok=False,
@@ -551,7 +553,26 @@ def run_preflight(
             errors=["Archive is empty (0 bytes)"],
         )
 
-    # 4. Discover multi-volume sequence
+    # 4. TAR family files are extracted without modifying the source.
+    if is_tar_archive_name(raw_arch):
+        from zeroextract.formats.tar_native import plan_tar
+        from zeroextract.safety.exceptions import SafetyError
+
+        try:
+            plan = plan_tar(raw_arch, out_dir, check_output_collisions=check_output_collisions)
+            return _retained_budget(
+                plan.archive, out_dir, "tar_retain",
+                [(member.name, member.size, member.is_dir) for member in plan.members],
+                min_headroom,
+                ["TAR headers & compression stream integrity where available"],
+            )
+        except (OSError, ValueError, SafetyError) as exc:
+            return PreflightReport(
+                ok=False, strategy="tar_retain", archive_path=str(arch_resolved),
+                output_dir=str(out_dir), lock_target=str(arch_resolved), errors=[str(exc)],
+            )
+
+    # Discover multi-volume sequence
     streamer = MultiVolumeStreamer(first_volume_path=str(arch_resolved))
     try:
         discovered = streamer.discover_volumes(str(arch_resolved))
@@ -599,7 +620,48 @@ def run_preflight(
                 errors=[str(exc)],
             )
 
-    # 5B. External RAR or 7z (source retention)
+    # 5B. Decode independently stored 7z blocks without an external tool.
+    if is_7z and not is_multi and password is None:
+        from zeroextract.formats.sevenz_index import Unsupported7z
+        from zeroextract.formats.sevenz_native import plan_native, verify_native
+        from zeroextract.safety.exceptions import SafetyError
+
+        _, has_external_resume = TransactionJournal.resolve_journal_path(first_vol, out_dir)
+        if not has_external_resume:
+            try:
+                plan = plan_native(
+                    first_vol, out_dir,
+                    check_output_collisions=check_output_collisions,
+                    check_disk_space=False,
+                )
+                report = _retained_budget(
+                    first_vol,
+                    out_dir,
+                    "sevenz_native",
+                    [
+                        (member.name, member.stream.size if member.stream else 0, member.is_dir)
+                        for member in plan.members
+                    ],
+                    min_headroom,
+                    ["7z metadata & independent block layout"],
+                )
+                if report.ok and not no_verify:
+                    verify_native(plan)
+                    report.verified_items.append("all native 7z streams & CRC32 checks")
+                return report
+            except Unsupported7z:
+                pass  # Delegate layouts outside the built-in reader to the external decoder.
+            except (OSError, ValueError, SafetyError) as exc:
+                return PreflightReport(
+                    ok=False,
+                    strategy="sevenz_native",
+                    archive_path=str(first_vol),
+                    output_dir=str(out_dir),
+                    lock_target=str(first_vol),
+                    errors=[str(exc)],
+                )
+
+    # 5C. External RAR or 7z (source retention)
     if is_rar or is_7z:
         strategy = "external_rar" if is_rar else "external_7z"
         lock_target = str(rar_store.sidecar(first_vol).resolve() if (is_rar and is_multi) else first_vol)
@@ -952,6 +1014,17 @@ def run_preflight(
                         f"folder, and journal '{journal_file.name}' together, or restore the missing output from a backup."
                     ],
                 )
+
+            pending_ids = raw_j.get("pending_zip_batch", [])
+            if pending_ids:
+                from zeroextract.app.zip_resume import verify_pending_zip_entries
+
+                pending_complete = verify_pending_zip_entries(first_vol, out_dir, entries, pending_ids)
+                verified_completed_ids.update(
+                    TransactionJournal.entry_record_id(entry.filename, entry.local_header_offset)
+                    for entry in pending_complete
+                )
+                verified_items.append("interrupted ZIP batch and verified published outputs")
 
             if reextract_from_archive:
                 warnings.append(

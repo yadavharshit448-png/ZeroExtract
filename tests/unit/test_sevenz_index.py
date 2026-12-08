@@ -212,3 +212,43 @@ def test_native_preflight_rejects_insufficient_space_before_output(tmp_path, mon
         extract_native(archive, out)
     assert error.value.errno == errno.ENOSPC
     assert not out.exists()
+
+
+def test_native_7z_is_used_by_cli_and_inspection_without_external_decoder(tmp_path, monkeypatch):
+    from zeroextract.app.inspect import inspect_archive
+    from zeroextract.app.preflight import run_preflight
+    from zeroextract.cli.main import main
+    from zeroextract.formats.sevenz_sparse import SevenZSparseExtractor
+
+    def no_external(*args, **kwargs):
+        raise AssertionError("Native input should not start an external decoder")
+
+    monkeypatch.setattr(SevenZSparseExtractor, "get_entries", no_external)
+    source = tmp_path / "data.7z"
+    output = tmp_path / "output"
+    payload = b"Native extraction without a decoder.\n"
+    original = _archive(payload)
+    source.write_bytes(original)
+
+    inspected = inspect_archive(source)
+    report = run_preflight(source, output)
+    assert report.ok
+    assert report.strategy == "sevenz_native"
+    assert "all native 7z streams & CRC32 checks" in report.verified_items
+    assert len(inspected.entries) == 1
+    assert main([str(source), "-o", str(output)]) == 0
+    assert (output / inspected.entries[0].name).read_bytes() == payload
+    assert source.read_bytes() == original
+
+
+def test_native_7z_cli_refuses_corrupt_stream_before_writing(tmp_path):
+    from zeroextract.cli.main import main
+
+    source = tmp_path / "data.7z"
+    output = tmp_path / "output"
+    corrupted = bytearray(_archive(b"example payload" * 40))
+    corrupted[33] ^= 0xFF
+    source.write_bytes(corrupted)
+    assert main([str(source), "-o", str(output)]) == 1
+    assert not output.exists()
+    assert source.read_bytes() == bytes(corrupted)
