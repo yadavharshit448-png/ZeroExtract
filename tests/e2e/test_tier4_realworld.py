@@ -310,9 +310,9 @@ class TestScenario2_PowerCutAndResumption(unittest.TestCase):
             extract_dir.mkdir(parents=True, exist_ok=True)
             ready_flag = temp_path / "zip_checkpoint.flag"
 
-            # Exceed the 32-member batch limit so the checkpoint is genuinely mid-archive.
+            # Exceed the 8 MiB batch budget so the checkpoint is genuinely mid-archive.
             file_dict: dict[str, bytes] = {}
-            for i in range(65):
+            for i in range(200):
                 file_dict[f"Assets/Level_{i:02d}/data_chunk.bin"] = (
                     f"CHUNK_PAYLOAD_{i:02d}_MAGIC_SIGNATURE_".encode("ascii") * 1500
                 )
@@ -334,7 +334,7 @@ class TestScenario2_PowerCutAndResumption(unittest.TestCase):
                 "    def hooked_progress(entry, freed, cum_freed, done_count, total_count):\n"
                 "        if orig_on_progress:\n"
                 "            orig_on_progress(entry, freed, cum_freed, done_count, total_count)\n"
-                "        if done_count >= 32:\n"
+                "        if freed > 0 and done_count < total_count:\n"
                 "            flag.write_text(str(done_count), encoding='utf-8')\n"
                 "            time.sleep(15)\n"
                 "    kwargs['on_progress'] = hooked_progress\n"

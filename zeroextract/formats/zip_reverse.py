@@ -1069,7 +1069,7 @@ class ZipReverseExtractor:
                         except OSError:
                             free = 0
                             journal_reserve = 0
-                        while idx + len(batch) < total_count and len(batch) < 32:
+                        while idx + len(batch) < total_count and len(batch) < 256:
                             candidate = entries[idx + len(batch)]
                             candidate_id = TransactionJournal.entry_record_id(candidate.filename, candidate.local_header_offset)
                             if candidate_id in verified_completed:

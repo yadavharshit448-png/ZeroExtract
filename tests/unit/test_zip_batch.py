@@ -1,3 +1,4 @@
+import threading
 import zipfile
 
 import pytest
@@ -17,6 +18,43 @@ def setup_batch(tmp_path):
     journal = TransactionJournal(archive, journal_path)
     journal.load_or_create()
     return archive, extractor, entries, journal, journal_path
+
+
+def test_small_files_use_bounded_larger_batches(tmp_path):
+    archive = tmp_path / "many.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        for i in range(300):
+            zf.writestr(f"{i}.txt", b"small")
+    extractor = ZipReverseExtractor(archive)
+    batches = []
+    extractor.extract_all(
+        tmp_path / "out",
+        on_batch_start=lambda batch: batches.append(len(batch)),
+        on_batch_committed=lambda batch: None,
+    )
+    assert batches == [256, 44]
+
+
+def test_cancellation_mid_batch_preserves_archive_and_intent(tmp_path, monkeypatch):
+    archive, extractor, entries, journal, journal_path = setup_batch(tmp_path)
+    original = archive.read_bytes()
+    cancel = threading.Event()
+    extract_entry = extractor.extract_entry
+
+    def cancel_after_first(*args, **kwargs):
+        result = extract_entry(*args, **kwargs)
+        cancel.set()
+        return result
+
+    monkeypatch.setattr(extractor, "extract_entry", cancel_after_first)
+    with pytest.raises(InterruptedError):
+        extractor.extract_all(
+            tmp_path / "out", journal_path=journal_path, cancel_event=cancel,
+            on_batch_start=journal.begin_zip_batch,
+            on_batch_committed=journal.commit_zip_batch,
+        )
+    assert archive.read_bytes() == original
+    assert len(TransactionJournal.validate_existing_file(journal_path)["pending_zip_batch"]) == len(entries)
 
 
 def test_batch_completion_is_durable_before_source_truncation(tmp_path):
