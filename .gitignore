@@ -49,6 +49,9 @@ Desktop.ini
 # Vercel local project settings
 .vercel/
 
+# Node.js dependencies
+node_modules/
+
 # Local-only film, demo, raw-media, review, and agent scratch files/directories (A4)
 /Promo Raw/
 /demo/
