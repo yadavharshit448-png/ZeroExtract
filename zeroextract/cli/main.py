@@ -74,10 +74,16 @@ def create_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Output a JSON array with --list or --dry-run.",
     )
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--keep-archive",
         action="store_true",
         help="Keep the original archive and use free disk space for all extracted files.",
+    )
+    mode.add_argument(
+        "--reclaim-7z",
+        action="store_true",
+        help="Beta: permanently reclaim space from compatible 7z blocks. Use an existing output directory.",
     )
     parser.add_argument(
         "--no-verify",
@@ -219,6 +225,7 @@ def extract_single_archive(
     recover: bool = False,
     extract_here: bool = False,
     keep_archive: bool = False,
+    reclaim_sevenz: bool = False,
     on_preflight_complete: Callable[[PreflightReport], None] | None = None,
 ) -> int:
     """Executes the unified preflight and zero-extra-space extraction pipeline."""
@@ -239,6 +246,7 @@ def extract_single_archive(
         recover=recover,
         check_output_collisions=True,
         keep_archive=keep_archive,
+        reclaim_sevenz=reclaim_sevenz,
     )
 
     if on_preflight_complete is not None:
@@ -271,7 +279,7 @@ def extract_single_archive(
     lock_path = Path(report.lock_target or report.archive_path)
     with _acquire_archive_lock(lock_path) as lock_acquired:
         if not lock_acquired:
-            if keep_archive:
+            if keep_archive or reclaim_sevenz:
                 ui.render_error("Another ZeroExtract process is extracting this archive. Try again when it is finished.")
                 return 1
             ui.render_info(
@@ -279,6 +287,17 @@ def extract_single_archive(
                 f"'{Path(report.archive_path).name}'; skipping duplicate launch."
             )
             return 0
+        if report.strategy == "sevenz_reclaim":
+            _, ordinary_resume = TransactionJournal.resolve_journal_path(report.archive_path, report.output_dir)
+            if ordinary_resume:
+                ui.render_error("Finish the existing extraction before using --reclaim-7z.")
+                return 1
+        elif report.strategy in ("external_7z", "sevenz_native"):
+            from zeroextract.formats.sevenz_reclaim import reclaim_journal_path
+
+            if os.path.lexists(reclaim_journal_path(report.archive_path)):
+                ui.render_error("This archive has a 7z reclamation record. Use --reclaim-7z to resume.")
+                return 1
         return _execute_from_preflight(
             report=report,
             no_verify=no_verify,
@@ -332,6 +351,28 @@ def _execute_from_preflight(
             ui.render_error(f"Extraction failed: {exc}")
             return 1
         ui.render_info(f"Extracted {count} file(s) into '{out_dir}'. The archive was kept.")
+        return 0
+
+    if report.strategy == "sevenz_reclaim":
+        try:
+            from zeroextract.formats.sevenz_reclaim import extract_reclaim
+
+            count = extract_reclaim(
+                archive_path, out_dir, min_headroom=min_headroom, cancel_event=cancel_event,
+                saved_cb=on_space_saved,
+                progress_cb=lambda name, done, total: ui.render_progress(
+                    current_bytes=done, total_bytes=max(1, total), current_member=name,
+                ),
+            )
+        except (InterruptedError, KeyboardInterrupt):
+            ui.render_info("Extraction paused. Resume with --reclaim-7z and the original destination.")
+            return 130
+        except Exception as exc:
+            ui.render_error(f"7z reclamation failed: {exc}")
+            return 1
+        ui.render_info(
+            f"Extracted {count} file(s) into '{out_dir}'. The 7z archive was permanently changed."
+        )
         return 0
 
     if report.strategy in ("sevenz_native", "tar_retain"):
@@ -718,8 +759,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     if getattr(args, "gui", False):
-        if args.list or args.json:
-            sys.stderr.write("zeroextract: error: --list and --json are command-line options\n")
+        if args.list or args.json or args.reclaim_7z:
+            sys.stderr.write("zeroextract: error: --list, --json and --reclaim-7z are command-line options\n")
             return 2
         try:
             from zeroextract.cli.gui import launch_gui
@@ -777,6 +818,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             recover=args.recover,
             extract_here=getattr(args, "extract_here", False),
             keep_archive=args.keep_archive,
+            reclaim_sevenz=args.reclaim_7z,
             on_preflight_complete=(lambda report: reports.append(report.to_dict())) if args.json else None,
         )
         if code != 0:

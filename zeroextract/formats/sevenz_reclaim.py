@@ -144,7 +144,8 @@ def _budget(archive, root, records, aligned, puncher, existing, headroom):
     needed = peak + headroom
     return {'required_bytes': needed, 'available_bytes': available,
             'estimated_reclaim_bytes': reclaimed, 'fits': available >= needed,
-            'members': len(records)}
+            'members': len(records),
+            'total_output_bytes': sum(record['size'] for record in records)}
 
 
 def _extract_reclaim(archive_path, output_dir, *, cancel_event=None, progress_cb=None,

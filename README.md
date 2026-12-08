@@ -139,7 +139,7 @@ On Debian or Ubuntu, install `python3-venv` if the `venv` command is unavailable
 <details open>
 <summary><strong>Does ZeroExtract delete my original archive?</strong></summary>
 
-For `.zip`, uncompressed split `.rar` (Store), and safe multi-part `.zip` sets, **yes** — freeing finished archive data as files finish extracting is how ZeroExtract avoids needing 2× free space. Always keep a backup on another drive if you want to save the original download. For compressed `.rar` and `.7z`, your original archive is kept intact.
+For `.zip`, uncompressed split `.rar` (Store), and safe multi-part `.zip` sets, **yes** — freeing finished archive data as files finish extracting is how ZeroExtract avoids needing 2× free space. Always keep a backup on another drive if you want to save the original download. Compressed `.rar` and `.7z` keep the original archive by default.
 
 </details>
 
@@ -236,6 +236,7 @@ zeroextract "D:\Downloads\GameArchive.7z" -p "secret" -o "D:\Games\GameArchive"
 | `--list` | | Show archive contents without changing files |
 | `--json` | | Print one JSON array with `--list` or `--dry-run` |
 | `--keep-archive` | | Extract without changing the original archive. Single and split ZIPs use free space for all extracted files and do not need a resume file. If stopped, use a new destination to extract again. |
+| `--reclaim-7z` | | Beta. Reclaim packed space from supported independent 7z blocks. The archive is changed permanently. Choose an existing destination on the same drive. |
 | `--no-verify` | | Skip the 0-byte preflight integrity verification pass |
 | `--recover` | | Attempt safe Local File Header recovery on EOCD-less ZIPs without a journal |
 | `--min-headroom` | | Minimum free disk space cushion in bytes (default: `10485760` / 10 MiB) |
@@ -324,3 +325,7 @@ twine upload dist/*
 - **Contributing**: See [`CONTRIBUTING.md`](CONTRIBUTING.md) for development setup, cross-platform CI rules, and PR guidelines.
 - **Security**: See [`SECURITY.md`](SECURITY.md) for vulnerability reporting and security design guarantees.
 - **Changelog & License**: [`CHANGELOG.md`](CHANGELOG.md) · [`LICENSE`](LICENSE) (MIT)
+
+### Beta 7z space reclamation
+
+The command line can reclaim space from a supported non-solid 7z with several independent files. It currently supports flat archives on sparse-capable Windows and Linux filesystems. Choose an existing folder on the same filesystem and use `--reclaim-7z --dry-run` to check the archive and disk budget. Remove `--dry-run` to start. The archive remains on disk, but reclaimed areas can no longer be decoded. To resume after an interruption, run the same command with the same folder. Keep the extracted files, the archive and its recovery record together during the run. A forced stop can leave a partial staging file that still uses disk space. Use keep-archive mode for archives you need to open again.

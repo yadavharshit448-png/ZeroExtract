@@ -359,6 +359,61 @@ def _cannot_keep(archive: Path, output: Path, message: str) -> PreflightReport:
     )
 
 
+def _preflight_sevenz_reclaim(archive: Path, output: Path, cushion: int) -> PreflightReport:
+    from zeroextract.formats.rar_store import _filesystem_label
+    from zeroextract.formats.sevenz_reclaim import inspect_reclaim, reclaim_journal_path
+    from zeroextract.safety.exceptions import SafetyError
+    from zeroextract.safety.journal import TransactionJournal
+
+    journal = reclaim_journal_path(archive)
+    report = PreflightReport(
+        ok=False,
+        strategy="sevenz_reclaim",
+        archive_path=str(archive),
+        output_dir=str(output),
+        is_resume=os.path.lexists(journal),
+        reclamation_mode="sparse_7z_blocks",
+        journal_path=str(journal),
+        lock_target=str(archive),
+        volumes=[str(archive)],
+        warnings=["This mode permanently changes the original 7z archive."],
+    )
+    _, ordinary_resume = TransactionJournal.resolve_journal_path(archive, output)
+    if ordinary_resume:
+        report.errors.append("Finish the existing extraction before using --reclaim-7z.")
+        return report
+    try:
+        space = inspect_reclaim(archive, output, min_headroom=cushion)
+        label = _filesystem_label(output)
+        required = space["required_bytes"]
+        available = space["available_bytes"]
+        peak_allocation = required - cushion
+        report.ok = space["fits"]
+        report.is_resume = space["resume"]
+        report.member_count = space["members"]
+        report.total_uncompressed_bytes = space["total_output_bytes"]
+        report.verified_items = ["7z layout, block integrity, and sparse reclaim plan"]
+        if report.is_resume:
+            report.verified_items.append("completed output and remaining archive hashes")
+        report.required_by_filesystem = {label: required}
+        report.available_by_filesystem = {label: available}
+        report.peak_allocation_by_filesystem = {label: peak_allocation}
+        report.filesystem_budgets = [
+            FilesystemBudget(
+                label, output.stat().st_dev, available, required, peak_allocation,
+                reclaimed_bytes=space["estimated_reclaim_bytes"], sparse_supported=True,
+            )
+        ]
+        if not report.ok:
+            report.first_over_budget = BudgetExceedance(
+                0, "7z extraction", archive.name, label, required, available, required - available,
+            )
+            report.errors.append(_format_over_budget_error(report.first_over_budget))
+    except (OSError, ValueError, SafetyError) as exc:
+        report.errors.append(str(exc))
+    return report
+
+
 def run_preflight(
     archive_path: str | os.PathLike,
     output_dir: str | os.PathLike | None = None,
@@ -371,6 +426,7 @@ def run_preflight(
     recover: bool = False,
     check_output_collisions: bool = True,
     keep_archive: bool = False,
+    reclaim_sevenz: bool = False,
 ) -> PreflightReport:
     """Unified non-mutating preflight validation and budget inspector for CLI, GUI, and --dry-run."""
     from zeroextract.formats import rar_store
@@ -555,6 +611,8 @@ def run_preflight(
 
     # 4. TAR family files are extracted without modifying the source.
     if is_tar_archive_name(raw_arch):
+        if reclaim_sevenz:
+            return _cannot_keep(arch_resolved, out_dir, "--reclaim-7z requires a single 7z archive.")
         from zeroextract.formats.tar_native import plan_tar
         from zeroextract.safety.exceptions import SafetyError
 
@@ -590,6 +648,24 @@ def run_preflight(
     first_vol = Path(discovered[0]).resolve() if is_multi else arch_resolved
     is_rar = is_rar_file(first_vol)
     is_7z = is_7z_file(first_vol)
+
+    if reclaim_sevenz and (not is_7z or is_multi or keep_archive or password is not None or raw_arch.is_symlink()):
+        return _cannot_keep(
+            first_vol, out_dir,
+            "--reclaim-7z requires a direct path to a single, unencrypted 7z archive and cannot be combined with --keep-archive.",
+        )
+    if is_7z and not is_multi:
+        from zeroextract.formats.sevenz_reclaim import reclaim_journal_path
+
+        reclaim_journal = reclaim_journal_path(first_vol)
+        if os.path.lexists(reclaim_journal) and not reclaim_sevenz:
+            return _cannot_keep(
+                first_vol, out_dir,
+                "This archive already has a 7z reclamation record. To verify or resume it, use "
+                "--reclaim-7z with the original destination. Keep the archive, record, and output together.",
+            )
+        if reclaim_sevenz:
+            return _preflight_sevenz_reclaim(first_vol, out_dir, min_headroom)
 
     # 5A. Multi-volume RAR -> try verified RAR4 Store first, else external_rar
     if is_rar and is_multi and password is None and not keep_archive:

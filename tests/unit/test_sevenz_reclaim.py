@@ -254,3 +254,31 @@ def test_reclaim_headroom_validation(case):
     archive, root, _ = case
     with pytest.raises(ValueError, match='min_headroom'):
         inspect_reclaim(archive, root, min_headroom=-1)
+
+
+def test_cli_dry_run_reclaim_and_refuse_ordinary_extraction_afterward(case, capsys):
+    import json
+
+    from zeroextract.cli.main import main
+    from zeroextract.formats.sevenz_reclaim import reclaim_journal_path
+
+    archive, root, values = case
+    before = archive.read_bytes()
+    args = [str(archive), "-o", str(root), "--reclaim-7z", "--min-headroom", "0"]
+    assert main([*args, "--dry-run", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)[0]
+    assert report["strategy"] == "sevenz_reclaim"
+    assert report["total_uncompressed_bytes"] == sum(map(len, values))
+    assert report["filesystem_budgets"][0]["reclaimed_bytes"] > 0
+    assert archive.read_bytes() == before
+    assert not reclaim_journal_path(archive).exists()
+    assert list(root.iterdir()) == []
+
+    assert main([*args, "-q"]) == 0
+    assert archive.read_bytes() != before
+    assert [(root / name).read_bytes() for name in ("one.bin", "two.bin")] == values
+    assert reclaim_journal_path(archive).is_file()
+    second_out = archive.parent / "ordinary"
+    assert main([str(archive), "-o", str(second_out), "--keep-archive"]) == 1
+    assert not second_out.exists()
+    assert main([*args, "-q"]) == 0
