@@ -2,6 +2,14 @@
 
 All notable changes to ZeroExtract are documented in this file.
 
+## [Unreleased]
+
+### Website & Release Ops
+- Switched live production website (`docs/`, hosted on Vercel at `https://zeroextract.vercel.app/`) to **V14 Daylight Atelier** with synchronized `v0.4.0` release metadata and SHA-256 verification.
+- Saved all 15 website iterations (`v1`–`v15`) alongside the outgoing `classic-live` snapshot inside the isolated ICM-managed `previews/` archive (`previews/CONTEXT.md`), locking `classic-live`, `v12`, and `v14`.
+- Fixed `.vercelignore` (`!/docs`, `!/docs/**`) for Vercel CLI deployments, disabled legacy GitHub Pages hosting in favor of Vercel, and hardened macOS CI `hdiutil attach`/`detach` retries in `.github/workflows/release.yml`.
+- Updated `SECURITY.md`, `README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, and `MANIFEST.in` (`prune previews`).
+
 ## [v0.4.0] - 2026-12-08
 
 ### Changes

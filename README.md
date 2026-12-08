@@ -284,7 +284,8 @@ python tests/run_e2e_tests.py --tier all
 ```
 
 Observed results on Windows (Python 3.12):
-- **Unit suite (`tests/unit`)**: `165 passed, 2 skipped` (conditional quota/platform skips)
+- **Unit suite (`tests/unit`)**: `269 passed, 6 skipped` (conditional quota/platform skips)
+- **Offscreen GUI suite (`test_gui.py`, `test_new_features.py`)**: `20 passed`
 - **E2E Tier 1 (Feature Coverage)**: `70 / 70 passed`
 - **E2E Tier 2 (Boundary & Corner Cases)**: `73 / 73 passed`
 - **E2E Tier 3 (Subsystem Combinations)**: `18 / 18 passed`
@@ -295,19 +296,20 @@ Observed results on Windows (Python 3.12):
 <details>
 <summary><strong>Building Standalone Binaries, Releasing & PyPI</strong></summary>
 
-**Windows Executables (`zeroextract.exe` & `zeroextract-explorer.exe`):**
+**Windows Executables (`zeroextract.exe`, `zeroextract-cli.exe` & `zeroextract-explorer.exe`):**
 ```cmd
 build_exe.bat
 ```
 Or manually with PyInstaller (`pip install -r requirements-release.txt`):
 ```bash
 python -m PyInstaller --clean --noconfirm zeroextract.spec
+python -m PyInstaller --clean --noconfirm zeroextract-cli.spec
 python tests/smoke_executable.py dist/zeroextract.exe
 ```
 
 **Automated CI/CD Release:**
 ```bash
-python scripts/release.py 0.3.2 --dry-run
+python scripts/release.py 0.4.0 --dry-run
 # Or push a release tag (runs cross-platform CI + builds + GitHub Release):
 git tag v0.4.0 && git push origin v0.4.0
 ```
@@ -324,6 +326,7 @@ twine upload dist/*
 ### Repository Navigation & Contributing
 
 - **Agent & Architecture Map (ICM)**: Start at [`AGENTS.md`](AGENTS.md) or browse the walkable system map under [`map/AGENTS.md`](map/AGENTS.md).
+- **Website Versions Archive**: See [`previews/CONTEXT.md`](previews/CONTEXT.md) for the isolated showcase hub (`classic-live`, `v1`–`v15`; locked baselines: `classic-live`, `v12`, `v14`).
 - **Contributing**: See [`CONTRIBUTING.md`](CONTRIBUTING.md) for development setup, cross-platform CI rules, and PR guidelines.
 - **Security**: See [`SECURITY.md`](SECURITY.md) for vulnerability reporting and security design guarantees.
 - **Changelog & License**: [`CHANGELOG.md`](CHANGELOG.md) · [`LICENSE`](LICENSE) (MIT)

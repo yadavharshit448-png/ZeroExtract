@@ -52,11 +52,12 @@ Before editing code, read [`AGENTS.md`](AGENTS.md) and the relevant rules under 
 1. **Zero Core Runtime Dependencies**: Keep `dependencies = []` in `pyproject.toml`. Use Python stdlib and `ctypes` OS bindings only in core modules; keep `PySide6` isolated to `zeroextract/cli/gui.py`.
 2. **Cross-Platform CI**: Guard `kernel32` / `advapi32` / `ctypes.get_last_error()` behind `sys.platform == "win32"`, avoid hardcoded Windows drive letters in cross-platform tests, and copy archive fixtures to a temporary directory before running in-place mutations.
 3. **Plain-Language Desktop UX**: Keep user-facing labels in `zeroextract/cli/gui.py` jargon-free for non-technical users and gamers; keep technical details inside tooltips or the **Advanced** expander.
-4. **Release Exclusions**: Never stage local demo/media folders (`Promo Raw/`, `demo/`, `film/`, `launch-film/`, etc.) or break release metadata alignment checked by `scripts/release.py`.
+4. **Release Exclusions**: Never stage local demo/media folders (`Promo Raw/`, `demo/`, `film/`, `launch-film/`, etc.) or break release metadata alignment checked by `scripts/release.py`. Website iterations in `previews/` are excluded from PyPI builds (`MANIFEST.in` `prune previews`) and Vercel production deploys (`.vercelignore`).
 
 ## Pull Request Checklist
 
 - [ ] Tests pass locally (`pytest tests/unit` and `python tests/run_e2e_tests.py --tier all`)
 - [ ] Headless CLI import isolation check passes
+- [ ] ICM links pass (`python -I map/_tools/links.py map` and `python -I map/_tools/links.py previews`)
 - [ ] User-facing copy stays clear and jargon-free
 - [ ] Documentation / [`CHANGELOG.md`](CHANGELOG.md) or [`map/`](map/AGENTS.md) updated if architecture or behavior changed

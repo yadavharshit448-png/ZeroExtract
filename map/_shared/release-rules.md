@@ -11,8 +11,8 @@
 
 ## Release Inputs vs. Local Exclusions
 
-- **Included release inputs**: `zeroextract/`, `scripts/release.py`, `docs/`, `tests/`, `run_zeroextract.py`, `zeroextract.spec`, `zeroextract.ico`, `pyproject.toml`, `setup.py`, `requirements-release.txt`, `MANIFEST.in`, `README.md`, `CHANGELOG.md`, `LICENSE`, `.github/workflows/release.yml`.
-- **Local-only exclusions** (`.gitignore` & `MANIFEST.in`, enforced by `test_app_architecture.py`): `Promo Raw/`, `demo/`, `film/`, `launch-film/`, `ship_eating_apple.jpg`, `ZeroExtract_Launch_Film_Plan.md`, `ZeroExtract_Software_Engineering_Review.md`, `openscreen-demo-plan.md`, `.agents/`, `skills-lock.json`.
+- **Included release inputs**: `zeroextract/`, `scripts/release.py`, `docs/`, `tests/`, `run_zeroextract.py`, `zeroextract.spec`, `zeroextract-cli.spec`, `zeroextract.ico`, `pyproject.toml`, `setup.py`, `requirements-release.txt`, `MANIFEST.in`, `README.md`, `CHANGELOG.md`, `LICENSE`, `.github/workflows/release.yml`.
+- **Local-only & package exclusions** (`.gitignore` & `MANIFEST.in`, enforced by `test_app_architecture.py`): `Promo Raw/`, `demo/`, `film/`, `launch-film/`, `previews/` (website archive, tracked in git but pruned from PyPI/Vercel prod), `ship_eating_apple.jpg`, `ZeroExtract_Launch_Film_Plan.md`, `ZeroExtract_Software_Engineering_Review.md`, `ZeroExtract_Cross_Platform_Test_Report.md`, `openscreen-demo-plan.md`, `.agents/`, `skills-lock.json`.
 
 ## Release Check
 
