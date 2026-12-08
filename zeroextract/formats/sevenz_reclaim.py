@@ -121,8 +121,34 @@ def _check_cancel(event):
         raise InterruptedError('Extraction cancelled')
 
 
+def reclaim_journal_path(archive_path):
+    """Return the recovery sidecar path for an archive."""
+    archive = Path(archive_path).absolute().resolve()
+    return archive.with_name('.' + archive.name + '.7z-reclaim-journal.json')
+
+
+def _budget(archive, root, records, aligned, puncher, existing, headroom):
+    """Simulate ordered allocations and only currently allocated reclaim ranges."""
+    used = peak = reclaimed = 0
+    for i, (record, (start, end)) in enumerate(zip(records, aligned)):
+        if i not in existing:
+            used += ((record['size'] + ALIGN - 1) // ALIGN) * ALIGN
+            peak = max(peak, used)
+        if end > start:
+            ranges = puncher.get_allocated_ranges(archive, start, end - start)
+            freed = min(end - start, sum(max(0, min(end, off + length) - max(start, off))
+                                         for off, length in ranges))
+            reclaimed += freed
+            used -= freed
+    available = shutil.disk_usage(root).free
+    needed = peak + headroom
+    return {'required_bytes': needed, 'available_bytes': available,
+            'estimated_reclaim_bytes': reclaimed, 'fits': available >= needed,
+            'members': len(records)}
+
+
 def _extract_reclaim(archive_path, output_dir, *, cancel_event=None, progress_cb=None,
-                    saved_cb=None, puncher=None, _inspect_only=False):
+                    saved_cb=None, puncher=None, min_headroom=CUSHION, _inspect_only=False):
     """Extract a narrowly supported archive and reclaim complete packed blocks.
 
     Requires at least two nonempty independent regular files with flat names,
@@ -132,6 +158,8 @@ def _extract_reclaim(archive_path, output_dir, *, cancel_event=None, progress_cb
     The sidecar and published outputs are needed for safe restart. The source
     archive is permanently altered; call only after explicit user consent.
     """
+    if not isinstance(min_headroom, int) or isinstance(min_headroom, bool) or min_headroom < 0:
+        raise ValueError('min_headroom must be a nonnegative integer')
     if not (sys.platform == 'win32' or sys.platform.startswith('linux')):
         raise Unsupported7z('Sparse 7z reclamation supports Windows and Linux only')
     archive = Path(archive_path).absolute()
@@ -140,7 +168,7 @@ def _extract_reclaim(archive_path, output_dir, *, cancel_event=None, progress_cb
     if root.is_symlink() or not root.is_dir() or root.resolve() != root:
         raise Unsupported7z('An existing, non-redirected output directory is required')
     archive = archive.resolve()
-    journal = archive.with_name('.' + archive.name + '.7z-reclaim-journal.json')
+    journal = reclaim_journal_path(archive)
     lock_path = archive.with_name('.' + archive.name + '.7z-reclaim.lock')
     if journal.is_symlink() or (journal.exists() and journal.stat().st_nlink != 1):
         raise CorruptionError('Unsafe recovery sidecar')
@@ -205,26 +233,12 @@ def _extract_reclaim(archive_path, output_dir, *, cancel_event=None, progress_cb
                     raise CorruptionError(f'Invalid 7z stream: {member.name}') from exc
                 state['output_hashes'].append(sink.digest.hexdigest())
             _verify_handle(archive, source, archive_id)
-        # Peak conservative free space: count only currently allocated ranges.
-        used = peak = reclaimed = 0
-        for r, (start, end) in zip(records, aligned):
-            alloc = ((r['size'] + ALIGN - 1) // ALIGN) * ALIGN
-            used += alloc
-            peak = max(peak, used)
-            if end > start:
-                ranges = puncher.get_allocated_ranges(archive, start, end - start)
-                freed = sum(max(0, min(end, off + length) - max(start, off)) for off, length in ranges)
-                freed = min(end - start, freed)
-                reclaimed += freed
-                used -= freed
-        available = shutil.disk_usage(root).free
-        report = {'required_bytes': peak + CUSHION, 'available_bytes': available,
-                  'estimated_reclaim_bytes': reclaimed, 'resume': False,
-                  'fits': available >= peak + CUSHION, 'members': len(members)}
+        report = _budget(archive, root, records, aligned, puncher, set(), min_headroom)
+        report['resume'] = False
         if _inspect_only:
             return report
         if not report['fits']:
-            raise OSError(errno.ENOSPC, f'7z reclamation needs at least {peak + CUSHION} free bytes')
+            raise OSError(errno.ENOSPC, f"7z reclamation needs at least {report['required_bytes']} free bytes")
         manifest_key()
         stage_manifest(journal, state)
 
@@ -248,21 +262,18 @@ def _extract_reclaim(archive_path, output_dir, *, cancel_event=None, progress_cb
                         raise CorruptionError(f'Unexpected output: {dest}')
                     _verify_output(dest, member.stream.size, state['output_hashes'][i])
         if _inspect_only:
-            # Resume estimate is intentionally pessimistic: it assumes no further
-            # space is released before all outstanding outputs are written.
-            needed = sum(((m.stream.size + ALIGN - 1) // ALIGN) * ALIGN
-                         for m in members[completed:] if not target_for(root, m.name).exists()) + CUSHION
-            available = shutil.disk_usage(root).free
-            return {'required_bytes': needed, 'available_bytes': available,
-                    'estimated_reclaim_bytes': 0, 'resume': True,
-                    'fits': available >= needed, 'members': len(members)}
+            existing = {i for i, member in enumerate(members)
+                        if target_for(root, member.name).exists()}
+            report = _budget(archive, root, records, aligned, puncher, existing, min_headroom)
+            report['resume'] = True
+            return report
         for i, member in enumerate(members):
             _check_cancel(cancel_event)
             dest = target_for(root, member.name)
             s = member.stream
             if i >= completed:
                 if not dest.exists():
-                    needed = ((s.size + ALIGN - 1) // ALIGN) * ALIGN + CUSHION
+                    needed = ((s.size + ALIGN - 1) // ALIGN) * ALIGN + min_headroom
                     if shutil.disk_usage(root).free < needed:
                         raise OSError(errno.ENOSPC, 'Insufficient space for the next 7z block')
                     if _hash_range(source, s.offset, s.packed_size, cancel_event) != state['packed_hashes'][i]:
@@ -307,7 +318,7 @@ def _extract_reclaim(archive_path, output_dir, *, cancel_event=None, progress_cb
     return len(members)
 
 
-def inspect_reclaim(archive_path, output_dir, *, cancel_event=None, puncher=None):
+def inspect_reclaim(archive_path, output_dir, *, cancel_event=None, puncher=None, min_headroom=CUSHION):
     """Verify input and return read-only budget and resume information.
 
     The result contains required_bytes, available_bytes, estimated_reclaim_bytes,
@@ -315,7 +326,7 @@ def inspect_reclaim(archive_path, output_dir, *, cancel_event=None, puncher=None
     reservation; free space and filesystem behavior can change before extraction.
     """
     return _extract_reclaim(archive_path, output_dir, cancel_event=cancel_event,
-                            puncher=puncher, _inspect_only=True)
+                            puncher=puncher, min_headroom=min_headroom, _inspect_only=True)
 
 
 @contextmanager
@@ -350,11 +361,12 @@ def _operation_lock(archive):
 
 
 def extract_reclaim(archive_path, output_dir, *, cancel_event=None, progress_cb=None,
-                    saved_cb=None, puncher=None):
+                    saved_cb=None, puncher=None, min_headroom=CUSHION):
     """Perform explicit destructive reclamation, serialized by archive lock."""
     archive = Path(archive_path).absolute()
     _check_file(archive)
     archive = archive.resolve()
     with _operation_lock(archive):
         return _extract_reclaim(archive, output_dir, cancel_event=cancel_event,
-                                progress_cb=progress_cb, saved_cb=saved_cb, puncher=puncher)
+                                progress_cb=progress_cb, saved_cb=saved_cb, puncher=puncher,
+                                min_headroom=min_headroom)

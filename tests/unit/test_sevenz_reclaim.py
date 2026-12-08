@@ -225,3 +225,32 @@ def test_replaced_open_source_handle_is_rejected(tmp_path):
     with second.open('rb') as handle:
         with pytest.raises(CorruptionError, match='identity'):
             _verify_handle(first, handle)
+
+
+def test_resume_budget_reuses_space_released_before_next_output(case, monkeypatch):
+    import shutil
+    from zeroextract.formats.sevenz_reclaim import inspect_reclaim
+    archive, root, values = case
+    with pytest.raises(OSError, match='injected'):
+        extract_reclaim(archive, root, puncher=FailOnce(False), min_headroom=0)
+    report = inspect_reclaim(archive, root, min_headroom=0)
+    remaining = len(values[1])
+    assert report['resume']
+    assert report['required_bytes'] < remaining
+    assert report['estimated_reclaim_bytes'] > 0
+
+    actual_usage = shutil.disk_usage(root)
+    free = [report['required_bytes']]
+    monkeypatch.setattr(shutil, 'disk_usage', lambda _: actual_usage._replace(free=free[0]))
+    assert inspect_reclaim(archive, root, min_headroom=0)['fits']
+    def account_reclaimed(amount):
+        free[0] += amount
+    assert extract_reclaim(archive, root, min_headroom=0, saved_cb=account_reclaimed) == 2
+    assert [(root / n).read_bytes() for n in ('one.bin', 'two.bin')] == values
+
+
+def test_reclaim_headroom_validation(case):
+    from zeroextract.formats.sevenz_reclaim import inspect_reclaim
+    archive, root, _ = case
+    with pytest.raises(ValueError, match='min_headroom'):
+        inspect_reclaim(archive, root, min_headroom=-1)
