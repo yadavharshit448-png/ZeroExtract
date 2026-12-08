@@ -5,7 +5,7 @@ from setuptools import find_packages, setup
 
 setup(
     name="zeroextract",
-    version="0.3.2",
+    version="0.4.0",
     description="Extract massive archives without requiring 2x extra disk space via in-place progressive disk space recycling.",
     author="ZeroExtract Team",
     packages=find_packages(include=["zeroextract", "zeroextract.*"]),

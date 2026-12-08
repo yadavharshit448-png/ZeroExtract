@@ -2,6 +2,40 @@
 
 All notable changes to ZeroExtract are documented in this file.
 
+## [v0.4.0] - 2026-12-08
+
+### Changes
+- feat: add RAR5/7z block reclaim, ZIP restore, and small-file ZIP speedup (`ec85a72`)
+- Improve bounded ZIP batch throughput (`fbe1546`)
+- Add verified ZIP resume restoration helper (`2e4e7e3`)
+- Expose verified 7z reclamation as a guarded CLI beta (`41f1583`)
+- Integrate batched ZIP extraction and native archive inspection (`21ff898`)
+- Calculate reclaim resume budget from allocated ranges (`135bbbc`)
+- Add conservative RAR5 member extent scanner (`f9700e6`)
+- Harden 7z reclaim verification and interrupted staging (`f2b8297`)
+- Skip sparse 7z tests on unsupported platforms (`b65eb7a`)
+- Add opt-in recoverable 7z block reclamation (`e4c1be4`)
+- Exercise ZIP failure and recovery across batch checkpoints (`d3b99ce`)
+- Add source-preserving TAR family extraction (`3575165`)
+- Allow ZIP batch resume after interrupted staging (`0d882da`)
+- Package portable Windows desktop app (`79cba32`)
+- Preserve every split ZIP part in keep mode (`2f3f09a`)
+- Journal bounded ZIP batch progress and recovery (`cb50908`)
+- Test native 7z disk space preflight (`acdffdd`)
+- Add verified source-preserving native 7z extraction (`21b3f1e`)
+- Keep original ZIPs and compare desktop space requirements (`6fbcdb6`)
+- Build lightweight standalone Windows CLI (`6239a12`)
+- Map validated 7z streams to archive files (`022ccf9`)
+- Cache immutable journal manifest serialization (`af8ff85`)
+- Add conservative 7z stream index prototype (`9d81c57`)
+- Revert "Redesign the ZeroExtract download website" (`8d74064`)
+- Redesign the ZeroExtract download website (`8138d2d`)
+- Migrate ZeroExtract website to Vercel (`9b0b895`)
+- Label macOS downloads as an early preview (`125b446`)
+- Include solid extraction tests, macOS plist checks, and decoder PATH fix (`12bb32c`)
+- Test cross-platform fixes on CI (`1764d36`)
+- docs: sync website metadata to v0.3.2 release (`93d3762`)
+
 ## [v0.3.2] - 2026-12-06
 
 ### Fixed

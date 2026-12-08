@@ -309,7 +309,7 @@ python tests/smoke_executable.py dist/zeroextract.exe
 ```bash
 python scripts/release.py 0.3.2 --dry-run
 # Or push a release tag (runs cross-platform CI + builds + GitHub Release):
-git tag v0.3.2 && git push origin v0.3.2
+git tag v0.4.0 && git push origin v0.4.0
 ```
 
 **PyPI Package:**
