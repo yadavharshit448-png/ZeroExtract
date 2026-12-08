@@ -118,7 +118,7 @@
     }
   })();
 
-  /* 2. V16 Static Tactile Green Grid (Lego Pieces, Minecraft Grass, Pixels, Voxel Grass) + Web Audio Synth */
+  /* 2. V16 Static Tactile Green Grid (Voxel Grass, Pixels, Minecraft Grass, Lego Pieces) + Circular Click Wave & Web Audio Synth */
   (function initTactileGreenGrid() {
     var canvas2d = document.getElementById('tactile-grid-canvas');
     var canvas3d = document.getElementById('voxel-grass-canvas');
@@ -130,13 +130,13 @@
     if (!canvas2d || !heroStage) return;
 
     var STYLES = {
-      pixels: 'Move your cursor across the green pixels to press them down',
-      lego: 'Move your cursor across the green LEGO studs to snap them down',
-      'mc-grass': 'Move your cursor across the grass blocks to crunch them down',
-      'voxel-grass': 'Move your cursor across the 3D voxel grass columns to sink them down'
+      'voxel-grass': 'Hover to press 3D voxel grass columns or click to send a circular wave',
+      pixels: 'Hover to press the green pixels or click to send a circular wave',
+      'mc-grass': 'Hover to crunch the grass blocks or click to send a circular wave',
+      lego: 'Hover to snap the green LEGO studs down or click to send a circular wave'
     };
 
-    var activeStyle = 'pixels';
+    var activeStyle = 'voxel-grass';
     var soundEnabled = true;
     var audioCtx = null;
     var noiseBuffer = null;
@@ -166,14 +166,14 @@
         try {
           audioCtx = new AC();
           var sr = audioCtx.sampleRate || 44100;
-          var len = Math.floor(sr * 0.08);
+          var len = Math.floor(sr * 0.12);
           noiseBuffer = audioCtx.createBuffer(1, len, sr);
           var ch = noiseBuffer.getChannelData(0);
           var prev = 0;
           for (var i = 0; i < len; i++) {
             var white = Math.random() * 2 - 1;
             prev = (prev + 0.08 * white) / 1.08;
-            ch[i] = white * 0.65 + prev * 0.85;
+            ch[i] = white * 0.68 + prev * 0.82;
           }
         } catch (e) {
           audioCtx = null;
@@ -187,21 +187,21 @@
       return audioCtx;
     }
 
-    function playPressSound(styleName, normX, seedVal, strength) {
+    function playPressSound(styleName, normX, seedVal, strength, delaySec, bypassCooldown) {
       if (!soundEnabled) return;
       var nowMs = nowFn();
-      if (nowMs - lastSoundAt < 26) return;
+      if (!bypassCooldown && nowMs - lastSoundAt < 26) return;
       var ctx = ensureAudioContext(false);
       if (!ctx || ctx.state !== 'running') return;
-      lastSoundAt = nowMs;
+      if (!bypassCooldown) lastSoundAt = nowMs;
 
-      var t = ctx.currentTime;
-      var vol = Math.min(0.24, Math.max(0.08, 0.16 * (strength || 1)));
+      var t = ctx.currentTime + (delaySec || 0);
+      var vol = Math.min(0.24, Math.max(0.05, 0.16 * (strength || 1)));
       var out = ctx.createGain();
       out.gain.setValueAtTime(vol, t);
       if (typeof ctx.createStereoPanner === 'function') {
         var pan = ctx.createStereoPanner();
-        pan.pan.setValueAtTime(Math.max(-0.4, Math.min(0.4, (normX - 0.5) * 0.75)), t);
+        pan.pan.setValueAtTime(Math.max(-0.45, Math.min(0.45, ((normX || 0.5) - 0.5) * 0.85)), t);
         out.connect(pan);
         pan.connect(ctx.destination);
       } else {
@@ -209,7 +209,7 @@
       }
 
       var scale = [0, 2, 4, 7, 9, 12];
-      var deg = scale[Math.floor(seedVal * scale.length) % scale.length];
+      var deg = scale[Math.floor((seedVal || 0.4) * scale.length) % scale.length];
       var pitchRatio = Math.pow(2, deg / 12);
 
       if (styleName === 'lego') {
@@ -234,7 +234,7 @@
           bp.frequency.setValueAtTime(2700, t);
           bp.Q.setValueAtTime(3.0, t);
           var ng = ctx.createGain();
-          ng.gain.setValueAtTime(0.75, t);
+          ng.gain.setValueAtTime(0.72, t);
           ng.gain.exponentialRampToValueAtTime(0.001, t + 0.02);
           src.connect(bp);
           bp.connect(ng);
@@ -243,37 +243,45 @@
           src.stop(t + 0.024);
         }
       } else if (styleName === 'mc-grass') {
-        // Crisp Minecraft grass-block crunch + soft earthy thud
+        // Classic Minecraft grass step/place: multi-grain crunchy grass-blade rustle + soft dirt thud
         var thud = ctx.createOscillator();
         var tg = ctx.createGain();
-        thud.type = 'sine';
-        thud.frequency.setValueAtTime(175 + seedVal * 35, t);
-        thud.frequency.exponentialRampToValueAtTime(72, t + 0.052);
-        tg.gain.setValueAtTime(0.65, t);
-        tg.gain.exponentialRampToValueAtTime(0.001, t + 0.056);
+        thud.type = 'triangle';
+        thud.frequency.setValueAtTime(145 + (seedVal || 0.5) * 30, t);
+        thud.frequency.exponentialRampToValueAtTime(58, t + 0.045);
+        tg.gain.setValueAtTime(0.58, t);
+        tg.gain.exponentialRampToValueAtTime(0.001, t + 0.048);
         thud.connect(tg);
         tg.connect(out);
         thud.start(t);
-        thud.stop(t + 0.06);
+        thud.stop(t + 0.052);
 
         if (noiseBuffer) {
-          var nSrc = ctx.createBufferSource();
-          nSrc.buffer = noiseBuffer;
-          var lp = ctx.createBiquadFilter();
-          lp.type = 'bandpass';
-          lp.frequency.setValueAtTime(1150 + seedVal * 420, t);
-          lp.Q.setValueAtTime(1.4, t);
-          var cg = ctx.createGain();
-          cg.gain.setValueAtTime(0.85, t);
-          cg.gain.exponentialRampToValueAtTime(0.001, t + 0.044);
-          nSrc.connect(lp);
-          lp.connect(cg);
-          cg.connect(out);
-          nSrc.start(t);
-          nSrc.stop(t + 0.048);
+          var grains = [
+            { at: 0.0, freq: 2350, q: 1.8, dur: 0.028, gain: 0.72 },
+            { at: 0.015, freq: 1450, q: 1.5, dur: 0.032, gain: 0.85 },
+            { at: 0.031, freq: 2800, q: 2.1, dur: 0.024, gain: 0.55 }
+          ];
+          for (var gi = 0; gi < grains.length; gi++) {
+            var gr = grains[gi];
+            var gSrc = ctx.createBufferSource();
+            gSrc.buffer = noiseBuffer;
+            var gFilt = ctx.createBiquadFilter();
+            gFilt.type = 'bandpass';
+            gFilt.frequency.setValueAtTime(gr.freq + (seedVal || 0.5) * 280, t + gr.at);
+            gFilt.Q.setValueAtTime(gr.q, t + gr.at);
+            var gGain = ctx.createGain();
+            gGain.gain.setValueAtTime(gr.gain, t + gr.at);
+            gGain.gain.exponentialRampToValueAtTime(0.001, t + gr.at + gr.dur);
+            gSrc.connect(gFilt);
+            gFilt.connect(gGain);
+            gGain.connect(out);
+            gSrc.start(t + gr.at, gi * 0.02, gr.dur + 0.005);
+            gSrc.stop(t + gr.at + gr.dur + 0.005);
+          }
         }
       } else if (styleName === 'voxel-grass') {
-        // Warm hollow voxel wood-block tap
+        // Warm hollow voxel wood/grass tap
         var vOsc = ctx.createOscillator();
         var vg = ctx.createGain();
         vOsc.type = 'triangle';
@@ -312,12 +320,26 @@
       }
     }
 
+    function playRingCascadeSound(styleName, normX, ringIdx, maxRings) {
+      if (!soundEnabled) return;
+      var ctx = ensureAudioContext(false);
+      if (!ctx || ctx.state !== 'running') return;
+      var falloff = Math.max(0.24, 1.0 - (ringIdx / Math.max(1, maxRings)) * 0.72);
+      var count = ringIdx === 0 ? 1 : Math.min(4, 1 + Math.floor(ringIdx * 0.5));
+      for (var k = 0; k < count; k++) {
+        var frac = count === 1 ? 0 : (k / (count - 1) - 0.5) * 0.36;
+        var panX = Math.max(0.05, Math.min(0.95, normX + frac));
+        var pitchSeed = ((ringIdx + k * 2) % 6) / 6;
+        playPressSound(styleName, panX, pitchSeed, 0.75 * falloff, k * 0.012, true);
+      }
+    }
+
     if (soundBtn) {
       soundBtn.addEventListener('click', function () {
         soundEnabled = !soundEnabled;
         if (soundEnabled) {
           ensureAudioContext(true);
-          playPressSound(activeStyle, 0.5, 0.5, 1.0);
+          playPressSound(activeStyle, 0.5, 0.5, 1.0, 0, true);
         } else {
           updateSoundUI();
         }
@@ -334,33 +356,23 @@
     }
     updateSoundUI();
 
-    /* ---------- 2D Tactile Grid Engine (Pixels / Lego Pieces / Minecraft Grass) ---------- */
+    /* ---------- 2D Tactile Grid Engine (Pixels / Minecraft Grass / Lego Pieces) ---------- */
     var ctx2d = canvas2d.getContext('2d');
     var cols = 0, rows = 0, cellSize = 40, gridOffX = 0, gridOffY = 0;
     var cells = [];
     var hovered2d = -1;
     var needsDraw2d = true;
     var mcSprites = [];
+    var waves2d = [];
 
     function hashCell(c, r) {
       var h = Math.sin(c * 127.1 + r * 311.7) * 43758.5453123;
       return h - Math.floor(h);
     }
 
-    var PIXEL_PALETTE = [
-      { top: '#D1FAE5', side: '#6EE7B7', press: '#6EE7B7' },
-      { top: '#BBF7D0', side: '#4ADE80', press: '#4ADE80' },
-      { top: '#A7F3D0', side: '#34D399', press: '#34D399' },
-      { top: '#86EFAC', side: '#22C55E', press: '#22C55E' },
-      { top: '#6EE7B7', side: '#10B981', press: '#10B981' },
-      { top: '#DCFCE7', side: '#86EFAC', press: '#4ADE80' }
-    ];
-    var LEGO_PALETTE = [
-      { top: '#22C55E', stud: '#4ADE80', side: '#15803D', rim: '#86EFAC' },
-      { top: '#16A34A', stud: '#22C55E', side: '#166534', rim: '#4ADE80' },
-      { top: '#4ADE80', stud: '#86EFAC', side: '#16A34A', rim: '#BBF7D0' },
-      { top: '#10B981', stud: '#34D399', side: '#047857', rim: '#A7F3D0' }
-    ];
+    // Uniform consistent green shade across every tile for Pixels and Lego Pieces
+    var UNIFORM_PIXEL = { top: '#86EFAC', side: '#22C55E', press: '#34D399' };
+    var UNIFORM_LEGO = { top: '#22C55E', stud: '#4ADE80', side: '#15803D', rim: '#86EFAC' };
     var MC_GREENS = ['#5BB530', '#4EA527', '#6EC53F', '#3F8E1E', '#7CD14B', '#54AD2B'];
 
     function buildMcSprites() {
@@ -411,14 +423,13 @@
             press: 0,
             vel: 0,
             seed: seed,
-            variant: Math.floor(seed * 8),
-            pPal: PIXEL_PALETTE[Math.floor(seed * PIXEL_PALETTE.length)],
-            lPal: LEGO_PALETTE[Math.floor(seed * LEGO_PALETTE.length)]
+            variant: Math.floor(seed * 8)
           };
         }
       }
       buildMcSprites();
       hovered2d = -1;
+      waves2d = [];
       needsDraw2d = true;
     }
 
@@ -458,20 +469,17 @@
           var drop = p * maxDepth;
 
           if (activeStyle === 'lego') {
-            var lp = cell.lPal;
-            // Recessed socket shadow
+            var lp = UNIFORM_LEGO;
             roundRectPath(ctx2d, x, y + 2, box, box, 5);
             ctx2d.fillStyle = 'rgba(20, 83, 45, 0.22)';
             ctx2d.fill();
 
-            // 3D brick skirt underneath
             if (maxDepth - drop > 0.4) {
               roundRectPath(ctx2d, x, y + drop, box, box + (maxDepth - drop), 5);
               ctx2d.fillStyle = lp.side;
               ctx2d.fill();
             }
 
-            // Brick face
             roundRectPath(ctx2d, x, y + drop, box, box, 5);
             ctx2d.fillStyle = lp.top;
             ctx2d.fill();
@@ -479,7 +487,6 @@
             ctx2d.lineWidth = 1;
             ctx2d.stroke();
 
-            // Raised circular LEGO stud
             var cx = x + box * 0.5;
             var cy = y + drop + box * 0.5;
             var sr = box * 0.25;
@@ -502,22 +509,19 @@
 
             if (p > 0.05) {
               roundRectPath(ctx2d, x, y + drop, box, box, 5);
-              ctx2d.fillStyle = 'rgba(20, 83, 45, ' + (p * 0.18).toFixed(3) + ')';
+              ctx2d.fillStyle = 'rgba(20, 83, 45, ' + (p * 0.22).toFixed(3) + ')';
               ctx2d.fill();
             }
           } else if (activeStyle === 'mc-grass') {
-            // Dirt slot edge exposed at top when block sinks
             ctx2d.fillStyle = '#5C371D';
             ctx2d.fillRect(x, y, box, box + maxDepth);
             if (p > 0.02) {
               ctx2d.fillStyle = '#7C4D2B';
               ctx2d.fillRect(x + 1, y + 1, box - 2, drop + 2);
             }
-            // Dirt side skirt under block
             ctx2d.fillStyle = '#7C4D2B';
             ctx2d.fillRect(x, y + drop, box, box + Math.max(0, maxDepth - drop));
 
-            // Pixel grass top sprite (crisp nearest-neighbor pixels, zero seams)
             var sprite = mcSprites[cell.variant];
             if (sprite) {
               var prevSmooth = ctx2d.imageSmoothingEnabled;
@@ -530,8 +534,8 @@
               ctx2d.fillRect(x, y + drop, box, box);
             }
           } else {
-            // 'pixels': crisp flat-modern green keycap pixels
-            var pp = cell.pPal;
+            // 'pixels': uniform emerald keycap pixels
+            var pp = UNIFORM_PIXEL;
             roundRectPath(ctx2d, x, y + 1.5, box, box + maxDepth - 1.5, 7);
             ctx2d.fillStyle = 'rgba(5, 150, 105, 0.16)';
             ctx2d.fill();
@@ -552,7 +556,7 @@
 
             if (p > 0.05) {
               roundRectPath(ctx2d, x, y + drop, box, box, 7);
-              ctx2d.fillStyle = 'rgba(6, 95, 70, ' + (p * 0.20).toFixed(3) + ')';
+              ctx2d.fillStyle = 'rgba(6, 95, 70, ' + (p * 0.24).toFixed(3) + ')';
               ctx2d.fill();
             }
           }
@@ -569,11 +573,25 @@
       needsDraw2d = true;
       if (playAudio) {
         var c = idx % cols;
-        playPressSound(activeStyle, (c + 0.5) / Math.max(1, cols), cell.seed, strength);
+        playPressSound(activeStyle, (c + 0.5) / Math.max(1, cols), cell.seed, strength, 0, false);
       }
     }
 
-    /* ---------- 3D Voxel Grass Renderer (Three.js Static Grid, Depresses on Hover) ---------- */
+    function spawnWave2d(col, row) {
+      waves2d.push({
+        cx: col,
+        cy: row,
+        age: 0,
+        speed: 13.0,
+        maxR: 9.5,
+        band: 1.25,
+        lastRing: -1,
+        normX: (col + 0.5) / Math.max(1, cols)
+      });
+      if (waves2d.length > 6) waves2d.shift();
+    }
+
+    /* ---------- 3D Voxel Grass Renderer (Three.js Static Grid, Uniform Green + Click Wave) ---------- */
     var voxel = null;
     function initVoxelGrass() {
       if (voxel || !canvas3d || typeof THREE === 'undefined') return;
@@ -617,11 +635,8 @@
       var geo = new THREE.BoxGeometry(CUBE_W, CUBE_H, CUBE_W);
       var pressArr = new Float32Array(count);
       var velArr = new Float32Array(count);
-      var seedArr = new Float32Array(count);
       var pressAttr = new THREE.InstancedBufferAttribute(pressArr, 1);
-      var seedAttr = new THREE.InstancedBufferAttribute(seedArr, 1);
       geo.setAttribute('aPress', pressAttr);
-      geo.setAttribute('aSeed', seedAttr);
 
       var mat = new THREE.MeshPhongMaterial({ color: 0xffffff, shininess: 18 });
       mat.onBeforeCompile = function (shader) {
@@ -629,40 +644,32 @@
           .replace('#include <common>', [
             '#include <common>',
             'attribute float aPress;',
-            'attribute float aSeed;',
-            'varying float vSeed;',
             'varying float vPress;',
             'varying float vLocalY;',
             'varying float vTopFace;'
           ].join('\n'))
           .replace('#include <begin_vertex>', [
             '#include <begin_vertex>',
-            'vSeed = aSeed;',
             'vPress = aPress;',
             'vLocalY = position.y;',
             'vTopFace = normal.y;',
-            'transformed.y -= aPress * 0.85;'
+            'transformed.y -= aPress * 0.88;'
           ].join('\n'));
 
         shader.fragmentShader = shader.fragmentShader
           .replace('#include <common>', [
             '#include <common>',
-            'varying float vSeed;',
             'varying float vPress;',
             'varying float vLocalY;',
             'varying float vTopFace;'
           ].join('\n'))
           .replace('#include <color_fragment>', [
             '#include <color_fragment>',
-            'vec3 grassA = vec3(0.30, 0.78, 0.34);',
-            'vec3 grassB = vec3(0.13, 0.65, 0.28);',
-            'vec3 grassC = vec3(0.42, 0.85, 0.39);',
+            'vec3 grassCol = vec3(0.24, 0.76, 0.35);',
             'vec3 dirtCol = vec3(0.49, 0.30, 0.17);',
-            'vec3 topCol = mix(grassA, grassB, vSeed);',
-            'topCol = mix(topCol, grassC, smoothstep(0.65, 0.95, vSeed));',
             'float isGrassCap = step(0.88, vLocalY) + step(0.5, vTopFace);',
-            'vec3 baseCol = mix(dirtCol, topCol, clamp(isGrassCap, 0.0, 1.0));',
-            'diffuseColor.rgb = mix(baseCol, baseCol * 0.76, clamp(vPress, 0.0, 1.0));'
+            'vec3 baseCol = mix(dirtCol, grassCol, clamp(isGrassCap, 0.0, 1.0));',
+            'diffuseColor.rgb = mix(baseCol, baseCol * 0.72, clamp(vPress, 0.0, 1.0));'
           ].join('\n'));
       };
 
@@ -677,11 +684,9 @@
           dummy.position.set(x, 0, z);
           dummy.updateMatrix();
           mesh.setMatrixAt(idx, dummy.matrix);
-          seedArr[idx] = hashCell(i, j);
         }
       }
       mesh.instanceMatrix.needsUpdate = true;
-      seedAttr.needsUpdate = true;
       scene.add(mesh);
 
       var rayPlane = new THREE.Mesh(
@@ -711,7 +716,6 @@
         count: count,
         pressArr: pressArr,
         velArr: velArr,
-        seedArr: seedArr,
         pressAttr: pressAttr,
         rayPlane: rayPlane,
         raycaster: raycaster,
@@ -720,12 +724,13 @@
         scene: scene,
         renderer: renderer,
         hovered: -1,
+        waves: [],
         dirty: true,
         resize: resize3d
       };
     }
 
-    function hitVoxel(e, strength) {
+    function hitVoxel(e, strength, isClick) {
       if (!voxel || activeStyle !== 'voxel-grass') return;
       var rect = canvas3d.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
@@ -745,19 +750,35 @@
         return;
       }
       var idx = col * voxel.GRID + row;
-      if (idx !== voxel.hovered || strength > 1.05) {
+      if (isClick) {
+        voxel.hovered = idx;
+        voxel.pressArr[idx] = Math.max(voxel.pressArr[idx], 0.48);
+        voxel.velArr[idx] = reduced ? 0 : 14 * strength;
+        voxel.waves.push({
+          cx: col,
+          cy: row,
+          age: 0,
+          speed: 12.0,
+          maxR: 9.0,
+          band: 1.25,
+          lastRing: -1,
+          normX: nx
+        });
+        if (voxel.waves.length > 6) voxel.waves.shift();
+        voxel.dirty = true;
+      } else if (idx !== voxel.hovered) {
         voxel.hovered = idx;
         voxel.pressArr[idx] = Math.max(voxel.pressArr[idx], 0.38);
         voxel.velArr[idx] = reduced ? 0 : 12 * strength;
         voxel.dirty = true;
-        playPressSound('voxel-grass', nx, voxel.seedArr[idx], strength);
+        playPressSound('voxel-grass', nx, ((col + row) % 6) / 6, strength, 0, false);
       }
     }
 
     /* ---------- Unified Pointer & Style Switcher ---------- */
     function handlePointerMove(e) {
       if (activeStyle === 'voxel-grass') {
-        hitVoxel(e, 1.0);
+        hitVoxel(e, 1.0, false);
         return;
       }
       var rect = canvas2d.getBoundingClientRect();
@@ -780,8 +801,11 @@
     heroStage.addEventListener('pointermove', handlePointerMove, { passive: true });
     heroStage.addEventListener('pointerdown', function (e) {
       ensureAudioContext(true);
+      if (e.target && typeof e.target.closest === 'function' && e.target.closest('a, button')) {
+        return;
+      }
       if (activeStyle === 'voxel-grass') {
-        hitVoxel(e, 1.25);
+        hitVoxel(e, 1.25, true);
         return;
       }
       var rect = canvas2d.getBoundingClientRect();
@@ -791,7 +815,8 @@
       if (col >= 0 && col < cols && row >= 0 && row < rows) {
         var idx = row * cols + col;
         hovered2d = idx;
-        pressCell2d(idx, 1.3, true);
+        pressCell2d(idx, 1.25, false);
+        spawnWave2d(col, row);
       }
     }, { passive: true });
     heroStage.addEventListener('pointerleave', function () {
@@ -830,7 +855,7 @@
       btn.addEventListener('click', function () {
         ensureAudioContext(true);
         setGridStyle(btn.getAttribute('data-grid-style'));
-        playPressSound(activeStyle, 0.5, 0.45, 1.0);
+        playPressSound(activeStyle, 0.5, 0.45, 1.0, 0, true);
       });
     });
 
@@ -839,6 +864,7 @@
       if (voxel) voxel.resize();
     });
     rebuildGrid2d();
+    setGridStyle('voxel-grass');
 
     var inHero = true, lastNow = nowFn();
     if ('IntersectionObserver' in window) {
@@ -850,9 +876,37 @@
       lastNow = now;
       if (inHero && !document.hidden) {
         if (activeStyle === 'voxel-grass' && voxel) {
+          for (var w3 = voxel.waves.length - 1; w3 >= 0; w3--) {
+            var wv3 = voxel.waves[w3];
+            wv3.age += dt;
+            var r3 = wv3.age * wv3.speed;
+            var ring3 = Math.floor(r3);
+            if (ring3 > wv3.lastRing && ring3 <= wv3.maxR) {
+              wv3.lastRing = ring3;
+              playRingCascadeSound('voxel-grass', wv3.normX, ring3, wv3.maxR);
+            }
+            if (r3 > wv3.maxR + wv3.band) voxel.waves.splice(w3, 1);
+          }
+
           var moving3d = false;
           for (var vi = 0; vi < voxel.count; vi++) {
             var vt = vi === voxel.hovered ? 0.85 : 0;
+            if (voxel.waves.length) {
+              var vc = Math.floor(vi / voxel.GRID);
+              var vr = vi % voxel.GRID;
+              for (var k3 = 0; k3 < voxel.waves.length; k3++) {
+                var wObj3 = voxel.waves[k3];
+                var rad3 = wObj3.age * wObj3.speed;
+                var d3 = Math.hypot(vc - wObj3.cx, vr - wObj3.cy);
+                var diff3 = Math.abs(d3 - rad3);
+                if (diff3 < wObj3.band && d3 <= wObj3.maxR) {
+                  var fall3 = Math.max(0.28, 1.0 - (d3 / wObj3.maxR) * 0.65);
+                  var waveT3 = Math.cos((diff3 / wObj3.band) * Math.PI * 0.5) * fall3;
+                  if (waveT3 > vt) vt = waveT3;
+                }
+              }
+            }
+
             if (reduced) {
               if (Math.abs(voxel.pressArr[vi] - vt) > 0.001) {
                 voxel.pressArr[vi] = vt;
@@ -876,10 +930,38 @@
             voxel.dirty = false;
           }
         } else {
+          for (var w2 = waves2d.length - 1; w2 >= 0; w2--) {
+            var wv2 = waves2d[w2];
+            wv2.age += dt;
+            var r2 = wv2.age * wv2.speed;
+            var ring2 = Math.floor(r2);
+            if (ring2 > wv2.lastRing && ring2 <= wv2.maxR) {
+              wv2.lastRing = ring2;
+              playRingCascadeSound(activeStyle, wv2.normX, ring2, wv2.maxR);
+            }
+            if (r2 > wv2.maxR + wv2.band) waves2d.splice(w2, 1);
+          }
+
           var moving2d = false;
           for (var i = 0; i < cells.length; i++) {
             var cell = cells[i];
             var target = i === hovered2d ? 0.82 : 0;
+            if (waves2d.length) {
+              var cc = i % cols;
+              var cr = Math.floor(i / cols);
+              for (var k2 = 0; k2 < waves2d.length; k2++) {
+                var wObj2 = waves2d[k2];
+                var rad2 = wObj2.age * wObj2.speed;
+                var d2 = Math.hypot(cc - wObj2.cx, cr - wObj2.cy);
+                var diff2 = Math.abs(d2 - rad2);
+                if (diff2 < wObj2.band && d2 <= wObj2.maxR) {
+                  var fall2 = Math.max(0.28, 1.0 - (d2 / wObj2.maxR) * 0.65);
+                  var waveT2 = Math.cos((diff2 / wObj2.band) * Math.PI * 0.5) * fall2;
+                  if (waveT2 > target) target = waveT2;
+                }
+              }
+            }
+
             if (reduced) {
               if (Math.abs(cell.press - target) > 0.001) {
                 cell.press = target;
@@ -905,7 +987,6 @@
       }
       raf(stepGrid);
     }
-    draw2d();
     raf(stepGrid);
   })();
 

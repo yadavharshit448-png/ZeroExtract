@@ -84,11 +84,11 @@
   </div>
 
   <main id="main-content">
-    <!-- 2. HERO: Static Tactile Green Grid (Lego Pieces, Minecraft Grass, Pixels, Voxel Grass) + Sound Synth -->
+    <!-- 2. HERO: Static Tactile Green Grid (Voxel Grass, Pixels, Minecraft Grass, Lego Pieces) + Click Wave & Sound Synth -->
     <section id="top" class="hero-stage">
       <div class="hero-bg-layers" aria-hidden="true">
-        <canvas id="tactile-grid-canvas" class="tactile-grid-canvas"></canvas>
-        <canvas id="voxel-grass-canvas" class="tactile-grid-canvas" hidden></canvas>
+        <canvas id="tactile-grid-canvas" class="tactile-grid-canvas" hidden></canvas>
+        <canvas id="voxel-grass-canvas" class="tactile-grid-canvas"></canvas>
         <div class="hero-daylight-veil"></div>
       </div>
 
@@ -147,21 +147,21 @@
 
         <div class="tactile-controls-wrap">
           <div class="tactile-style-bar" id="v16-style-bar" role="radiogroup" aria-label="Interactive green tile style">
-            <button type="button" class="tactile-style-btn is-active" data-grid-style="pixels" role="radio" aria-checked="true">
+            <button type="button" class="tactile-style-btn is-active" data-grid-style="voxel-grass" role="radio" aria-checked="true">
+              <span class="ts-swatch ts-swatch-voxel" aria-hidden="true"></span>
+              <span>Voxel Grass</span>
+            </button>
+            <button type="button" class="tactile-style-btn" data-grid-style="pixels" role="radio" aria-checked="false">
               <span class="ts-swatch ts-swatch-pixels" aria-hidden="true"></span>
               <span>Pixels</span>
-            </button>
-            <button type="button" class="tactile-style-btn" data-grid-style="lego" role="radio" aria-checked="false">
-              <span class="ts-swatch ts-swatch-lego" aria-hidden="true"></span>
-              <span>Lego Pieces</span>
             </button>
             <button type="button" class="tactile-style-btn" data-grid-style="mc-grass" role="radio" aria-checked="false">
               <span class="ts-swatch ts-swatch-mc" aria-hidden="true"></span>
               <span>Minecraft Grass</span>
             </button>
-            <button type="button" class="tactile-style-btn" data-grid-style="voxel-grass" role="radio" aria-checked="false">
-              <span class="ts-swatch ts-swatch-voxel" aria-hidden="true"></span>
-              <span>Voxel Grass</span>
+            <button type="button" class="tactile-style-btn" data-grid-style="lego" role="radio" aria-checked="false">
+              <span class="ts-swatch ts-swatch-lego" aria-hidden="true"></span>
+              <span>Lego Pieces</span>
             </button>
           </div>
 
@@ -176,7 +176,7 @@
         </div>
 
         <div class="hero-wave-hint">
-          <span id="v16-grid-hint">Move your cursor across the green pixels to press them down</span>
+          <span id="v16-grid-hint">Hover to press 3D voxel grass columns or click to send a circular wave</span>
         </div>
       </div>
     </section>

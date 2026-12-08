@@ -7,7 +7,7 @@ status: active
 
 # V16 — Tactile Green Grid Edition
 
-Built from the live V14 Daylight Atelier baseline (`../../docs/`). Replaces the animated blue wave-grid background with a calm, static green tile/block field that physically depresses under cursor hover/click and synthesizes tactile audio per style.
+Built from the live V14 Daylight Atelier baseline (`../../docs/`). Replaces the animated blue wave-grid background with a calm, static green tile/block field (default: `Voxel Grass`) that physically depresses under cursor hover, emits circular outward click waves, and synthesizes tactile audio per style (`Voxel Grass`, `Pixels`, `Minecraft Grass`, `Lego Pieces`).
 
 ## Inputs
 
