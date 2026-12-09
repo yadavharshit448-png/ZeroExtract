@@ -1,0 +1,46 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>How to Extract a Large Archive With Low Disk Space | ZeroExtract</title>
+<meta name="description" content="Your drive is almost full and the download is 100 GB. Here is why normal tools fail and how to unpack it without double the free space.">
+<link rel="canonical" href="https://zeroextract.vercel.app/guides/extract-large-archive-low-disk-space">
+<meta property="og:type" content="article">
+<meta property="og:title" content="How to Extract a Large Archive With Low Disk Space">
+<meta property="og:description" content="Your drive is almost full and the download is 100 GB. Here is why normal tools fail and how to unpack it without double the free space.">
+<meta property="og:url" content="https://zeroextract.vercel.app/guides/extract-large-archive-low-disk-space">
+<meta property="og:image" content="https://zeroextract.vercel.app/assets/zeroextract-demo-poster.jpg">
+<link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+<style>
+body{margin:0;background:#F8FAFC;color:#0F172A;font:17px/1.7 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+main{max-width:720px;margin:0 auto;padding:32px 20px 64px}
+nav a{color:#2563EB;text-decoration:none;font-weight:600}
+h1{font-size:2rem;line-height:1.2;margin:24px 0 12px}h2{margin-top:32px}
+code,pre{background:#EEF3FA;border-radius:6px;font-family:ui-monospace,Consolas,monospace}
+code{padding:2px 6px}pre{padding:14px;overflow-x:auto}
+.cta{display:inline-block;background:#2563EB;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:700;margin-top:16px}
+</style>
+</head>
+<body>
+<main>
+<nav><a href="/">&larr; ZeroExtract</a></nav>
+<h1>How to extract a large archive with low disk space</h1>
+<p>Most tools need free space equal to the whole archive, on top of the archive itself. A 100 GB game download then needs about 200 GB. If your drive has 40 GB free, the extraction stops halfway.</p>
+<h2>Why this happens</h2>
+<p>A normal extractor keeps every byte of the archive until the very end. It writes the new files next to it. Both copies exist at the same time.</p>
+<h2>What to do</h2>
+<ol>
+<li>Use an extractor that frees space as it goes. <strong>ZeroExtract</strong> checks the archive first, extracts in small verified steps, and releases the finished parts of the archive.</li>
+<li>Run a check first. In a terminal: <code>python -m zeroextract your-archive.zip --dry-run</code>. It writes nothing and tells you if the job will fit.</li>
+<li>Keep the archive on the same drive as the output.</li>
+</ol>
+<h2>What works</h2>
+<p>Single ZIP and ZIP64 files, split ZIP files, and split RAR archives that use Store mode can free space while unpacking. Compressed RAR and solid 7z archives cannot. For those, ZeroExtract keeps your archive and needs UnRAR or 7-Zip installed.</p>
+<h2>Is it safe?</h2>
+<p>ZeroExtract checks file integrity before it deletes anything, and it keeps a journal so a crash can be resumed.</p>
+<p><a class="cta" href="/#download">Download ZeroExtract (free)</a></p>
+<p><small>ZeroExtract is free, offline and open source (MIT). <a href="https://github.com/yadavharshit448-png/ZeroExtract">View on GitHub</a>.</small></p>
+</main>
+</body>
+</html>
