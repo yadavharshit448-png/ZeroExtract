@@ -19,8 +19,9 @@
 <meta name="twitter:title" content="ZeroExtract - Unpack 100 GB Archives With Zero Extra Space">
 <meta name="twitter:description" content="Free, open-source in-place archive extractor for Windows, macOS, and Linux.">
 <meta name="twitter:image" content="https://zeroextract.vercel.app/assets/zeroextract-demo-poster.jpg">
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"ZeroExtract","applicationCategory":"UtilitiesApplication","operatingSystem":"Windows, macOS, Linux","description":"Unpack 100 GB ZIP, RAR, 7z, and split archives in place without needing double free disk space.","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://opensource.org/licenses/MIT","url":"https://zeroextract.vercel.app/"}</script>
-  <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"ZeroExtract","applicationCategory":"UtilitiesApplication","operatingSystem":"Windows, macOS, Linux","description":"Unpack 100 GB ZIP, RAR, 7z, and split archives in place without needing double free disk space.","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"softwareVersion":"0.4.0","codeRepository":"https://github.com/yadavharshit448-png/ZeroExtract","license":"https://opensource.org/licenses/MIT","url":"https://zeroextract.vercel.app/"}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"acceptedAnswer":{"text":"For single .zip, uncompressed split .part1.rar (Store), and safe multipart ZIP sets, yes: shrinking or removing finished parts live is how ZeroExtract avoids needing 2x disk space. In v0.4.0 you can also enable Keep original archive in the GUI when space allows, and compressed RAR/7z keep the original by default.","@type":"Answer"},"name":"Does ZeroExtract delete my original archive?","@type":"Question"},{"acceptedAnswer":{"text":"Preflight checks headers, CRC32/SHA-256 digests, path traversal guards, and passwords before writing extracted output or freeing any archive bytes. If anything fails, it stops cleanly and leaves your archive intact.","@type":"Answer"},"name":"What if my download is corrupted or I enter the wrong password?","@type":"Question"},{"acceptedAnswer":{"text":"ZeroExtract writes HMAC-authenticated checkpoint journals right next to your archive. Reopen the archive or run the same command again to resume cleanly from the last verified extent.","@type":"Answer"},"name":"What happens if my PC shuts down mid-extraction?","@type":"Question"}]}</script>
+<link rel="icon" href="./assets/favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -878,6 +879,14 @@
             </li>
           </ul>
         </div>
+      </div>
+    </section>
+    <section id="about" class="section-pad ruled-top" aria-labelledby="about-title">
+      <div style="max-width:760px;margin:0 auto;padding:0 20px;">
+        <h2 id="about-title">About ZeroExtract</h2>
+        <p>ZeroExtract is a free, open-source archive extractor for Windows, macOS and Linux. It was built for one problem: unpacking a huge download when your drive does not have double the free space.</p>
+        <p>It is made and maintained by <a href="https://github.com/yadavharshit448-png">Harshit Yadav</a>. The code is MIT licensed, runs offline, and is public on <a href="https://github.com/yadavharshit448-png/ZeroExtract">GitHub</a>. Found a bug or have an idea? <a href="https://github.com/yadavharshit448-png/ZeroExtract/issues">Open an issue</a>.</p>
+        <p>Read the guides: <a href="/guides/extract-large-archive-low-disk-space">extract a large archive with low disk space</a>, <a href="/guides/unzip-game-download-not-enough-space">unzip a game download</a>, <a href="/guides/zeroextract-vs-winrar-7zip">ZeroExtract vs WinRAR and 7-Zip</a>.</p>
       </div>
     </section>
   </main>
