@@ -884,3 +884,9 @@ dialog.cinema-modal::backdrop { background: rgba(15, 23, 42, 0.72); backdrop-fil
   .glow-border-card::before, .ll-beam { animation: none !important; }
   .footer-wordmark span { transform: translateY(0) !important; }
 }
+
+/* Accessibility fixes (2026-12-12): contrast, heading order. Remove this block to undo. */
+.eyebrow, .book-inner-cover span, .footer-links-grid h4, .footer-links-grid h3 { color: #0369A1; }
+.footer-links-grid h3 { margin: 0 0 10px; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.08em; font-family: var(--font-mono); }
+.wipe-bar-green, .pause-cursor span, .sound-fab.is-unmuted, .tool-pill.is-unmuted { background: #047857; }
+.tactile-style-btn.is-active { background: #15803D; border-color: #166534; }
