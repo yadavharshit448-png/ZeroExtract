@@ -890,3 +890,9 @@ dialog.cinema-modal::backdrop { background: rgba(15, 23, 42, 0.72); backdrop-fil
 .footer-links-grid h3 { margin: 0 0 10px; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.08em; font-family: var(--font-mono); }
 .wipe-bar-green, .pause-cursor span, .sound-fab.is-unmuted, .tool-pill.is-unmuted { background: #047857; }
 .tactile-style-btn.is-active { background: #15803D; border-color: #166534; }
+
+/* Hero flip word: fixed width, no line jump (2026-12-12). */
+.flip-fade-pill { text-align: center; box-sizing: border-box; max-width: 100%; }
+/* Archive chips: small gap so each is easy to tap (2026-12-12). */
+.elastic-item { margin-left: 6px; }
+.elastic-item:first-child { margin-left: 0; }

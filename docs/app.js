@@ -1286,6 +1286,18 @@
     var flipEl = document.getElementById('v14-flip-word');
     var words = ['ZERO EXTRA SPACE', 'TAIL-TO-HEAD', 'CRASH-SAFE', '100% OFFLINE'];
     var wi = 0;
+    // Lock the pill to the widest word so the hero never reflows when words swap.
+    function lockFlipWidth() {
+      if (!flipEl) return;
+      var cur = flipEl.textContent, max = 0, maxH = 0;
+      flipEl.style.minWidth = ''; flipEl.style.minHeight = '';
+      words.forEach(function (w) { flipEl.textContent = w; var r = flipEl.getBoundingClientRect(); max = Math.max(max, r.width); maxH = Math.max(maxH, r.height); });
+      flipEl.textContent = cur;
+      flipEl.style.minWidth = Math.ceil(max) + 'px'; flipEl.style.minHeight = Math.ceil(maxH) + 'px';
+    }
+    lockFlipWidth();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(lockFlipWidth);
+    window.addEventListener('resize', lockFlipWidth);
     if (flipEl && !reduced) {
       setInterval(function () {
         flipEl.classList.add('is-swapping');
