@@ -1,0 +1,8 @@
+# ZeroExtract
+> Free, open-source in-place archive extractor for Windows, macOS and Linux. Unpacks huge ZIP, RAR, 7z and split archives without needing double free disk space.
+
+- [Home](https://zeroextract.vercel.app/)
+- [Extract a large archive with low disk space](https://zeroextract.vercel.app/guides/extract-large-archive-low-disk-space)
+- [Unzip a game download with not enough space](https://zeroextract.vercel.app/guides/unzip-game-download-not-enough-space)
+- [ZeroExtract vs WinRAR and 7-Zip](https://zeroextract.vercel.app/guides/zeroextract-vs-winrar-7zip)
+- [Source code](https://github.com/yadavharshit448-png/ZeroExtract)
